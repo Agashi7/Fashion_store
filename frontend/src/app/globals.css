@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens — a neutral, considered starting palette, not the "black
+ * and red" or "indigo" directions explored in the PDP mockup (neither was
+ * confirmed as the final brand). Everything below is defined once here as
+ * CSS custom properties; swap these values when the brand is settled
+ * rather than hardcoding colors at call sites throughout the app.
+ */
+:root {
+  --color-bg: #FAF9F6;
+  --color-surface: #FFFFFF;
+  --color-border: #E4E1D8;
+  --color-ink: #201D18;
+  --color-ink-soft: #6B6459;
+  --color-accent: #A34428;
+  --color-accent-ink: #FFFFFF;
+  --color-good: #3F7A4E;
+  --color-warn: #B9791E;
+  --color-danger: #B3261E;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #17140F;
+    --color-surface: #201C16;
+    --color-border: #34302A;
+    --color-ink: #F2EFE9;
+    --color-ink-soft: #A79E90;
+    --color-accent: #D97A57;
+    --color-accent-ink: #17140F;
+    --color-good: #6FBF80;
+    --color-warn: #E0A648;
+    --color-danger: #E5766D;
+  }
+}
+
+@theme inline {
+  --color-background: var(--color-bg);
+  --color-foreground: var(--color-ink);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
