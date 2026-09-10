@@ -55,7 +55,10 @@ class ProfileUpdateIn(BaseModel):
     name: str | None = None
     email: EmailStr | None = None
     preferred_language: str | None = Field(default=None, pattern="^(en|ta)$")
-    marketing_consent: bool | None = None
+
+
+class MarketingConsentIn(BaseModel):
+    opted_in: bool
 
 
 # --- Address book (Module 2.5) --------------------------------------------

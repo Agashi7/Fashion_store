@@ -11,6 +11,7 @@ from app.db.base import Base  # noqa: F401
 from app.modules.audit import models as audit_models  # noqa: F401,E402
 from app.modules.cart import models as cart_models  # noqa: F401,E402
 from app.modules.cms import models as cms_models  # noqa: F401,E402
+from app.modules.compliance import models as compliance_models  # noqa: F401,E402
 from app.modules.coupons import models as coupons_models  # noqa: F401,E402
 from app.modules.customers import models as customers_models  # noqa: F401,E402
 from app.modules.logistics import models as logistics_models  # noqa: F401,E402

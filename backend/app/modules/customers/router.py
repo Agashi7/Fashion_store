@@ -26,6 +26,7 @@ from app.modules.customers.schemas import (
     CustomerTokenResponse,
     EmailLoginIn,
     EmailRegisterIn,
+    MarketingConsentIn,
     OTPRequestIn,
     OTPVerifyIn,
     ProfileUpdateIn,
@@ -95,10 +96,28 @@ def update_profile(
     db: Session = Depends(get_db),
 ) -> Customer:
     data = payload.model_dump(exclude_unset=True)
-    if "marketing_consent" in data:
-        data["consent_updated_at"] = utcnow()
     for field, value in data.items():
         setattr(customer, field, value)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@router.post("/me/marketing-consent", response_model=CustomerOut)
+def set_marketing_consent(
+    payload: MarketingConsentIn,
+    customer: Customer = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+) -> Customer:
+    """Module 7.3 — a dedicated action, deliberately not a field on the
+    generic `PATCH /me` profile form: the DPDP Act's explicit-consent
+    principle argues against a shopper's marketing opt-in changing as a
+    side effect of, say, updating their name. Works both directions —
+    capture (opted_in=True) and withdrawal (opted_in=False) are the same
+    endpoint, matching Module 7.3's "opt-in state ... can be withdrawn
+    later"."""
+    customer.marketing_consent = payload.opted_in
+    customer.consent_updated_at = utcnow()
     db.commit()
     db.refresh(customer)
     return customer
