@@ -1,0 +1,288 @@
+"""Order placement, state machine, and self-service cancellation.
+
+Ref: Master Plan WP06-T30/T31/T35 — IDM-1 (atomic placement), COD-1/COD-2
+(eligibility gate), ORD-1 (illegal transition -> 409), ORD-4 (every change
+logged).
+"""
+from decimal import Decimal
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.modules.cart.checkout_schemas import InlineAddressIn
+from app.modules.cart.models import Cart
+from app.modules.cart.service import get_cart_detail
+from app.modules.coupons.service import ScopedCartLine, redeem_coupon
+from app.modules.customers.models import Address, Customer
+from app.modules.customers.service import get_or_create_guest_customer
+from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
+from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.payments.models import Payment, PaymentType
+from app.modules.products.models import Product, ProductVariant
+from app.modules.settings.service import check_serviceability, get_or_create_settings
+from app.modules.settings.tax import compute_tax
+
+# ORD-1 — the allowed-transition graph. Anything not listed here for a
+# given "from" status is illegal and returns 409, including staying put or
+# skipping a step (Placed -> Shipped, say).
+_ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
+    OrderStatus.PLACED: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
+    OrderStatus.CONFIRMED: {OrderStatus.PACKED, OrderStatus.CANCELLED},
+    OrderStatus.PACKED: {OrderStatus.SHIPPED},
+    OrderStatus.SHIPPED: {OrderStatus.OUT_FOR_DELIVERY},
+    OrderStatus.OUT_FOR_DELIVERY: {OrderStatus.DELIVERED},
+    OrderStatus.DELIVERED: {OrderStatus.RETURNED},
+    OrderStatus.CANCELLED: set(),
+    OrderStatus.RETURNED: set(),
+}
+
+# The sequence self-service cancellation's cutoff is measured against
+# (Module 4.3) — everything from `cancellation_cutoff_status` onward is
+# too late for the shopper to cancel themselves.
+_FORWARD_SEQUENCE = [
+    OrderStatus.PLACED,
+    OrderStatus.CONFIRMED,
+    OrderStatus.PACKED,
+    OrderStatus.SHIPPED,
+    OrderStatus.OUT_FOR_DELIVERY,
+    OrderStatus.DELIVERED,
+]
+
+
+def transition_order_status(
+    db: Session, order: Order, new_status: OrderStatus, *, staff_id: str | None = None, note: str | None = None
+) -> Order:
+    """ORD-1/ORD-4. Does not commit — caller decides the transaction
+    boundary (order placement commits its own initial log entry; admin
+    updates in WP08 commit theirs alongside the audit_log row)."""
+    allowed = _ALLOWED_TRANSITIONS.get(order.status, set())
+    if new_status not in allowed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Cannot move an order from '{order.status.value}' to '{new_status.value}'",
+        )
+    order.status = new_status
+    db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
+    db.flush()
+    return order
+
+
+def _resolve_or_create_address(db: Session, *, customer_id: str, payload: PlaceOrderIn) -> Address:
+    if payload.address_id:
+        address = db.get(Address, payload.address_id)
+        if address is None or address.customer_id != customer_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
+        return address
+    if payload.address:
+        inline: InlineAddressIn = payload.address
+        address = Address(
+            customer_id=customer_id,
+            label="Checkout",
+            line1=inline.line1,
+            line2=inline.line2,
+            landmark=inline.landmark,
+            city=inline.city,
+            state=inline.state,
+            pincode=inline.pincode,
+            is_default=False,
+        )
+        db.add(address)
+        db.flush()
+        return address
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, "Provide either address_id or an inline address")
+
+
+def _check_cod_eligibility(db: Session, *, pincode: str, total: Decimal) -> None:
+    """COD-1 (order-value cap) / COD-2 (per-pincode disable). Blocked COD
+    guides the shopper to prepaid rather than a dead end."""
+    settings_row = get_or_create_settings(db)
+    serviceability = check_serviceability(db, pincode)
+    if not serviceability.cod_enabled:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Cash on Delivery isn't available for this pincode. Please choose prepaid payment instead.",
+        )
+    if settings_row.cod_max_order_value is not None and total > Decimal(str(settings_row.cod_max_order_value)):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Cash on Delivery is only available for orders up to ₹{settings_row.cod_max_order_value}. "
+            "Please choose prepaid payment instead.",
+        )
+
+
+def _deduct_stock_or_raise(db: Session, variant_id: str, quantity: int) -> ProductVariant:
+    # `with_for_update()` locks the row on PostgreSQL so two orders racing
+    # for the last units of stock can't both succeed; a correct no-op on
+    # SQLite's single-writer model (what the test suite runs against).
+    variant = db.execute(
+        select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update()
+    ).scalar_one_or_none()
+    if variant is None or not variant.is_active:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "One of the items in your cart is no longer available")
+    if variant.stock_qty < quantity:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Only {variant.stock_qty} left in stock for one of the items in your cart",
+        )
+    variant.stock_qty -= quantity
+    db.flush()
+    return variant
+
+
+def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: PlaceOrderIn) -> Order:
+    """IDM-1 — stock, coupon, and the order itself commit atomically:
+    every write below happens on `db` without an intermediate commit, so a
+    single `db.commit()` at the end (or the exception path's implicit
+    rollback) is the only thing that ever actually persists any of it.
+    """
+    if customer is None:
+        if not payload.guest_phone:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "guest_phone is required for guest checkout")
+        customer = get_or_create_guest_customer(db, phone=payload.guest_phone)
+
+    address = _resolve_or_create_address(db, customer_id=customer.id, payload=payload)
+
+    serviceability = check_serviceability(db, address.pincode)
+    if not serviceability.serviceable:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, serviceability.message or "This pincode is not serviceable")
+
+    cart_detail = get_cart_detail(db, cart, customer_id=customer.id)
+    if not cart_detail.items:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cart is empty")
+    if cart_detail.has_stock_warnings:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Some items in your cart are no longer available in the requested quantity")
+    if cart.coupon_code and cart_detail.coupon_invalid_reason:
+        # An applied coupon that went stale between the last checkout quote
+        # and now (someone else just exhausted it, it expired mid-checkout,
+        # ...) fails placement outright with the specific reason (Module
+        # 2.8) rather than silently dropping the discount and charging the
+        # shopper full price without telling them.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, cart_detail.coupon_invalid_reason)
+
+    settings_row = get_or_create_settings(db)
+    taxable_amount = Decimal(str(cart_detail.subtotal)) - Decimal(str(cart_detail.coupon_discount))
+    if taxable_amount < 0:
+        taxable_amount = Decimal("0")
+    tax = compute_tax(
+        taxable_amount=taxable_amount,
+        home_state=settings_row.home_state,
+        shipping_state=address.state,
+        rate_percent=settings_row.default_tax_rate_percent,
+    )
+    total = taxable_amount + tax.total_tax
+
+    if payload.delivery_method == "cod":
+        _check_cod_eligibility(db, pincode=address.pincode, total=total)
+        payment_type = (
+            PaymentType.COD_TOKEN_ADVANCE if settings_row.cod_token_advance_enabled else PaymentType.COD
+        )
+    else:
+        payment_type = PaymentType.PREPAID_FULL
+
+    order = Order(
+        customer_id=customer.id,
+        guest_phone=customer.phone if customer.is_guest else None,
+        address_id=address.id,
+        status=OrderStatus.PLACED,
+        subtotal=cart_detail.subtotal,
+        discount=cart_detail.coupon_discount,
+        cgst_amount=tax.cgst_amount,
+        sgst_amount=tax.sgst_amount,
+        igst_amount=tax.igst_amount,
+        tax_type=tax.tax_type,
+        total=total,
+        coupon_code=cart_detail.coupon_code if cart_detail.coupon_discount else None,
+        source=OrderSource.ONLINE,
+    )
+    db.add(order)
+    db.flush()  # assigns order.id
+
+    scoped_lines: list[ScopedCartLine] = []
+    for item in cart.items:
+        variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
+        product = db.get(Product, variant.product_id)
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                variant_id=variant.id,
+                quantity=item.quantity,
+                price_at_purchase=variant.price,
+            )
+        )
+        scoped_lines.append(
+            ScopedCartLine(
+                product_id=product.id, category_id=product.category_id,
+                line_total=Decimal(str(variant.price)) * item.quantity,
+            )
+        )
+
+    if order.coupon_code:
+        # Raises (and so rolls back the stock deductions above too, since
+        # nothing has committed yet) if the coupon became invalid between
+        # the last cart read and now — e.g. someone else just exhausted it.
+        redeem_coupon(
+            db, code=order.coupon_code, customer_id=customer.id, order_id=order.id,
+            cart_lines=scoped_lines, subtotal=Decimal(str(cart_detail.subtotal)),
+        )
+
+    db.add(OrderStatusLog(order_id=order.id, status=OrderStatus.PLACED, changed_by_staff_id=None))
+
+    payment_amount = (
+        settings_row.cod_token_advance_amount if payment_type == PaymentType.COD_TOKEN_ADVANCE else total
+    )
+    db.add(Payment(order_id=order.id, payment_type=payment_type, amount=payment_amount))
+
+    if payment_type == PaymentType.COD:
+        # Module 3.2/Build Phasing — plain COD (no token advance) skips the
+        # payment flow entirely and moves straight to Confirmed.
+        transition_order_status(db, order, OrderStatus.CONFIRMED, staff_id=None)
+        for item in list(cart.items):
+            db.delete(item)
+        cart.coupon_code = None
+
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+def get_order_or_404(db: Session, order_id: str) -> Order:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.status_logs))
+        .where(Order.id == order_id)
+    )
+    order = db.execute(stmt).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+    return order
+
+
+def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order:
+    """Module 4.3 — allowed only strictly before the configured cutoff
+    status (default 'packed')."""
+    if order.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+
+    settings_row = get_or_create_settings(db)
+    try:
+        cutoff_index = _FORWARD_SEQUENCE.index(OrderStatus(settings_row.cancellation_cutoff_status))
+    except ValueError:
+        cutoff_index = _FORWARD_SEQUENCE.index(OrderStatus.PACKED)
+
+    try:
+        current_index = _FORWARD_SEQUENCE.index(order.status)
+    except ValueError:
+        current_index = len(_FORWARD_SEQUENCE)  # Cancelled/Returned: never cancellable
+
+    if current_index >= cutoff_index:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"This order has already been {order.status.value} and can no longer be self-cancelled. "
+            "Please contact support.",
+        )
+
+    transition_order_status(db, order, OrderStatus.CANCELLED, staff_id=None, note="Self-service cancellation")
+    db.commit()
+    db.refresh(order)
+    return order

@@ -78,6 +78,7 @@ def compute_checkout_quote(
         subtotal=cart_detail.subtotal,
         coupon_code=cart_detail.coupon_code if cart_detail.coupon_discount else None,
         coupon_discount=cart_detail.coupon_discount,
+        coupon_invalid_reason=cart_detail.coupon_invalid_reason,
         taxable_amount=float(taxable_amount),
         cgst_amount=float(tax.cgst_amount),
         sgst_amount=float(tax.sgst_amount),

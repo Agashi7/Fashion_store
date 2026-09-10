@@ -21,6 +21,7 @@ class CheckoutQuoteOut(BaseModel):
     subtotal: float
     coupon_code: str | None
     coupon_discount: float
+    coupon_invalid_reason: str | None = None
     taxable_amount: float
     cgst_amount: float
     sgst_amount: float

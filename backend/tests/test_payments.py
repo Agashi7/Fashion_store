@@ -1,0 +1,222 @@
+"""Payments — Master Plan WP06-T32/T33/T34/T36 done-when checks."""
+import json
+
+from sqlalchemy import select
+
+from app.modules.cart import service as cart_service
+from app.modules.customers.models import Customer
+from app.modules.orders import service as order_service
+from app.modules.orders.models import Order, OrderStatus
+from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.payments import service as payment_service
+from app.modules.payments.models import Payment, PaymentStatus, PaymentType
+from app.modules.products import service as product_service
+from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
+from app.modules.settings import service as settings_service
+from app.modules.settings.schemas import ServiceablePincodeIn, StoreSettingsUpdateIn
+
+
+def _make_customer(db_session, phone="+919444400001") -> Customer:
+    customer = Customer(phone=phone, is_guest=False, is_verified=True)
+    db_session.add(customer)
+    db_session.commit()
+    db_session.refresh(customer)
+    return customer
+
+
+def _seed_product(db_session, price=1000, stock=5, slug="item"):
+    category = product_service.create_category(db_session, CategoryCreateIn(name=f"Cat-{slug}", slug=f"cat-{slug}"))
+    return product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="Item", slug=slug, category_id=category.id, base_price=price,
+            variants=[VariantIn(size="M", color="Red", sku=f"SKU-{slug}", price=price, stock_qty=stock)],
+        ),
+    )
+
+
+def _place_prepaid_order(db_session, customer, product, qty=1) -> Order:
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=qty)
+    return order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="prepaid",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+
+
+def _captured_webhook(razorpay_order_id: str, razorpay_payment_id: str = "pay_1") -> bytes:
+    return json.dumps(
+        {
+            "event": "payment.captured",
+            "payload": {"payment": {"entity": {"id": razorpay_payment_id, "order_id": razorpay_order_id, "status": "captured"}}},
+        }
+    ).encode()
+
+
+def _failed_webhook(razorpay_order_id: str) -> bytes:
+    return json.dumps(
+        {
+            "event": "payment.failed",
+            "payload": {"payment": {"entity": {"id": "pay_failed", "order_id": razorpay_order_id, "status": "failed"}}},
+        }
+    ).encode()
+
+
+def test_T32_order_id_round_trips(db_session, fake_gateway):
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session)
+    order = _place_prepaid_order(db_session, customer, product)
+
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.razorpay_order_id == result.razorpay_order_id
+    assert result.razorpay_order_id == fake_gateway.created_orders[0].gateway_order_id
+
+
+def test_PAY_1_order_confirmed_only_by_webhook_not_by_create_order_call(db_session, fake_gateway):
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session)
+    order = _place_prepaid_order(db_session, customer, product)
+    assert order.status == OrderStatus.PLACED
+
+    payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.PLACED  # merely creating the gateway order confirms nothing
+
+
+def test_PAY_1_webhook_confirms_order_and_clears_cart(db_session, fake_gateway):
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, stock=5)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    payment_service.handle_webhook_event(
+        db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="x"
+    )
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.CONFIRMED
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.status == PaymentStatus.PAID
+    db_session.refresh(cart)
+    assert cart.items == []
+
+
+def test_PAY_2_replayed_webhook_is_a_no_op(db_session, fake_gateway):
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, stock=5)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    body = _captured_webhook(result.razorpay_order_id)
+    payment_service.handle_webhook_event(db_session, gateway=fake_gateway, payload_body=body, signature="x")
+    # Replay the exact same delivery.
+    payment_service.handle_webhook_event(db_session, gateway=fake_gateway, payload_body=body, signature="x")
+
+    from app.modules.payments.models import WebhookLog
+
+    logs = db_session.execute(select(WebhookLog)).scalars().all()
+    assert len(logs) == 1  # the second insert attempt hit the unique constraint and was swallowed
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.status == PaymentStatus.PAID  # not double-processed into some other state
+
+
+def test_invalid_signature_rejected(db_session, fake_gateway):
+    fake_gateway.signature_valid = False
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    import pytest
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc_info:
+        payment_service.handle_webhook_event(
+            db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="bad"
+        )
+    assert exc_info.value.status_code == 400
+
+
+def test_PAY_3_failed_payment_retains_cart_and_order_stays_placed(db_session, fake_gateway):
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, stock=5)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    payment_service.handle_webhook_event(
+        db_session, gateway=fake_gateway, payload_body=_failed_webhook(result.razorpay_order_id), signature="x"
+    )
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.PLACED  # never confirmed
+    db_session.refresh(cart)
+    assert len(cart.items) == 1  # cart contents retained for a retry
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.status == PaymentStatus.FAILED
+
+    # A clear retry path: create-order can be called again for the same order.
+    retry = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+    assert retry.razorpay_order_id != result.razorpay_order_id
+
+
+def test_PAY_5_token_advance_toggle_on_requires_gateway_payment(db_session, fake_gateway):
+    settings_service.update_settings(
+        db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True, cod_token_advance_amount=50)
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501"))
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, price=1000, stock=5)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+
+    assert order.status == OrderStatus.PLACED  # not confirmed yet — token payment still pending
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
+    assert float(payment.amount) == 50.0  # the token amount, not the full order total
+
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+    payment_service.handle_webhook_event(
+        db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="x"
+    )
+    db_session.refresh(order)
+    assert order.status == OrderStatus.CONFIRMED
+
+
+def test_PAY_5_token_advance_toggle_off_skips_gateway_entirely(db_session, fake_gateway):
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=False))
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501"))
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="item2")
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+
+    assert order.status == OrderStatus.CONFIRMED  # straight through, no gateway involved
+    assert fake_gateway.created_orders == []

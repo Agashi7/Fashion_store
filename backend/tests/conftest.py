@@ -59,15 +59,24 @@ def fake_redis(monkeypatch):
 
 
 @pytest.fixture()
-def client(db_session):
+def fake_gateway():
+    from tests.fake_gateway import FakePaymentGateway
+
+    return FakePaymentGateway()
+
+
+@pytest.fixture()
+def client(db_session, fake_gateway):
     from app.main import app
 
     def _override_get_db():
         yield db_session
 
     from app.api.deps import get_db
+    from app.modules.payments.gateway import get_payment_gateway
 
     app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_payment_gateway] = lambda: fake_gateway
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
