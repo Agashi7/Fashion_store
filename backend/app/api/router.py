@@ -1,0 +1,20 @@
+"""Top-level API router — aggregates every module's router.
+
+Each module owns its own `router.py` (FastAPI APIRouter) and is included
+here as it's built out, WP by WP. Keeping this file as the single place new
+module routers get wired in matches the flat, per-domain module layout in
+the Reconciled Spec's Technical Architecture section.
+"""
+from fastapi import APIRouter
+
+from app.modules.audit.router import router as audit_router
+from app.modules.customers.router import router as customers_router
+from app.modules.settings.router import router as settings_router
+from app.modules.staff.router import router as staff_router
+
+api_router = APIRouter()
+
+api_router.include_router(settings_router)
+api_router.include_router(staff_router)
+api_router.include_router(audit_router)
+api_router.include_router(customers_router)

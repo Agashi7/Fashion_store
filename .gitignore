@@ -1,0 +1,23 @@
+# --- Python / backend ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+*.db
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# --- Node / frontend ---
+node_modules/
+.next/
+out/
+frontend/.env*.local
+
+# --- OS / editor ---
+.DS_Store
+*.swp

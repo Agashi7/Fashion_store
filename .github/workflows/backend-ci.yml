@@ -1,0 +1,59 @@
+name: backend-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+
+defaults:
+  run:
+    working-directory: backend
+
+env:
+  # Deliberately test-only, throwaway values — CI never touches a real
+  # secret. Real environments set these via .env / the deploy pipeline.
+  ENVIRONMENT: test
+  CUSTOMER_JWT_SECRET: ci-customer-secret-32-characters-min
+  STAFF_JWT_SECRET: ci-staff-secret-32-characters-minimum
+  FIELD_ENCRYPTION_KEY: ci-field-encryption-key-32-chars-min
+  DATABASE_URL: sqlite:///./ci.db
+  REDIS_URL: redis://localhost:6379/0
+  CELERY_BROKER_URL: memory://
+  CELERY_RESULT_BACKEND: cache+memory://
+
+jobs:
+  lint-test-migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check app tests scripts
+
+      - name: Type check (mypy)
+        run: mypy app
+        continue-on-error: true # tighten to required once module coverage grows
+
+      - name: Run tests
+        run: pytest -q --cov=app --cov-report=term-missing
+
+      - name: Migration drift check
+        run: |
+          rm -f ci.db
+          alembic upgrade head
+          alembic check

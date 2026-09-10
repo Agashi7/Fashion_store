@@ -1,0 +1,113 @@
+"""Application configuration.
+
+All configuration is sourced from environment variables via pydantic-settings.
+No secret may ever be hardcoded here or anywhere else in the codebase — see
+`.env.example` for the full contract of what must be set in each environment
+(local / staging / production).
+
+Ref: Master Development Plan WP01-T02; Reconciled Spec §Technical Architecture.
+"""
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import AnyHttpUrl, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Environment ---
+    ENVIRONMENT: Literal["local", "staging", "production", "test"] = "local"
+    DEBUG: bool = False
+
+    # --- App ---
+    PROJECT_NAME: str = "Fashion Store API"
+    API_V1_PREFIX: str = "/api/v1"
+    ENABLE_DOCS: bool = True  # must be False in production (Master Plan §9)
+
+    # --- Security / JWT ---
+    # Two separate signing secrets so a customer token can never be replayed
+    # as a staff token or vice versa (RBAC-4).
+    CUSTOMER_JWT_SECRET: str = Field(..., min_length=32)
+    STAFF_JWT_SECRET: str = Field(..., min_length=32)
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+
+    # --- Database ---
+    # Production target is SQL Server (mssql+pyodbc://...). Tests may override
+    # with a SQLite URL — see tests/conftest.py.
+    DATABASE_URL: str = Field(
+        default="mssql+pyodbc://sa:password@localhost:1433/fashion_store"
+        "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+    )
+    DB_POOL_SIZE: int = 10
+    DB_POOL_MAX_OVERFLOW: int = 20
+    SQL_ECHO: bool = False
+
+    # --- Redis / Celery ---
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/1"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
+
+    # --- OTP ---
+    OTP_LENGTH: int = 6
+    OTP_EXPIRE_SECONDS: int = 300
+    OTP_MAX_PER_PHONE_PER_WINDOW: int = 3
+    OTP_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
+
+    # --- CORS ---
+    CORS_ORIGINS: list[AnyHttpUrl] = []
+
+    # --- Payments (Razorpay — D6/OQ1: pending stakeholder confirmation) ---
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_WEBHOOK_SECRET: str = ""
+
+    # --- WhatsApp Cloud API ---
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_BUSINESS_ACCOUNT_ID: str = ""
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+    OWNER_WHATSAPP_NUMBER: str = ""  # low_stock_alert / uptime-check target
+
+    # --- Email (OQ3 — provider not yet chosen; SMTP interface for now) ---
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_ADDRESS: str = "orders@example.com"
+    SMTP_USE_TLS: bool = True
+
+    # --- Media ---
+    CLOUDINARY_CLOUD_NAME: str = ""
+    CLOUDINARY_API_KEY: str = ""
+    CLOUDINARY_API_SECRET: str = ""
+
+    # --- Observability ---
+    SENTRY_DSN: str = ""
+    LOG_LEVEL: str = "INFO"
+
+    # --- Encryption (OQ4 — bank payout detail encryption) ---
+    # App-level column encryption key for store_settings.bank_account_details,
+    # pending final confirmation of approach in OQ4.
+    FIELD_ENCRYPTION_KEY: str = Field(..., min_length=32)
+
+    @field_validator("ENABLE_DOCS")
+    @classmethod
+    def docs_disabled_in_production(cls, v: bool, info) -> bool:
+        env = info.data.get("ENVIRONMENT")
+        if env == "production" and v:
+            return False
+        return v
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

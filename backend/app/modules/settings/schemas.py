@@ -1,0 +1,82 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class BankDetailsIn(BaseModel):
+    account_holder_name: str
+    account_number: str = Field(..., min_length=4)
+    ifsc_code: str
+    bank_name: str
+
+
+class BankDetailsMaskedOut(BaseModel):
+    account_holder_name: str
+    account_number_masked: str
+    ifsc_code: str
+    bank_name: str
+
+
+class StoreSettingsUpdateIn(BaseModel):
+    business_name: str | None = None
+    gst_number: str | None = None
+    home_state: str | None = None
+    bank_details: BankDetailsIn | None = None
+    cancellation_cutoff_status: str | None = None
+    cod_max_order_value: float | None = None
+    cod_token_advance_enabled: bool | None = None
+    cod_token_advance_amount: float | None = None
+    reviews_auto_publish: bool | None = None
+    return_window_days: int | None = None
+
+
+class StoreSettingsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    business_name: str
+    gst_number: str | None
+    home_state: str
+    bank_details: BankDetailsMaskedOut | None = None
+    cancellation_cutoff_status: str
+    cod_max_order_value: float | None
+    cod_token_advance_enabled: bool
+    cod_token_advance_amount: float
+    reviews_auto_publish: bool
+    return_window_days: int
+    updated_at: datetime
+
+
+class ServiceablePincodeIn(BaseModel):
+    pincode: str = Field(..., min_length=6, max_length=6)
+    area_name: str | None = None
+    is_active: bool = True
+    cod_enabled: bool = True
+    cod_max_order_value_override: float | None = None
+    standard_delivery_days: int = 3
+
+
+class ServiceablePincodeUpdateIn(BaseModel):
+    area_name: str | None = None
+    is_active: bool | None = None
+    cod_enabled: bool | None = None
+    cod_max_order_value_override: float | None = None
+    standard_delivery_days: int | None = None
+
+
+class ServiceablePincodeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pincode: str
+    area_name: str | None
+    is_active: bool
+    cod_enabled: bool
+    cod_max_order_value_override: float | None
+    standard_delivery_days: int
+
+
+class ServiceabilityCheckOut(BaseModel):
+    serviceable: bool
+    cod_enabled: bool = False
+    standard_delivery_days: int | None = None
+    message: str | None = None

@@ -1,0 +1,55 @@
+"""Store Settings & Serviceability — Reconciled Spec Module 14 / Module 2.6.
+
+`StoreSettings` is a genuine single row: the primary key is hardcoded to 1
+and a CHECK constraint enforces it at the database level, not just in the
+service layer, so the single-row invariant survives even a bug that skips
+the service (WP02-T07 done-when).
+"""
+from sqlalchemy import Boolean, CheckConstraint, Integer, Numeric, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+from app.db.mixins import UpdatedAtMixin
+
+
+class StoreSettings(UpdatedAtMixin, Base):
+    __tablename__ = "store_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+
+    business_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    gst_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    home_state: Mapped[str] = mapped_column(String(100), nullable=False, default="Tamil Nadu")
+
+    # Encrypted JSON blob (account_holder_name, account_number, ifsc_code,
+    # bank_name) — see app.core.encryption and Open Question #4. Never
+    # exposed unencrypted through any API response.
+    bank_account_details_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Module 4.3 — self-service cancellation cut-off, an order status name
+    # (e.g. "packed"): allowed strictly before the order reaches this status.
+    cancellation_cutoff_status: Mapped[str] = mapped_column(String(30), nullable=False, default="packed")
+
+    # Module 2.7 / 3.2 — COD eligibility + optional token advance.
+    cod_max_order_value: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    cod_token_advance_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cod_token_advance_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=50, nullable=False)
+
+    # Module 6.2 — off by default (moderation queue on) per Open Question #7.
+    reviews_auto_publish: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # Module 4.4 — self-service return window, in days.
+    return_window_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+
+
+class ServiceablePincode(Base):
+    __tablename__ = "serviceable_pincodes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pincode: Mapped[str] = mapped_column(String(10), unique=True, index=True, nullable=False)
+    area_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    cod_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    cod_max_order_value_override: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    standard_delivery_days: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
