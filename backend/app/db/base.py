@@ -2,8 +2,8 @@
 
 A single Base + a fixed naming convention means Alembic autogenerate produces
 stable, predictable constraint/index names instead of driver-dependent ones —
-required for `alembic upgrade head` to be reproducible across SQL Server and
-the SQLite test database.
+required for `alembic upgrade head` to be reproducible across PostgreSQL
+(production) and the SQLite test database.
 """
 from sqlalchemy import MetaData
 from sqlalchemy.orm import DeclarativeBase

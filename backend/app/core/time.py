@@ -1,12 +1,13 @@
 """A single UTC-now helper used everywhere a timestamp is stored or compared.
 
-Deliberately naive (no tzinfo): SQL Server's DATETIME2 (via pyodbc) and
-SQLite both round-trip naive datetimes reliably, but silently drop or
-mishandle tzinfo differently across drivers. Storing timezone-aware values
-here would work fine against SQLite in tests and then fail — comparing a
-naive value read back from the DB against an aware `datetime.now(timezone
-.utc)` — the first time it ran against real SQL Server. Every value passed
-through this helper is UTC by convention; never mix in local time.
+Deliberately naive (no tzinfo): PostgreSQL (production) handles
+timezone-aware `TIMESTAMPTZ` fine, but SQLite (the test database — see
+tests/conftest.py) has no real timezone-aware datetime support and quietly
+stores/returns naive values regardless of what's assigned. A tz-aware
+value here would work fine against a live Postgres and then raise
+"can't compare offset-naive and offset-aware datetimes" the moment a test
+read it back from SQLite. Every value passed through this helper is UTC by
+convention; never mix in local time.
 """
 from datetime import UTC, datetime
 

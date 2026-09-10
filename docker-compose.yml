@@ -2,19 +2,21 @@
 # in the Reconciled Spec's "Deployment Architecture" (systemd services, not
 # Docker) — see Master Plan §9 Environments & Release Process. This compose
 # file exists purely so `docker compose up` gives a new developer a working
-# SQL Server + Redis without installing either natively.
+# PostgreSQL + Redis without installing either natively. (Database engine is
+# PostgreSQL, not the spec's SQL Server — see DECISIONS.md D-DB1.)
 services:
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+  postgres:
+    image: postgres:16-alpine
     environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: "YourStrong!Passw0rd"
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: fashion_store
     ports:
-      - "1433:1433"
+      - "5432:5432"
     volumes:
-      - sqlserver_data:/var/opt/mssql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' || exit 1"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -33,7 +35,7 @@ services:
     build: ./backend
     env_file: ./backend/.env
     depends_on:
-      sqlserver:
+      postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -61,4 +63,4 @@ services:
       - ./backend:/app
 
 volumes:
-  sqlserver_data:
+  postgres_data:

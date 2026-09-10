@@ -1,7 +1,8 @@
 """Engine/session factory.
 
-One process, one SQL Server instance — per the locked scale posture (Master
-Plan D5), there is no read-replica routing or connection sharding here.
+One process, one PostgreSQL instance (see DECISIONS.md D-DB1) — per the
+locked scale posture (Master Plan D5), there is no read-replica routing or
+connection sharding here.
 """
 from collections.abc import Generator
 

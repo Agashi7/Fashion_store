@@ -41,11 +41,12 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # --- Database ---
-    # Production target is SQL Server (mssql+pyodbc://...). Tests may override
-    # with a SQLite URL — see tests/conftest.py.
+    # Production target is PostgreSQL (see DECISIONS.md D-DB1 — switched
+    # from the Reconciled Spec's SQL Server to avoid SQL Server's paid
+    # licensing tiers on a single-VPS, single-shop deployment). Tests
+    # override with a SQLite URL — see tests/conftest.py.
     DATABASE_URL: str = Field(
-        default="mssql+pyodbc://sa:password@localhost:1433/fashion_store"
-        "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+        default="postgresql+psycopg2://postgres:postgres@localhost:5432/fashion_store"
     )
     DB_POOL_SIZE: int = 10
     DB_POOL_MAX_OVERFLOW: int = 20

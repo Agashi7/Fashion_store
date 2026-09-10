@@ -7,18 +7,19 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
 
-# str(uuid.uuid4()) is always exactly 36 characters. A fixed length matters
-# beyond storage: SQL Server cannot build a primary-key/unique index on an
-# unbounded NVARCHAR(max)/VARCHAR(max) column, which is what an un-lengthed
-# SQLAlchemy String() becomes on the mssql dialect — this would work fine
-# against SQLite in tests and then fail migrating onto real SQL Server.
+# str(uuid.uuid4()) is always exactly 36 characters. PostgreSQL has a
+# native UUID type, but this stays a fixed-length string deliberately: the
+# test suite runs against SQLite (see tests/conftest.py), which has no
+# native UUID type, so a Postgres-only column type would pass in production
+# and silently fall back to something else — or fail outright — in tests.
+# A plain, fixed-length VARCHAR(36) primary key indexes fine on both.
 UUID_LENGTH = 36
 
 
 class UUIDPKMixin:
     """Surrogate UUID primary key, stored as a fixed-length string for
-    cross-DB portability (SQL Server has no native UUID type that behaves
-    identically to SQLite's)."""
+    cross-DB portability between PostgreSQL (production) and SQLite
+    (tests) — see the UUID_LENGTH comment above."""
 
     id: Mapped[str] = mapped_column(
         String(UUID_LENGTH), primary_key=True, default=lambda: str(uuid.uuid4())

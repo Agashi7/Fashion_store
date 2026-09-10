@@ -1,12 +1,12 @@
 FROM python:3.11-slim AS base
 
-# ODBC Driver 18 for SQL Server + build deps for pyodbc/weasyprint.
+# libpq for psycopg2-binary's runtime; build deps + pango/cairo for weasyprint
+# (PDF generation, WP08). psycopg2-binary bundles its own libpq internally,
+# but libpq5 is kept explicit here in case a future dependency links against
+# the system one.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl gnupg unixodbc-dev gcc g++ \
+        libpq5 gcc g++ \
         libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf2.0-0 \
-    && curl -sSL -O https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb \
-    && dpkg -i packages-microsoft-prod.deb && rm packages-microsoft-prod.deb \
-    && apt-get update && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
