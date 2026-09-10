@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Packing Slip {{ order.id }}</title>
+<style>
+  @page { size: A4; margin: 2cm; }
+  body { font-family: sans-serif; font-size: 12pt; color: #1a1a1a; }
+  h1 { font-size: 16pt; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1.5em; }
+  th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+  th { background: #f2f2f2; }
+  .num { text-align: right; }
+  .landmark { font-weight: bold; }
+</style>
+</head>
+<body>
+  <h1>Packing Slip</h1>
+  <p>
+    Order ID: <strong>{{ order.id }}</strong><br>
+    Order date: {{ order.created_at.strftime('%d %b %Y') }}
+  </p>
+
+  <p>
+    <strong>Ship to:</strong><br>
+    {{ customer_display_name }}<br>
+    {{ address.line1 }}{% if address.line2 %}, {{ address.line2 }}{% endif %}<br>
+    {% if address.landmark %}<span class="landmark">Landmark: {{ address.landmark }}</span><br>{% endif %}
+    {{ address.city }}, {{ address.state }} - {{ address.pincode }}
+  </p>
+
+  <table>
+    <thead><tr><th>Item</th><th>Size / Colour</th><th class="num">Qty</th></tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr><td>{{ item.product_name }}</td><td>{{ item.size }} / {{ item.color }}</td><td class="num">{{ item.quantity }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <p style="margin-top:2em;">No invoice/price information is shown on this slip.</p>
+</body>
+</html>

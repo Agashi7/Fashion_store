@@ -15,6 +15,11 @@ class PlaceOrderIn(BaseModel):
     guest_phone: str | None = Field(default=None, description="Required when placing as a guest")
 
 
+class AdminStatusUpdateIn(BaseModel):
+    status: OrderStatus
+    note: str | None = None
+
+
 class OrderItemOut(BaseModel):
     id: str
     variant_id: str

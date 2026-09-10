@@ -261,6 +261,44 @@ def get_order_or_404(db: Session, order_id: str) -> Order:
     return order
 
 
+def build_order_line_items(db: Session, order: Order) -> list[dict]:
+    """Shared by the order-detail API response and the PDF documents
+    (WP08-T42) so the two views of an order's line items can never drift —
+    the same reasoning as the shared tax engine (TAX-3)."""
+    items_out = []
+    for item in order.items:
+        variant = db.get(ProductVariant, item.variant_id)
+        product = db.get(Product, variant.product_id) if variant else None
+        items_out.append(
+            {
+                "id": item.id,
+                "variant_id": item.variant_id,
+                "product_name": product.name if product else "",
+                "size": variant.size if variant else "",
+                "color": variant.color if variant else "",
+                "quantity": item.quantity,
+                "price_at_purchase": float(item.price_at_purchase),
+                "line_total": float(item.price_at_purchase) * item.quantity,
+            }
+        )
+    return items_out
+
+
+def get_display_address(db: Session, order: Order) -> Address:
+    address = db.get(Address, order.address_id)
+    if address is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order address not found")
+    return address
+
+
+def get_customer_display_name(db: Session, order: Order) -> str:
+    if order.customer_id:
+        customer = db.get(Customer, order.customer_id)
+        if customer is not None and customer.name:
+            return customer.name
+    return order.guest_phone or "Customer"
+
+
 def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order:
     """Module 4.3 — allowed only strictly before the configured cutoff
     status (default 'packed')."""

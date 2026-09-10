@@ -11,40 +11,29 @@ and the WhatsApp/SMS status notifications (Module 4.5) — a real gap worth
 raising with the stakeholder if guest order tracking turns out to matter,
 not something to invent an auth-bypass for here.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_db, get_optional_customer
+from app.api.deps import get_db, get_optional_customer, require_any_staff
+from app.modules.audit.service import record_audit
 from app.modules.cart.models import Cart
 from app.modules.cart.router import get_current_cart
-from app.modules.customers.models import Customer
-from app.modules.orders import service
-from app.modules.orders.models import Order
-from app.modules.orders.schemas import OrderOut, PlaceOrderIn
-from app.modules.payments.models import Payment
-from app.modules.products.models import Product, ProductVariant
+from app.modules.customers.models import Address, Customer
+from app.modules.orders import documents, service
+from app.modules.orders.models import Order, OrderStatus
+from app.modules.orders.notifications import notify_order_status
+from app.modules.orders.schemas import AdminStatusUpdateIn, OrderOut, PlaceOrderIn
+from app.modules.payments.models import Payment, PaymentType
+from app.modules.staff.models import Staff
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 
 def _to_out(db: Session, order: Order) -> OrderOut:
-    items_out = []
-    for item in order.items:
-        variant = db.get(ProductVariant, item.variant_id)
-        product = db.get(Product, variant.product_id) if variant else None
-        items_out.append(
-            {
-                "id": item.id,
-                "variant_id": item.variant_id,
-                "product_name": product.name if product else "",
-                "size": variant.size if variant else "",
-                "color": variant.color if variant else "",
-                "quantity": item.quantity,
-                "price_at_purchase": float(item.price_at_purchase),
-                "line_total": float(item.price_at_purchase) * item.quantity,
-            }
-        )
+    items_out = service.build_order_line_items(db, order)
     payment = db.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one_or_none()
     return OrderOut(
         id=order.id,
@@ -82,6 +71,77 @@ def place_order(
 ) -> OrderOut:
     order = service.place_order(db, cart=cart, customer=customer, payload=payload)
     return _to_out(db, order)
+
+
+@router.get("/admin", response_model=list[OrderOut], dependencies=[Depends(require_any_staff)])
+def admin_list_orders(
+    db: Session = Depends(get_db),
+    order_status: OrderStatus | None = Query(default=None, alias="status"),
+    payment_type: PaymentType | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    pincode: str | None = None,
+) -> list[OrderOut]:
+    """Module 10.1 — WP08-T40 done-when: "A COD-by-route query returns the
+    right set" — filter by payment_type=cod and pincode together to pull
+    exactly that."""
+    stmt = select(Order).options(selectinload(Order.items), selectinload(Order.status_logs))
+    if order_status is not None:
+        stmt = stmt.where(Order.status == order_status)
+    if date_from is not None:
+        stmt = stmt.where(Order.created_at >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(Order.created_at <= date_to)
+    if pincode is not None:
+        stmt = stmt.join(Address, Order.address_id == Address.id).where(Address.pincode == pincode)
+    if payment_type is not None:
+        stmt = stmt.join(Payment, Payment.order_id == Order.id).where(Payment.payment_type == payment_type)
+    stmt = stmt.order_by(Order.created_at.desc())
+    orders = db.execute(stmt).scalars().unique().all()
+    return [_to_out(db, o) for o in orders]
+
+
+@router.patch("/admin/{order_id}/status", response_model=OrderOut)
+def admin_update_status(
+    order_id: str,
+    payload: AdminStatusUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> OrderOut:
+    """Module 10.2 / WP08-T41 — ORD-4: `changed_by_staff_id` set on every
+    staff-initiated change, in the same transaction as the audit_log row."""
+    order = service.get_order_or_404(db, order_id)
+    before_status = order.status
+    service.transition_order_status(db, order, payload.status, staff_id=acting_staff.id, note=payload.note)
+    record_audit(
+        db, staff=acting_staff, action="order.status_update", entity_type="order", entity_id=order.id,
+        before={"status": before_status.value}, after={"status": payload.status.value, "note": payload.note},
+    )
+    db.commit()
+    db.refresh(order)
+    notify_order_status(db, order)
+    return _to_out(db, order)
+
+
+@router.get("/admin/{order_id}/invoice.pdf", dependencies=[Depends(require_any_staff)])
+def admin_invoice_pdf(order_id: str, db: Session = Depends(get_db)) -> Response:
+    order = service.get_order_or_404(db, order_id)
+    pdf_bytes = documents.render_invoice_pdf(db, order)
+    return Response(content=pdf_bytes, media_type="application/pdf")
+
+
+@router.get("/admin/{order_id}/packing-slip.pdf", dependencies=[Depends(require_any_staff)])
+def admin_packing_slip_pdf(order_id: str, db: Session = Depends(get_db)) -> Response:
+    order = service.get_order_or_404(db, order_id)
+    pdf_bytes = documents.render_packing_slip_pdf(db, order)
+    return Response(content=pdf_bytes, media_type="application/pdf")
+
+
+@router.get("/admin/{order_id}/shipping-label.pdf", dependencies=[Depends(require_any_staff)])
+def admin_shipping_label_pdf(order_id: str, db: Session = Depends(get_db)) -> Response:
+    order = service.get_order_or_404(db, order_id)
+    pdf_bytes = documents.render_shipping_label_pdf(db, order)
+    return Response(content=pdf_bytes, media_type="application/pdf")
 
 
 @router.get("/{order_id}", response_model=OrderOut)

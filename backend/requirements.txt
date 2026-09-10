@@ -19,4 +19,10 @@ cloudinary==1.41.0
 sentry-sdk[fastapi]==2.15.0
 python-json-logger==2.0.7
 weasyprint==62.3
+# weasyprint 62.3's own metadata pins no pydyf version, so an unconstrained
+# install grabs pydyf's latest — 0.12.x changed an internal API weasyprint
+# 62.x still calls the old way, breaking every PDF render with
+# `AttributeError: 'super' object has no attribute 'transform'`. Pin the
+# version WeasyPrint 62.x actually targets.
+pydyf==0.11.0
 jinja2==3.1.4

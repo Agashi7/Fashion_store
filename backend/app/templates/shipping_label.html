@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shipping Label {{ order.id }}</title>
+<style>
+  @page { size: 10cm 15cm; margin: 0.7cm; }
+  body { font-family: sans-serif; font-size: 13pt; color: #000; }
+  .box { border: 2px solid #000; padding: 0.5cm; }
+  .from { font-size: 9pt; color: #444; border-bottom: 1px dashed #999; padding-bottom: 0.3cm; margin-bottom: 0.3cm; }
+  .to-name { font-size: 15pt; font-weight: bold; margin-top: 0.2cm; }
+  .landmark { font-weight: bold; }
+  .meta { margin-top: 0.5cm; font-size: 10pt; border-top: 1px dashed #999; padding-top: 0.3cm; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="from">From: {{ business_name }}</div>
+    <div class="to-name">{{ customer_display_name }}</div>
+    <div>{{ address.line1 }}{% if address.line2 %}, {{ address.line2 }}{% endif %}</div>
+    {% if address.landmark %}<div class="landmark">Landmark: {{ address.landmark }}</div>{% endif %}
+    <div>{{ address.city }}, {{ address.state }} - {{ address.pincode }}</div>
+    <div class="meta">
+      Order: {{ order.id }}<br>
+      {% if order.courier_partner %}Courier: {{ order.courier_partner }}<br>{% endif %}
+      {% if order.tracking_number %}Tracking: {{ order.tracking_number }}<br>{% endif %}
+      {% if order.total and payment_type == 'cod' or payment_type == 'cod_token_advance' %}
+      COD Amount Due: ₹{{ '%.2f'|format(cod_amount_due) }}
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>
