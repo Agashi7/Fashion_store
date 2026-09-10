@@ -13,8 +13,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import httpx
+from fastapi import HTTPException, status
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -61,13 +65,27 @@ class RazorpayGateway(PaymentGateway):
 
     def create_order(self, *, amount_rupees: float, receipt: str) -> GatewayOrder:
         amount_paise = int(round(amount_rupees * 100))
-        response = httpx.post(
-            f"{self._BASE_URL}/orders",
-            auth=(self._key_id, self._key_secret),
-            json={"amount": amount_paise, "currency": "INR", "receipt": receipt},
-            timeout=10.0,
-        )
-        response.raise_for_status()
+        try:
+            response = httpx.post(
+                f"{self._BASE_URL}/orders",
+                auth=(self._key_id, self._key_secret),
+                json={"amount": amount_paise, "currency": "INR", "receipt": receipt},
+                timeout=10.0,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            # An unhandled httpx exception here was surfacing to the
+            # shopper as a bare 500 with no body — real, observed while
+            # verifying the frontend's payment-initiation error handling
+            # (Master Plan F4): a misconfigured/invalid Razorpay key_id
+            # or key_secret gets a 401 from Razorpay itself, and a network
+            # blip gets a connection error, neither of which the shopper
+            # can do anything about — but the frontend needs a clean JSON
+            # error to show something better than "Something went wrong."
+            logger.warning("razorpay_create_order_failed", extra={"receipt": receipt, "error": str(exc)})
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, "Could not reach the payment gateway — please try again shortly."
+            ) from exc
         data = response.json()
         return GatewayOrder(gateway_order_id=data["id"], amount=data["amount"], currency=data["currency"])
 
@@ -77,13 +95,22 @@ class RazorpayGateway(PaymentGateway):
 
     def refund_payment(self, *, payment_id: str, amount_rupees: float) -> GatewayRefund:
         amount_paise = int(round(amount_rupees * 100))
-        response = httpx.post(
-            f"{self._BASE_URL}/payments/{payment_id}/refund",
-            auth=(self._key_id, self._key_secret),
-            json={"amount": amount_paise},
-            timeout=10.0,
-        )
-        response.raise_for_status()
+        try:
+            response = httpx.post(
+                f"{self._BASE_URL}/payments/{payment_id}/refund",
+                auth=(self._key_id, self._key_secret),
+                json={"amount": amount_paise},
+                timeout=10.0,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            # Same reasoning as create_order above — a staff member
+            # processing a return (WP12) deserves a clean error too, not
+            # a bare 500.
+            logger.warning("razorpay_refund_failed", extra={"payment_id": payment_id, "error": str(exc)})
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, "Could not reach the payment gateway — please try again shortly."
+            ) from exc
         data = response.json()
         return GatewayRefund(gateway_refund_id=data["id"], amount=data["amount"], status=data.get("status", ""))
 

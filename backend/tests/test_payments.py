@@ -1,6 +1,9 @@
 """Payments — Master Plan WP06-T32/T33/T34/T36 done-when checks."""
 import json
 
+import httpx
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.modules.cart import service as cart_service
@@ -220,3 +223,41 @@ def test_PAY_5_token_advance_toggle_off_skips_gateway_entirely(db_session, fake_
 
     assert order.status == OrderStatus.CONFIRMED  # straight through, no gateway involved
     assert fake_gateway.created_orders == []
+
+
+# --- RazorpayGateway itself (not FakePaymentGateway) — Master Plan F4 ------
+# Caught for real while verifying the frontend's payment-initiation error
+# handling against a live backend with no real Razorpay credentials
+# configured: a 401 from Razorpay's own API was propagating as an
+# unhandled httpx.HTTPStatusError, surfacing to the shopper as a bare 500
+# with no JSON body. These exercise the real gateway class directly
+# (every other test in this file uses the fake), monkeypatching
+# `httpx.post` as a module attribute — the same reason gateway.py calls
+# `httpx.post(...)` rather than `from httpx import post`.
+
+
+def _fake_401_response(*_args, **_kwargs) -> httpx.Response:
+    request = httpx.Request("POST", "https://api.razorpay.com/v1/orders")
+    return httpx.Response(401, request=request, json={"error": {"description": "Authentication failed"}})
+
+
+def test_razorpay_gateway_create_order_wraps_http_errors(monkeypatch):
+    from app.modules.payments.gateway import RazorpayGateway
+
+    monkeypatch.setattr(httpx, "post", _fake_401_response)
+    gateway = RazorpayGateway(key_id="bad", key_secret="bad", webhook_secret="whatever")
+
+    with pytest.raises(HTTPException) as exc_info:
+        gateway.create_order(amount_rupees=100.0, receipt="order123")
+    assert exc_info.value.status_code == 502
+
+
+def test_razorpay_gateway_refund_wraps_http_errors(monkeypatch):
+    from app.modules.payments.gateway import RazorpayGateway
+
+    monkeypatch.setattr(httpx, "post", _fake_401_response)
+    gateway = RazorpayGateway(key_id="bad", key_secret="bad", webhook_secret="whatever")
+
+    with pytest.raises(HTTPException) as exc_info:
+        gateway.refund_payment(payment_id="pay_123", amount_rupees=100.0)
+    assert exc_info.value.status_code == 502

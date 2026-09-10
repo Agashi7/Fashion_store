@@ -10,15 +10,8 @@
  */
 import { create } from "zustand";
 import * as cartApi from "@/lib/api/cart";
+import { errorMessage } from "@/lib/api/error-message";
 import type { Cart } from "@/lib/api/cart";
-
-function errorMessage(err: unknown): string {
-  if (err && typeof err === "object" && "response" in err) {
-    const response = (err as { response?: { data?: { detail?: string } } }).response;
-    if (response?.data?.detail) return response.data.detail;
-  }
-  return "Something went wrong — please try again.";
-}
 
 interface CartState {
   cart: Cart | null;

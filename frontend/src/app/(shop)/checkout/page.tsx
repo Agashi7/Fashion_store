@@ -4,11 +4,16 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import * as cartApi from "@/lib/api/cart";
 import type { CheckoutQuote, InlineAddress, Order } from "@/lib/api/cart";
+import { errorMessage } from "@/lib/api/error-message";
+import { createPaymentOrder } from "@/lib/api/payments";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 import { formatInr } from "@/lib/format";
+import { openRazorpayCheckout, type RazorpayFailureResponse } from "@/lib/payments/razorpay";
 import { useCartStore } from "@/store/cart-store";
 
 const EMPTY_ADDRESS: InlineAddress = { line1: "", line2: "", landmark: "", city: "", state: "Tamil Nadu", pincode: "" };
+
+type PaymentStatus = "idle" | "opening" | "success" | "dismissed" | "failed";
 
 export default function CheckoutPage() {
   const cart = useCartStore((state) => state.cart);
@@ -24,6 +29,8 @@ export default function CheckoutPage() {
   const [isPlacing, setIsPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("idle");
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchCart();
@@ -46,11 +53,7 @@ export default function CheckoutPage() {
       if (!result.cod_eligible && deliveryMethod === "cod") setDeliveryMethod("prepaid");
     } catch (err) {
       setQuote(null);
-      setQuoteError(
-        err && typeof err === "object" && "response" in err
-          ? ((err as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Could not get a quote for this address.")
-          : "Could not get a quote for this address.",
-      );
+      setQuoteError(errorMessage(err, "Could not get a quote for this address."));
     } finally {
       setIsQuoting(false);
     }
@@ -67,31 +70,82 @@ export default function CheckoutPage() {
       });
       setPlacedOrder(order);
       fetchCart(); // reflects the now-cleared (COD) or unchanged (prepaid) cart
+      if (order.payment_type === "prepaid_full") {
+        await initiatePayment(order);
+      }
     } catch (err) {
-      setPlaceError(
-        err && typeof err === "object" && "response" in err
-          ? ((err as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Could not place the order.")
-          : "Could not place the order.",
-      );
+      setPlaceError(errorMessage(err, "Could not place the order."));
     } finally {
       setIsPlacing(false);
     }
   }
 
+  /** Module 3's Razorpay flow. PAY-3 makes this safely retryable: a
+   * still-PLACED, still-unpaid order accepts a fresh
+   * /payments/create-order call any number of times (payments/service.py
+   * ::create_payment_order), so re-running this after a dismissed or
+   * failed attempt is the correct retry, not a workaround. */
+  async function initiatePayment(order: Order) {
+    setPaymentStatus("opening");
+    setPaymentError(null);
+    try {
+      const paymentOrder = await createPaymentOrder(order.id);
+      await openRazorpayCheckout({
+        razorpayOrderId: paymentOrder.razorpay_order_id,
+        razorpayKeyId: paymentOrder.razorpay_key_id,
+        amountPaise: paymentOrder.amount_paise,
+        currency: paymentOrder.currency,
+        orderReference: order.id,
+        contactPhone: loggedIn ? undefined : guestPhone,
+        onSuccess: () => setPaymentStatus("success"),
+        onFailure: (response: RazorpayFailureResponse) => {
+          setPaymentStatus("failed");
+          setPaymentError(response.error?.description || "Payment failed.");
+        },
+        onDismiss: () => setPaymentStatus((current) => (current === "opening" ? "dismissed" : current)),
+      });
+    } catch (err) {
+      setPaymentStatus("failed");
+      setPaymentError(errorMessage(err, "Could not start the payment."));
+    }
+  }
+
   if (placedOrder) {
+    const isPrepaid = placedOrder.payment_type === "prepaid_full";
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
         <h1 className="text-xl font-semibold text-ink">Order placed</h1>
         <p className="text-sm text-ink-soft">
           Order <span className="font-mono text-ink">{placedOrder.id.slice(0, 8)}</span> — {formatInr(placedOrder.total)}
         </p>
-        {placedOrder.payment_type === "prepaid_full" ? (
-          <p className="rounded-md bg-warn-soft px-4 py-3 text-sm text-warn">
-            Online payment isn&rsquo;t wired up yet (Phase F4) — this order is placed but awaiting payment.
-          </p>
-        ) : (
-          <p className="text-sm text-ink">Pay cash on delivery. We&rsquo;ll send updates as your order moves.</p>
+
+        {!isPrepaid && <p className="text-sm text-ink">Pay cash on delivery. We&rsquo;ll send updates as your order moves.</p>}
+
+        {isPrepaid && paymentStatus === "opening" && (
+          <p className="text-sm text-ink-soft">Opening the secure payment window…</p>
         )}
+        {isPrepaid && paymentStatus === "success" && (
+          <p className="rounded-md bg-good-soft px-4 py-3 text-sm text-good">
+            Payment received — confirming your order. We&rsquo;ll message you on WhatsApp once it&rsquo;s confirmed.
+          </p>
+        )}
+        {isPrepaid && (paymentStatus === "dismissed" || paymentStatus === "failed") && (
+          <div className="flex flex-col items-center gap-2">
+            <p className="rounded-md bg-warn-soft px-4 py-3 text-sm text-warn">
+              {paymentStatus === "dismissed"
+                ? "Payment window closed — nothing was charged. Your order is saved and awaiting payment."
+                : `Payment failed${paymentError ? `: ${paymentError}` : "."}`}
+            </p>
+            <button
+              type="button"
+              onClick={() => initiatePayment(placedOrder)}
+              className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink"
+            >
+              Retry Payment
+            </button>
+          </div>
+        )}
+
         <Link href="/" className="text-sm font-medium text-accent hover:underline">
           Continue shopping →
         </Link>

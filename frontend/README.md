@@ -101,6 +101,39 @@ npm run generate:api-types
   enough; the backend auto-creates/reuses a guest `Customer` row from
   the phone number (Resolution Note #2). F3 doesn't touch the OTP/login
   flow at all.
+- **Order history/detail/self-cancel moved from F4 to F5.** Originally
+  planned for F4 alongside Razorpay, but `GET /orders`, `GET
+  /orders/{id}`, and `POST /orders/{id}/cancel` all require a logged-in
+  customer with no guest path at all (orders/router.py's own docstring:
+  "a guest has no session to prove which order is theirs") — login is
+  F5's job, so there's nowhere in the app yet these pages could actually
+  be reached from. F4 narrowed to what's genuinely usable without
+  login: completing the Razorpay payment flow, which works identically
+  for guest and logged-in checkout.
+- **The Razorpay widget is loaded on demand**
+  (`lib/payments/razorpay.ts`), not globally via `next/script` — it's
+  only ever needed on the checkout page's prepaid path, injected and
+  cached the first time `initiatePayment` runs. The frontend's own
+  success callback is explicitly treated as optimistic UI only, per the
+  spec's own framing ("the webhook remains the sole source of truth") —
+  there's no `/payments/verify` endpoint to call, so the confirmation
+  screen says "confirming your order," never "confirmed."
+- **A real backend bug, found by testing this against a live server**:
+  `RazorpayGateway.create_order`/`refund_payment`
+  (`backend/app/modules/payments/gateway.py`) let any `httpx` failure
+  (an invalid key, a network blip) propagate as an unhandled exception
+  — a bare 500 with no JSON body, which is indistinguishable from a
+  real server bug to a shopper or to this frontend's error handling.
+  Fixed to catch `httpx.HTTPError` and raise a clean `502` with a
+  `detail` message; covered by two new backend tests exercising the
+  real `RazorpayGateway` class directly (every other payments test uses
+  the fake). A second, frontend-only bug came from the same testing
+  pass: the payment-initiation error handler read `err.message` (an
+  Axios client-side string) instead of the backend's actual `detail`
+  field, unlike every other error handler in the app — fixed by
+  extracting the duplicated detail-parsing logic (three copies in
+  `checkout/page.tsx`, a fourth in `store/cart-store.ts`) into one
+  shared `lib/api/error-message.ts`.
 
 ## Phase status
 
@@ -121,7 +154,21 @@ npm run generate:api-types
       end to end, verified by actually placing a real order against a
       seeded backend and confirming stock deducted and the order
       auto-confirmed — not just exercised in the browser.
-- [ ] F4 — Payments & Orders
+- [x] **F4 — Payments (Razorpay Checkout)**: the prepaid checkout path
+      now opens the real Razorpay Checkout widget (`POST
+      /payments/create-order` + `checkout.js`), with a genuine
+      dismissed/failed/retry flow (PAY-3) rather than a placeholder.
+      Order history/detail/self-cancel moved to F5 — they need a
+      logged-in customer, which doesn't exist in the app until then.
+      Verified against a live backend to the real external boundary:
+      placed a real prepaid order, confirmed the correct GST-itemised
+      total, and confirmed the payment-initiation failure path (no real
+      Razorpay credentials exist in this environment) degrades to a
+      clean, honest retry UI rather than crashing — which is also how
+      this surfaced a real backend bug (a Razorpay API failure was
+      crashing as a bare 500) fixed in the same pass. Full Razorpay
+      Checkout *completion* needs real Razorpay test-mode keys to
+      verify beyond this point.
 - [ ] F5 — Account
 - [ ] F6 — Admin Foundation & Fulfillment
 - [ ] F7 — Admin Operations
