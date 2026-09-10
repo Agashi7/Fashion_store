@@ -17,6 +17,7 @@ from app.modules.coupons.service import ScopedCartLine, redeem_coupon
 from app.modules.customers.models import Address, Customer
 from app.modules.customers.service import get_or_create_guest_customer
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
+from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import PlaceOrderIn
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.products.models import Product, ProductVariant
@@ -243,6 +244,8 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
 
     db.commit()
     db.refresh(order)
+    if order.status == OrderStatus.CONFIRMED:
+        notify_order_status(db, order)  # only after commit — see notifications.py
     return order
 
 
@@ -285,4 +288,5 @@ def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order
     transition_order_status(db, order, OrderStatus.CANCELLED, staff_id=None, note="Self-service cancellation")
     db.commit()
     db.refresh(order)
+    notify_order_status(db, order)
     return order

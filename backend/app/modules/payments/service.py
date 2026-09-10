@@ -14,13 +14,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.modules.cart.models import Cart
-from app.modules.customers.models import Customer
 from app.modules.orders.models import Order, OrderStatus
+from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.service import transition_order_status
 from app.modules.payments.gateway import PaymentGateway
 from app.modules.payments.models import Payment, PaymentStatus, WebhookLog
 from app.modules.payments.schemas import CreatePaymentOrderOut
-from app.tasks.notification_tasks import send_whatsapp_template
 
 
 def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) -> CreatePaymentOrderOut:
@@ -103,12 +102,8 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
                 if order.customer_id:
                     _clear_customer_cart(db, order.customer_id)
             db.commit()
-            if order is not None and order.customer_id:
-                customer = db.get(Customer, order.customer_id)
-                if customer is not None:
-                    send_whatsapp_template.delay(
-                        to=customer.phone, template_name="order_confirmed", params={"order_id": order.id}
-                    )
+            if order is not None:
+                notify_order_status(db, order)  # only after commit — see orders/notifications.py
         else:
             db.commit()
     elif event_type == "payment.failed":

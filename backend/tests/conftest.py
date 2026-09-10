@@ -65,6 +65,20 @@ def fake_gateway():
     return FakePaymentGateway()
 
 
+@pytest.fixture(autouse=True)
+def fake_whatsapp(monkeypatch):
+    # Every notification send goes through `app.modules.whatsapp.client`
+    # as a module attribute (see app/tasks/notification_tasks.py's own
+    # comment on why) specifically so this monkeypatch is observed instead
+    # of a real network call to Meta's API firing during tests.
+    from app.modules.whatsapp import client as whatsapp_client_module
+    from tests.fake_whatsapp import FakeWhatsAppSender
+
+    fake = FakeWhatsAppSender()
+    monkeypatch.setattr(whatsapp_client_module, "get_whatsapp_client", lambda: fake)
+    return fake
+
+
 @pytest.fixture()
 def client(db_session, fake_gateway):
     from app.main import app
