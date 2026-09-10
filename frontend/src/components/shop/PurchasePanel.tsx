@@ -1,10 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { discountPercent, formatInr } from "@/lib/format";
 import { useCartStore } from "@/store/cart-store";
 import type { ProductDetail } from "@/lib/api/catalog";
+import { useIsAuthenticated } from "@/lib/auth/tokens";
+import { addToWishlist, listWishlist, removeFromWishlist } from "@/lib/api/wishlist";
+import type { WishlistItem } from "@/lib/api/wishlist";
 
 type Variant = ProductDetail["variants"][number];
 
@@ -35,6 +39,74 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
   const error = useCartStore((state) => state.error);
   const selected = useMemo(() => variants.find((v) => v.id === selectedId) ?? firstAvailable, [variants, selectedId, firstAvailable]);
 
+  // Wishlist heart — registered shoppers only (module 1.8 has no guest
+  // path). The list is fetched once on mount when logged in and kept in
+  // local state; toggling re-derives against `selected` on every variant
+  // switch instead of re-fetching, since a heart follows the exact
+  // size/colour variant, not the product as a whole.
+  const router = useRouter();
+  const pathname = usePathname();
+  const loggedIn = useIsAuthenticated("customer");
+  const [wishlist, setWishlist] = useState<WishlistItem[] | null>(null);
+  const [isWishlistBusy, setIsWishlistBusy] = useState(false);
+  // Guards against a real race: the mount-time GET below can still be
+  // in flight when the shopper clicks the heart (a plausible ordering —
+  // toggling doesn't wait for the initial list). If that GET resolves
+  // *after* the toggle's own state update, its `.then(setWishlist)`
+  // would silently overwrite the just-added/removed entry with the
+  // stale pre-toggle snapshot — the backend has the change, but the
+  // heart flips back to empty. Once any toggle has happened, later
+  // background fetches for this mount no longer get to clobber it.
+  const hasToggledWishlist = useRef(false);
+
+  // Clears the stale list the moment login state flips — a render-time
+  // adjustment (same pattern as the variant-reset above) rather than an
+  // extra branch inside the effect, which the set-state-in-effect rule
+  // flags for any synchronous (non-callback) setState.
+  const [wishlistLoadedFor, setWishlistLoadedFor] = useState(loggedIn);
+  if (wishlistLoadedFor !== loggedIn) {
+    setWishlistLoadedFor(loggedIn);
+    setWishlist(null);
+  }
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    hasToggledWishlist.current = false;
+    listWishlist()
+      .then((data) => {
+        if (!hasToggledWishlist.current) setWishlist(data);
+      })
+      .catch(() => {
+        if (!hasToggledWishlist.current) setWishlist([]);
+      });
+  }, [loggedIn]);
+
+  const wishlistEntry = useMemo(() => wishlist?.find((item) => item.variant_id === selected?.id), [wishlist, selected]);
+
+  async function handleToggleWishlist() {
+    if (!loggedIn) {
+      router.push(`/login?next=${encodeURIComponent(pathname)}`);
+      return;
+    }
+    if (!selected) return;
+    hasToggledWishlist.current = true;
+    setIsWishlistBusy(true);
+    try {
+      if (wishlistEntry) {
+        await removeFromWishlist(wishlistEntry.id);
+        setWishlist((current) => current?.filter((item) => item.id !== wishlistEntry.id) ?? current);
+      } else {
+        const created = await addToWishlist({ variantId: selected.id });
+        setWishlist((current) => [...(current ?? []), created]);
+      }
+    } catch {
+      // Best-effort — the heart just doesn't flip; no dedicated error UI
+      // for a low-stakes toggle like this one.
+    } finally {
+      setIsWishlistBusy(false);
+    }
+  }
+
   const sizes = Array.from(new Set(variants.map((v) => v.size)));
   const colors = Array.from(new Set(variants.map((v) => v.color)));
 
@@ -54,14 +126,26 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-baseline gap-2">
-        <span className="text-2xl font-semibold text-ink">{formatInr(selected.price)}</span>
-        {discount > 0 && (
-          <>
-            <span className="text-sm text-ink-soft line-through">{formatInr(basePrice)}</span>
-            <span className="rounded bg-good-soft px-2 py-0.5 text-xs font-semibold text-good">{discount}% off</span>
-          </>
-        )}
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <span className="text-2xl font-semibold text-ink">{formatInr(selected.price)}</span>
+          {discount > 0 && (
+            <>
+              <span className="text-sm text-ink-soft line-through">{formatInr(basePrice)}</span>
+              <span className="rounded bg-good-soft px-2 py-0.5 text-xs font-semibold text-good">{discount}% off</span>
+            </>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={handleToggleWishlist}
+          disabled={isWishlistBusy}
+          aria-label={wishlistEntry ? "Remove from wishlist" : "Save to wishlist"}
+          aria-pressed={Boolean(wishlistEntry)}
+          className="shrink-0 rounded-full border border-line p-2 text-lg leading-none text-ink-soft transition-colors hover:border-accent disabled:opacity-50"
+        >
+          {wishlistEntry ? "♥" : "♡"}
+        </button>
       </div>
 
       {sizes.length > 1 && (

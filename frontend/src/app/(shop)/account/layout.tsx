@@ -1,0 +1,72 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { checkAuthOnMount, useIsAuthenticated } from "@/lib/auth/tokens";
+
+const NAV_ITEMS = [
+  { href: "/account", label: "Profile" },
+  { href: "/account/orders", label: "Orders" },
+  { href: "/account/addresses", label: "Addresses" },
+  { href: "/account/wishlist", label: "Wishlist" },
+  { href: "/account/wallet", label: "Wallet" },
+  { href: "/account/data-request", label: "Data & Privacy" },
+];
+
+export default function AccountLayout({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  // Reactive for changes *during* the session — e.g. a silent-refresh
+  // failure clearing tokens while the shopper is already on an
+  // /account/* page.
+  const loggedIn = useIsAuthenticated("customer");
+  const [ready, setReady] = useState(false);
+
+  // A hard page load straight into /account/* (a refresh, a bookmark, a
+  // WhatsApp deep link) hydrates this layout with `loggedIn` still at
+  // useSyncExternalStore's SSR-safe "false" (it can't read localStorage
+  // on the server, so both the server and the first client render agree
+  // on "false" to avoid a hydration mismatch). The real value only
+  // arrives a render later — but by then a redirect effect keyed off
+  // `loggedIn` alone has already fired and bounced a genuinely logged-in
+  // shopper to /login. checkAuthOnMount() does a direct localStorage
+  // read instead, not tied to that hydration dance, so this gets the
+  // real answer on the very first run. See its doc comment for why the
+  // check has to live there rather than inlined here.
+  useEffect(() => {
+    checkAuthOnMount("customer", (loggedInNow) => {
+      if (loggedInNow) setReady(true);
+      else router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Covers a token clearing later in the session, once `ready` is true.
+  useEffect(() => {
+    if (ready && !loggedIn) {
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+    }
+  }, [ready, loggedIn, pathname, router]);
+
+  if (!ready) return null; // checking auth, or redirecting
+
+  return (
+    <div className="flex flex-col gap-6 md:flex-row md:items-start">
+      <nav className="flex shrink-0 gap-2 overflow-x-auto md:w-44 md:flex-col md:overflow-visible">
+        {NAV_ITEMS.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`shrink-0 rounded-md px-3 py-2 text-sm ${
+              pathname === item.href ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-surface"
+            }`}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <div className="flex-1">{children}</div>
+    </div>
+  );
+}

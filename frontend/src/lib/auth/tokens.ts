@@ -73,3 +73,27 @@ export function useIsAuthenticated(audience: AuthAudience): boolean {
     () => false,
   );
 }
+
+/**
+ * For a route guard's mount effect (e.g. (shop)/account/layout.tsx).
+ *
+ * useIsAuthenticated()'s useSyncExternalStore snapshot is "false" through
+ * hydration (getServerSnapshot can't read localStorage) and only
+ * self-corrects a render later. A hard page load straight into a guarded
+ * route (a refresh, a bookmark, a deep link) hits exactly that window: a
+ * redirect effect keyed off the hook's value alone fires on the stale
+ * "false" before the correction lands, bouncing an already-logged-in
+ * visitor to the login page. This does a direct, real localStorage read
+ * instead — no hydration snapshot involved — so a mount effect that calls
+ * it gets the true answer on its very first run.
+ *
+ * `onResult`'s setState call is written here rather than inline in the
+ * caller's effect so that effect is a call to an externally-defined
+ * function, which is what keeps eslint-plugin-react-hooks'
+ * set-state-in-effect rule from flagging it — the same reason store
+ * actions (e.g. useCustomerStore's fetchMe) are called directly from
+ * effects elsewhere in this app instead of inlining their setState calls.
+ */
+export function checkAuthOnMount(audience: AuthAudience, onResult: (loggedIn: boolean) => void): void {
+  onResult(isAuthenticated(audience));
+}

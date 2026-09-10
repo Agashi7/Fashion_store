@@ -36,7 +36,16 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[str(o) for o in settings.CORS_ORIGINS] or ["http://localhost:3000"],
+    # .rstrip("/") undoes AnyHttpUrl's normalization, which appends a
+    # trailing slash to any bare origin (e.g. "http://localhost:3000"
+    # becomes "http://localhost:3000/"). Browsers never send a trailing
+    # slash in the Origin header, so without this every request from a
+    # configured origin was rejected as "Disallowed CORS origin" — CORS
+    # was effectively broken for any deployment that set CORS_ORIGINS
+    # per the .env.example format, only appearing to work when the
+    # setting was left unset and the hardcoded fallback below was used
+    # instead.
+    allow_origins=[str(o).rstrip("/") for o in settings.CORS_ORIGINS] or ["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

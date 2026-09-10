@@ -78,8 +78,9 @@ npm run generate:api-types
   displayed price/stock genuinely depends on it.
 - **"Add to Cart" was visibly, honestly disabled in F2**, not hidden and
   not faked — cart wiring was deferred to F3, and is now real (see
-  below). The wishlist heart is still omitted for now: it needs customer
-  auth UI that doesn't exist until Phase F5.
+  below). The wishlist heart was also omitted at this point — it needs
+  customer auth UI that didn't exist until Phase F5, where it's now
+  wired in (see the F5 notes below).
 - **The anonymous cart identity is a header, not a cookie.**
   `X-Guest-Cart-Token` (`lib/cart/guest-token.ts`) is stored in
   localStorage and attached to every `customerApi` request by one
@@ -135,6 +136,95 @@ npm run generate:api-types
   `checkout/page.tsx`, a fourth in `store/cart-store.ts`) into one
   shared `lib/api/error-message.ts`.
 
+## Architecture notes (Phase F5 — Account)
+
+- **Login lives at `(shop)/login`, not `(shop)/account/login`.** The
+  account section is guarded by a layout that redirects to login when
+  logged out — nesting the login page itself under `/account` would
+  create an infinite redirect loop the moment it tried to render.
+- **Email login/register plus phone OTP, one form, four modes.** The
+  backend exposes both (`POST /customers/otp/verify` and `POST
+  /customers/login` / `/register`); the login page is a single client
+  component switching between `otp-phone` / `otp-verify` / `email-login`
+  / `email-register` local state rather than four separate routes, since
+  they share the "then redirect to `?next=`" behaviour.
+- **A real, reproducible bug found by testing a hard page load against
+  `/account/*`, not just a client-side navigation to it**: the account
+  layout's guard used `useIsAuthenticated()`
+  (`useSyncExternalStore`-backed, SSR-safe default `false` since
+  `getServerSnapshot` can't read `localStorage`) directly in a
+  `useEffect` that redirects to `/login` when logged out. On a hard page
+  load straight into a guarded route — a refresh, a bookmark, a WhatsApp
+  deep link — that hook's value is still at its SSR-safe `false` on the
+  very first effect flush; the *real* value only lands a render later,
+  by which point the redirect effect has already fired and bounced a
+  genuinely logged-in shopper back to `/login`. Confirmed with a
+  Playwright repro (log in, then a **hard** `page.goto('/account')`) and
+  fixed in `lib/auth/tokens.ts` (`checkAuthOnMount`) + `account/layout.tsx`:
+  the mount check now does a direct, non-hook `isAuthenticated()`
+  localStorage read instead of trusting the hydration-safe snapshot.
+  Purely client-side navigation between `/account/*` pages was never
+  affected — only a genuine full page load was.
+- **A second real backend bug, found the same way**: `CORS_ORIGINS` is
+  typed `list[AnyHttpUrl]` in `app/core/config.py`, and pydantic's
+  `AnyHttpUrl` normalizes a bare origin by appending a trailing slash
+  (`"http://localhost:3000"` → `"http://localhost:3000/"`). Browsers
+  never send a trailing slash in the `Origin` header, so
+  `CORSMiddleware(allow_origins=[str(o) for o in settings.CORS_ORIGINS])`
+  rejected every request from a properly configured origin — CORS only
+  "worked" by accident when `CORS_ORIGINS` was left unset and
+  `app.main`'s hardcoded no-trailing-slash fallback kicked in instead,
+  which is exactly what every prior phase's verification had been
+  running against. Setting `CORS_ORIGINS` explicitly (as `.env.example`
+  itself documents) broke every browser request with "blocked by CORS
+  policy," reproduced with a plain `curl -X OPTIONS` against the
+  backend. Fixed with `.rstrip("/")` in `app/main.py`; regression test
+  in `backend/tests/test_cors_config.py`.
+- **The wishlist heart lives in `PurchasePanel`**, gated by
+  `useIsAuthenticated("customer")` — an unauthenticated click redirects
+  to `/login?next=<pdp path>` instead of failing silently or hiding the
+  heart. It fetches the shopper's full wishlist once per mount and
+  derives `isWishlisted` for the *currently selected variant* (not the
+  product as a whole — a heart follows the exact size/colour, matching
+  `WishlistItemOut.variant_id`), re-deriving on a variant switch without
+  a re-fetch. A `hasToggledWishlist` ref guards against a genuine (if
+  narrow) race: if the initial `GET /wishlist` is still in flight when
+  the shopper clicks the heart, its `.then(setWishlist)` resolving after
+  the toggle's own optimistic update would otherwise silently revert a
+  successful add/remove in the UI while the backend already has it.
+- **Order cancel eligibility is a client-side guess, not a backend
+  contract.** `account/orders/[id]/page.tsx` shows a Cancel button for a
+  small hardcoded set of statuses (`placed`/`confirmed`/`packed`); the
+  actual cutoff is server-configured
+  (`store_settings.cancellation_cutoff_status`) and isn't exposed to the
+  storefront. This only decides whether to *show* the button — the
+  backend's own rejection is the real enforcement, and its error message
+  (via the shared `errorMessage()` helper) is what a shopper sees if the
+  guess is wrong. Documented inline in the file, not a silent
+  simplification.
+- **Returns are submitted as multipart form data** (`lib/api/orders.ts`
+  `requestReturn`), since `POST /orders/{id}/return` accepts an optional
+  photo upload alongside the reason — the only multipart submission
+  outside catalog-ops admin work.
+- **Wallet is read-only in the storefront.** Credits/debits
+  (`WalletLedgerOut`) are staff-issued only (goodwill credit, refund to
+  wallet); there's no customer-facing top-up or spend action, just the
+  balance and statement (`account/wallet/page.tsx`).
+- **Data & Privacy (`account/data-request/page.tsx`) is DPDP
+  export/deletion self-service** (Module 5.4, India's Digital Personal
+  Data Protection Act) — file a request, see its status and due date.
+  Resolution is staff-only; the page has no admin-side actions.
+- **The profile page reuses the render-time form-seeding pattern** from
+  `PurchasePanel`'s variant reset (`seededFor` tracking `customer.id`)
+  rather than a `useEffect`, for the same `set-state-in-effect` lint
+  reason. Every page's initial data fetch uses a direct
+  `.then(setState)`/`.catch(...)` chain in its effect rather than
+  calling a locally-declared `async function load()` — a call to a
+  same-file function is exactly what that lint rule flags (regardless
+  of the callee being `async`), while a promise chain written inline,
+  or a call to a function imported from another file (e.g. a Zustand
+  store action), is not.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -169,6 +259,21 @@ npm run generate:api-types
       crashing as a bare 500) fixed in the same pass. Full Razorpay
       Checkout *completion* needs real Razorpay test-mode keys to
       verify beyond this point.
-- [ ] F5 — Account
+- [x] **F5 — Account**: login (email + phone OTP, one form), an
+      auth-guarded `/account` section (profile edit + marketing consent,
+      addresses CRUD, order history/detail with self-cancel and
+      return/exchange requests, read-only wallet statement, wishlist
+      list, DPDP data export/deletion requests), and the wishlist heart
+      wired into the PDP. Verified against a live backend: registered a
+      customer, placed and advanced a real COD order through staff
+      status transitions to `delivered`, then drove the full flow in a
+      real browser — email login, profile edit, add an address, cancel
+      a still-cancellable order, submit a return on the delivered one,
+      wishlist add/remove from the PDP heart, view a staff-issued wallet
+      credit, file a data export request — with zero console errors.
+      Surfaced and fixed two real, previously-latent bugs along the way
+      (a CORS trailing-slash bug in the backend, and a hydration-timing
+      redirect race in the account guard) — see the architecture notes
+      above.
 - [ ] F6 — Admin Foundation & Fulfillment
 - [ ] F7 — Admin Operations
