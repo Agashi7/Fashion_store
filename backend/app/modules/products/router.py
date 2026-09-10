@@ -1,0 +1,229 @@
+"""Catalog endpoints: categories, products/variants/images (admin CRUD),
+the public PLP/PDP, and search+autocomplete.
+
+Ref: Master Plan WP04. Catalog mutation endpoints are `require_any_staff`
+(Owner or Staff) rather than Owner-only: Module 9 frames catalog upkeep as
+"built for non-technical staff," and Module 13.1 only carves financial
+reports and payment/settings out of the Staff role — catalog editing isn't
+named as restricted.
+"""
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db, require_any_staff
+from app.core.i18n import Language
+from app.core.media import upload_image
+from app.modules.audit.service import record_audit
+from app.modules.products import service
+from app.modules.products.models import Category, Product
+from app.modules.products.schemas import (
+    CategoryCreateIn,
+    CategoryOut,
+    CategoryTreeNode,
+    CategoryUpdateIn,
+    ImageOut,
+    ProductAdminOut,
+    ProductCreateIn,
+    ProductDetailOut,
+    ProductListOut,
+    ProductUpdateIn,
+    SearchResultOut,
+    VariantIn,
+    VariantOut,
+    VariantUpdateIn,
+)
+from app.modules.products.service import ListingFilters, SortOption
+from app.modules.settings.service import check_serviceability
+from app.modules.staff.models import Staff
+
+router = APIRouter(tags=["catalog"])
+
+
+def _build_tree_node(category: Category) -> CategoryTreeNode:
+    node = CategoryTreeNode.model_validate(category)
+    node.children = [_build_tree_node(c) for c in category.children if c.is_active]
+    return node
+
+
+# --- Categories -----------------------------------------------------------
+
+
+@router.get("/categories/tree", response_model=list[CategoryTreeNode])
+def category_tree(db: Session = Depends(get_db)) -> list[CategoryTreeNode]:
+    return [_build_tree_node(c) for c in service.get_category_tree(db)]
+
+
+@router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
+def create_category(
+    payload: CategoryCreateIn, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> Category:
+    category = service.create_category(db, payload)
+    record_audit(
+        db, staff=acting_staff, action="category.create", entity_type="category",
+        entity_id=category.id, after=payload.model_dump(),
+    )
+    db.commit()
+    return category
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: str,
+    payload: CategoryUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> Category:
+    category = service.update_category(db, category_id, payload)
+    record_audit(
+        db, staff=acting_staff, action="category.update", entity_type="category",
+        entity_id=category.id, after=payload.model_dump(exclude_unset=True),
+    )
+    db.commit()
+    return category
+
+
+# --- Products: PLP / PDP / search (public) --------------------------------
+
+
+@router.get("/products", response_model=ProductListOut)
+def list_products(
+    db: Session = Depends(get_db),
+    category_id: str | None = None,
+    size: str | None = None,
+    color: str | None = None,
+    fabric: str | None = None,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    in_stock_only: bool = False,
+    on_discount_only: bool = False,
+    sort: SortOption = SortOption.NEWEST,
+    limit: int = Query(default=24, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ProductListOut:
+    filters = ListingFilters(
+        category_id=category_id, size=size, color=color, fabric=fabric,
+        min_price=min_price, max_price=max_price, in_stock_only=in_stock_only,
+        on_discount_only=on_discount_only, sort=sort, limit=limit, offset=offset,
+    )
+    items, total = service.list_products(db, filters)
+    return ProductListOut(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/products/{slug}", response_model=ProductDetailOut)
+def get_product(
+    slug: str,
+    db: Session = Depends(get_db),
+    lang: Language = "en",
+    pincode: str | None = Query(default=None, description="Used to estimate delivery window"),
+) -> ProductDetailOut:
+    delivery_days = None
+    if pincode:
+        serviceability = check_serviceability(db, pincode)
+        delivery_days = serviceability.standard_delivery_days
+
+    product = db.execute(select(Product).where(Product.slug == slug)).scalar_one_or_none()
+    if product is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
+
+    detail = service.get_product_detail(db, slug, estimated_delivery_days=delivery_days)
+    return service.localize_product_detail(detail, product, lang)
+
+
+@router.get("/search", response_model=SearchResultOut)
+def search(q: str = Query(..., min_length=1), db: Session = Depends(get_db)) -> SearchResultOut:
+    return service.search_products(db, q)
+
+
+# --- Products: admin CRUD --------------------------------------------------
+
+
+@router.post("/products", response_model=ProductAdminOut, status_code=status.HTTP_201_CREATED)
+def create_product(
+    payload: ProductCreateIn, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+):
+    product = service.create_product(db, payload)
+    record_audit(
+        db, staff=acting_staff, action="product.create", entity_type="product",
+        entity_id=product.id, after={"name": product.name, "slug": product.slug},
+    )
+    db.commit()
+    return service.to_admin_out(service.get_product_or_404(db, product.id))
+
+
+@router.get("/products/admin/{product_id}", response_model=ProductAdminOut)
+def get_product_admin(
+    product_id: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+):
+    return service.to_admin_out(service.get_product_or_404(db, product_id))
+
+
+@router.patch("/products/admin/{product_id}", response_model=ProductAdminOut)
+def update_product(
+    product_id: str,
+    payload: ProductUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+):
+    before = service.get_product_or_404(db, product_id)
+    before_snapshot = {"name": before.name, "base_price": float(before.base_price), "is_active": before.is_active}
+    product = service.update_product(db, product_id, payload)
+    record_audit(
+        db, staff=acting_staff, action="product.update", entity_type="product",
+        entity_id=product.id, before=before_snapshot, after=payload.model_dump(exclude_unset=True),
+    )
+    db.commit()
+    return service.to_admin_out(service.get_product_or_404(db, product_id))
+
+
+@router.post("/products/admin/{product_id}/variants", response_model=VariantOut, status_code=status.HTTP_201_CREATED)
+def add_variant(
+    product_id: str,
+    payload: VariantIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+):
+    variant = service.add_variant(db, product_id, payload)
+    record_audit(
+        db, staff=acting_staff, action="variant.create", entity_type="product_variant",
+        entity_id=variant.id, after=payload.model_dump(),
+    )
+    db.commit()
+    product = service.get_product_or_404(db, product_id)
+    return service.variant_out(variant, product.low_stock_threshold)
+
+
+@router.patch("/products/admin/variants/{variant_id}", response_model=VariantOut)
+def update_variant(
+    variant_id: str,
+    payload: VariantUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+):
+    variant = service.update_variant(db, variant_id, payload)
+    record_audit(
+        db, staff=acting_staff, action="variant.update", entity_type="product_variant",
+        entity_id=variant.id, after=payload.model_dump(exclude_unset=True),
+    )
+    db.commit()
+    product = service.get_product_or_404(db, variant.product_id)
+    return service.variant_out(variant, product.low_stock_threshold)
+
+
+@router.post("/products/admin/{product_id}/images", response_model=ImageOut, status_code=status.HTTP_201_CREATED)
+async def upload_product_image(
+    product_id: str,
+    file: UploadFile = File(...),
+    is_primary: bool = False,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+):
+    contents = await file.read()
+    url = upload_image(contents, folder=f"products/{product_id}")
+    image = service.add_image(db, product_id, url=url, is_primary=is_primary)
+    record_audit(
+        db, staff=acting_staff, action="product_image.upload", entity_type="product_image",
+        entity_id=image.id, after={"url": url, "is_primary": is_primary},
+    )
+    db.commit()
+    return image

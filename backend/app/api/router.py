@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from app.modules.audit.router import router as audit_router
 from app.modules.customers.router import router as customers_router
+from app.modules.products.router import router as products_router
 from app.modules.settings.router import router as settings_router
 from app.modules.staff.router import router as staff_router
 
@@ -18,3 +19,4 @@ api_router.include_router(settings_router)
 api_router.include_router(staff_router)
 api_router.include_router(audit_router)
 api_router.include_router(customers_router)
+api_router.include_router(products_router)

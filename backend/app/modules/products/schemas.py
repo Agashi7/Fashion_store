@@ -1,0 +1,213 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.modules.products.models import OutOfStockBehavior
+
+# --- Categories -----------------------------------------------------------
+
+
+class CategoryCreateIn(BaseModel):
+    name: str
+    name_ta: str | None = None
+    slug: str
+    parent_id: str | None = None
+    description: str | None = None
+    description_ta: str | None = None
+    banner_image_url: str | None = None
+    meta_title: str | None = None
+    meta_description: str | None = None
+    sort_order: int = 0
+    is_active: bool = True
+
+
+class CategoryUpdateIn(BaseModel):
+    name: str | None = None
+    name_ta: str | None = None
+    slug: str | None = None
+    parent_id: str | None = None
+    description: str | None = None
+    description_ta: str | None = None
+    banner_image_url: str | None = None
+    meta_title: str | None = None
+    meta_description: str | None = None
+    sort_order: int | None = None
+    is_active: bool | None = None
+
+
+class CategoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    slug: str
+    parent_id: str | None
+    banner_image_url: str | None
+    description: str | None
+    sort_order: int
+    is_active: bool
+
+
+class CategoryTreeNode(CategoryOut):
+    children: list["CategoryTreeNode"] = Field(default_factory=list)
+
+
+# --- Variants / Images ------------------------------------------------------
+
+
+class VariantIn(BaseModel):
+    size: str
+    color: str
+    sku: str
+    barcode: str | None = None
+    price: float
+    stock_qty: int = 0
+    out_of_stock_behavior: OutOfStockBehavior = OutOfStockBehavior.AUTO_HIDE
+    is_active: bool = True
+
+
+class VariantUpdateIn(BaseModel):
+    size: str | None = None
+    color: str | None = None
+    price: float | None = None
+    stock_qty: int | None = None
+    out_of_stock_behavior: OutOfStockBehavior | None = None
+    is_active: bool | None = None
+
+
+class VariantOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    size: str
+    color: str
+    sku: str
+    barcode: str | None
+    price: float
+    stock_qty: int
+    out_of_stock_behavior: OutOfStockBehavior
+    is_active: bool
+    in_stock: bool
+    low_stock_message: str | None = None
+
+
+class ImageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    url: str
+    is_primary: bool
+    sort_order: int
+
+
+# --- Products ---------------------------------------------------------------
+
+
+class ProductCreateIn(BaseModel):
+    name: str
+    name_ta: str | None = None
+    slug: str
+    description: str | None = None
+    description_ta: str | None = None
+    category_id: str
+    secondary_category_ids: list[str] = Field(default_factory=list)
+    base_price: float
+    fabric: str | None = None
+    tags: str | None = None
+    size_chart_cm_json: str | None = None
+    size_chart_in_json: str | None = None
+    care_instructions: str | None = None
+    meta_title: str | None = None
+    meta_description: str | None = None
+    low_stock_threshold: int = 5
+    is_active: bool = True
+    variants: list[VariantIn] = Field(default_factory=list)
+
+
+class ProductUpdateIn(BaseModel):
+    name: str | None = None
+    name_ta: str | None = None
+    slug: str | None = None
+    description: str | None = None
+    description_ta: str | None = None
+    category_id: str | None = None
+    secondary_category_ids: list[str] | None = None
+    base_price: float | None = None
+    fabric: str | None = None
+    tags: str | None = None
+    size_chart_cm_json: str | None = None
+    size_chart_in_json: str | None = None
+    care_instructions: str | None = None
+    meta_title: str | None = None
+    meta_description: str | None = None
+    low_stock_threshold: int | None = None
+    is_active: bool | None = None
+
+
+class ProductListItemOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    category_id: str
+    base_price: float
+    min_price: float
+    max_discount_percent: float
+    primary_image_url: str | None
+    in_stock: bool
+
+
+class ProductListOut(BaseModel):
+    items: list[ProductListItemOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class RelatedProductOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    min_price: float
+    primary_image_url: str | None
+
+
+class ProductDetailOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    description: str | None
+    category_id: str
+    base_price: float
+    fabric: str | None
+    size_chart_cm_json: str | None
+    size_chart_in_json: str | None
+    care_instructions: str | None
+    meta_title: str | None
+    meta_description: str | None
+    is_active: bool
+    variants: list[VariantOut]
+    images: list[ImageOut]
+    related_products: list[RelatedProductOut]
+    estimated_delivery_days: int | None = None
+
+
+class ProductAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    slug: str
+    category_id: str
+    base_price: float
+    fabric: str | None
+    is_active: bool
+    low_stock_threshold: int
+    created_at: datetime
+    variants: list[VariantOut]
+    images: list[ImageOut]
+
+
+class SearchResultOut(BaseModel):
+    query: str
+    results: list[ProductListItemOut]
+    suggested_categories: list[CategoryOut] = Field(default_factory=list)
