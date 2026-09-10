@@ -14,6 +14,7 @@ from app.modules.compliance.router import router as compliance_router
 from app.modules.coupons.router import router as coupons_router
 from app.modules.customers.router import router as customers_router
 from app.modules.logistics.router import router as logistics_router
+from app.modules.marketing.router import router as marketing_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
 from app.modules.products.router import router as products_router
@@ -44,3 +45,4 @@ api_router.include_router(reviews_router)
 api_router.include_router(wishlist_router)
 api_router.include_router(cms_router)
 api_router.include_router(compliance_router)
+api_router.include_router(marketing_router)

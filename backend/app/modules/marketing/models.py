@@ -1,0 +1,60 @@
+"""Broadcast Messaging — Reconciled Spec Module 12.3.
+
+Ref: Master Plan WP20. Per the spec's own note: broadcast "needs a new
+broadcasts table (id, message_template, target_segment, scheduled_at,
+sent_count, status)... none of which the notification-only WhatsApp
+architecture was designed for" — Phase 1-2's WhatsApp send path only
+ever fires from an order/account event a shopper triggered; this is the
+first bulk, owner-initiated send.
+
+`created_at`/`updated_at` are additions beyond the spec's literal
+column list (same "documented addition" pattern as returns.resolution_note,
+whatsapp_logs.phone, etc.) — every other NEW table in this codebase
+carries at least one timestamp, and an admin broadcast list needs one to
+sort by; `updated_at` doubles as "when did this last change status"
+(queued/sending/sent/failed) since there's no separate sent_at column
+in the spec's schema either.
+"""
+import enum
+from datetime import datetime
+
+from sqlalchemy import DateTime, Enum, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+from app.db.mixins import TimestampMixin, UpdatedAtMixin, UUIDPKMixin
+
+
+class BroadcastTargetSegment(str, enum.Enum):
+    # The only segment v1 implements: every customers.marketing_consent
+    # row (Module 7.3's opt-in). The column exists for future segments
+    # (by purchase history, by category, ...) the spec never specifies —
+    # inventing those now would be guessing, not building from the spec.
+    ALL_OPTED_IN = "all_opted_in"
+
+
+class BroadcastStatus(str, enum.Enum):
+    DRAFT = "draft"  # created, not yet dispatched — safe, no sends have happened
+    SCHEDULED = "scheduled"  # dispatched: either queued for immediate send or an ETA-scheduled Celery task is pending
+    SENDING = "sending"  # the batch task is actively iterating recipients
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class Broadcast(UUIDPKMixin, TimestampMixin, UpdatedAtMixin, Base):
+    __tablename__ = "broadcasts"
+
+    # A template *name* registered in whatsapp/templates.py with
+    # category="marketing" — validated at creation time
+    # (marketing/service.py::create_broadcast), not a freeform message
+    # string: Meta's Cloud API requires a pre-approved template for any
+    # marketing-category send.
+    message_template: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_segment: Mapped[BroadcastTargetSegment] = mapped_column(
+        Enum(BroadcastTargetSegment, native_enum=False), default=BroadcastTargetSegment.ALL_OPTED_IN, nullable=False
+    )
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[BroadcastStatus] = mapped_column(
+        Enum(BroadcastStatus, native_enum=False), default=BroadcastStatus.DRAFT, nullable=False
+    )

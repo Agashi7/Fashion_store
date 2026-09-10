@@ -8,9 +8,13 @@ here fixes the *order* this client substitutes named params into Meta's
 positional {{1}}, {{2}}... placeholders, so registering a template's real
 copy later only means matching that order, not touching call sites.
 
-Broadcast/marketing-category sends are Phase 3 (Resolution Note #3) and
-deliberately absent from this registry — this client only ever sends
-templates a shopper's own order or account action triggered.
+Marketing-category templates (Phase 3, Master Plan WP20) are registered
+here too, alongside the notification-only ones — same registry, same
+`get_template_spec` validation, just a different `category` value. What
+distinguishes a broadcast template from a transactional one isn't a
+separate registry; it's that marketing/service.py only ever sends
+`category == "marketing"` entries, and only through the batch broadcast
+path, never from an order/account event.
 """
 from dataclasses import dataclass
 
@@ -18,7 +22,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class TemplateSpec:
     param_keys: tuple[str, ...]
-    category: str  # "utility" | "authentication" — Meta's own template categories
+    category: str  # "utility" | "authentication" | "marketing" — Meta's own template categories
 
 
 TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
@@ -43,6 +47,14 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     # — Module 1.8's wishlist restock/discount alerts, WP16.
     "wishlist_back_in_stock": TemplateSpec(param_keys=("product_name",), category="utility"),
     "wishlist_price_drop": TemplateSpec(param_keys=("product_name", "new_price"), category="utility"),
+    # Module 12.3 (WP20) — an example marketing-category template, ready
+    # for whenever the owner actually gets one approved in Meta Business
+    # Manager (Open Question #5's lead-time note). marketing/service.py's
+    # batch sender only ever fills `customer_name` per recipient — there's
+    # no broadcast-level custom-params mechanism (the spec's own
+    # `broadcasts` schema has no such column), so a marketing template
+    # used for broadcast may only declare `customer_name` here, or none.
+    "festival_sale_announcement": TemplateSpec(param_keys=("customer_name",), category="marketing"),
 }
 
 

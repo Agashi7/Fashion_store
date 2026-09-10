@@ -17,6 +17,7 @@ celery_app = Celery(
     include=[
         "app.tasks.notification_tasks",
         "app.tasks.cart_tasks",
+        "app.tasks.marketing_tasks",
     ],
 )
 
