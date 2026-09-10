@@ -22,3 +22,4 @@ from app.modules.settings import models as settings_models  # noqa: F401,E402
 from app.modules.staff import models as staff_models  # noqa: F401,E402
 from app.modules.wallet import models as wallet_models  # noqa: F401,E402
 from app.modules.whatsapp import models as whatsapp_models  # noqa: F401,E402
+from app.modules.wishlist import models as wishlist_models  # noqa: F401,E402

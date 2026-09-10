@@ -21,6 +21,7 @@ from app.modules.reviews.router import router as reviews_router
 from app.modules.settings.router import router as settings_router
 from app.modules.staff.router import router as staff_router
 from app.modules.wallet.router import router as wallet_router
+from app.modules.wishlist.router import router as wishlist_router
 
 api_router = APIRouter()
 
@@ -38,3 +39,4 @@ api_router.include_router(logistics_router)
 api_router.include_router(returns_router)
 api_router.include_router(wallet_router)
 api_router.include_router(reviews_router)
+api_router.include_router(wishlist_router)

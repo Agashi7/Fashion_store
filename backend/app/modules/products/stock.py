@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.modules.products.models import Product, ProductVariant
+from app.modules.wishlist.service import notify_restock_alerts
 from app.tasks.notification_tasks import send_whatsapp_template
 
 
@@ -51,6 +52,10 @@ def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     product = db.get(Product, variant.product_id)
     if product is not None:
         maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
+    if stock_before == 0 and variant.stock_qty > 0:
+        # Module 1.8 — a wishlisted variant coming back from zero stock,
+        # for shoppers who opted into restock alerts on it.
+        notify_restock_alerts(db, variant)
     return variant
 
 

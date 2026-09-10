@@ -37,6 +37,7 @@ from app.modules.products.schemas import (
     VariantOut,
     VariantUpdateIn,
 )
+from app.modules.wishlist.service import notify_discount_alerts
 
 # --- Categories --------------------------------------------------------
 
@@ -157,11 +158,16 @@ def update_variant(db: Session, variant_id: str, payload: VariantUpdateIn) -> Pr
     variant = db.get(ProductVariant, variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
+    price_before = float(variant.price)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(variant, field, value)
     db.commit()
     db.refresh(variant)
     bump_products_cache_version()
+    if payload.price is not None and payload.price < price_before:
+        # Module 1.8 — a wishlisted variant's price just dropped, for
+        # shoppers who opted into discount alerts on it.
+        notify_discount_alerts(db, variant, new_price=float(variant.price))
     return variant
 
 

@@ -38,6 +38,11 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     # tracks; flagging that distinction here rather than silently lumping
     # it in with the others.
     "otp_code": TemplateSpec(param_keys=("otp",), category="authentication"),
+    # Not named in the spec's WhatsApp flow section either (same "utility
+    # send this app has a reason to make" logic as low_stock_alert above)
+    # — Module 1.8's wishlist restock/discount alerts, WP16.
+    "wishlist_back_in_stock": TemplateSpec(param_keys=("product_name",), category="utility"),
+    "wishlist_price_drop": TemplateSpec(param_keys=("product_name", "new_price"), category="utility"),
 }
 
 
