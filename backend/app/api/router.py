@@ -8,6 +8,8 @@ the Reconciled Spec's Technical Architecture section.
 from fastapi import APIRouter
 
 from app.modules.audit.router import router as audit_router
+from app.modules.cart.router import router as cart_router
+from app.modules.coupons.router import router as coupons_router
 from app.modules.customers.router import router as customers_router
 from app.modules.products.router import router as products_router
 from app.modules.settings.router import router as settings_router
@@ -20,3 +22,5 @@ api_router.include_router(staff_router)
 api_router.include_router(audit_router)
 api_router.include_router(customers_router)
 api_router.include_router(products_router)
+api_router.include_router(cart_router)
+api_router.include_router(coupons_router)

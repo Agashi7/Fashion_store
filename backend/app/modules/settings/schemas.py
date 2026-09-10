@@ -28,6 +28,7 @@ class StoreSettingsUpdateIn(BaseModel):
     cod_token_advance_amount: float | None = None
     reviews_auto_publish: bool | None = None
     return_window_days: int | None = None
+    default_tax_rate_percent: float | None = None
 
 
 class StoreSettingsOut(BaseModel):
@@ -43,6 +44,7 @@ class StoreSettingsOut(BaseModel):
     cod_token_advance_amount: float
     reviews_auto_publish: bool
     return_window_days: int
+    default_tax_rate_percent: float
     updated_at: datetime
 
 

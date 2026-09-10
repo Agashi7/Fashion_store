@@ -3,11 +3,11 @@ adjustments from Resolution Note #2 (Master Plan D2, IDN-1/IDN-3).
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.db.mixins import TimestampMixin, UUIDPKMixin
+from app.db.mixins import UUID_LENGTH, TimestampMixin, UUIDPKMixin
 
 
 class Customer(UUIDPKMixin, TimestampMixin, Base):
@@ -32,6 +32,27 @@ class Customer(UUIDPKMixin, TimestampMixin, Base):
     # Denormalised for fast reads; wallet_ledger (WP13) is the source of
     # truth and this column is kept in sync by that module's service layer.
     wallet_balance: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+
+
+class Address(UUIDPKMixin, TimestampMixin, Base):
+    """Module 2.5 — a dedicated `landmark` field because many addresses in
+    and around Kovilpatti taluks are best located by a nearby landmark
+    rather than a house/street number; printed on the shipping label
+    (Module 4's packing-slip generation, WP08)."""
+
+    __tablename__ = "addresses"
+
+    customer_id: Mapped[str] = mapped_column(
+        String(UUID_LENGTH), ForeignKey("customers.id"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(50), default="Home", nullable=False)
+    line1: Mapped[str] = mapped_column(String(300), nullable=False)
+    line2: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    landmark: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    city: Mapped[str] = mapped_column(String(100), nullable=False)
+    state: Mapped[str] = mapped_column(String(100), nullable=False)
+    pincode: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class OTPVerification(UUIDPKMixin, TimestampMixin, Base):

@@ -16,7 +16,8 @@ from app.core.config import get_settings
 from app.core.redis import get_redis
 from app.core.security import TokenAudience, TokenType, create_token, hash_password, verify_password
 from app.core.time import utcnow
-from app.modules.customers.models import Customer, OTPVerification
+from app.modules.customers.models import Address, Customer, OTPVerification
+from app.modules.customers.schemas import AddressIn, AddressUpdateIn
 
 settings = get_settings()
 
@@ -138,3 +139,67 @@ def issue_customer_tokens(customer: Customer) -> tuple[str, str]:
     access = create_token(subject=customer.id, audience=TokenAudience.CUSTOMER, token_type=TokenType.ACCESS)
     refresh = create_token(subject=customer.id, audience=TokenAudience.CUSTOMER, token_type=TokenType.REFRESH)
     return access, refresh
+
+
+# --- Address book (Module 2.5) ---------------------------------------------
+
+
+def _clear_other_defaults(db: Session, customer_id: str, *, except_id: str | None = None) -> None:
+    stmt = select(Address).where(Address.customer_id == customer_id, Address.is_default.is_(True))
+    for addr in db.execute(stmt).scalars().all():
+        if addr.id != except_id:
+            addr.is_default = False
+
+
+def list_addresses(db: Session, customer_id: str) -> list[Address]:
+    stmt = select(Address).where(Address.customer_id == customer_id).order_by(Address.created_at)
+    return list(db.execute(stmt).scalars().all())
+
+
+def create_address(db: Session, customer_id: str, payload: AddressIn) -> Address:
+    existing_count = db.execute(
+        select(Address).where(Address.customer_id == customer_id)
+    ).scalars().all()
+    is_default = payload.is_default or not existing_count  # first address is always default
+    address = Address(customer_id=customer_id, **{**payload.model_dump(), "is_default": is_default})
+    if is_default:
+        _clear_other_defaults(db, customer_id)
+    db.add(address)
+    db.commit()
+    db.refresh(address)
+    return address
+
+
+def update_address(db: Session, customer_id: str, address_id: str, payload: AddressUpdateIn) -> Address:
+    address = db.get(Address, address_id)
+    if address is None or address.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
+    data = payload.model_dump(exclude_unset=True)
+    for field, value in data.items():
+        setattr(address, field, value)
+    if data.get("is_default"):
+        _clear_other_defaults(db, customer_id, except_id=address.id)
+    db.commit()
+    db.refresh(address)
+    return address
+
+
+def delete_address(db: Session, customer_id: str, address_id: str) -> None:
+    address = db.get(Address, address_id)
+    if address is None or address.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
+    was_default = address.is_default
+    db.delete(address)
+    db.flush()
+    if was_default:
+        remaining = db.execute(
+            select(Address).where(Address.customer_id == customer_id).order_by(Address.created_at)
+        ).scalars().first()
+        if remaining is not None:
+            remaining.is_default = True
+    db.commit()
+
+
+def get_default_address(db: Session, customer_id: str) -> Address | None:
+    stmt = select(Address).where(Address.customer_id == customer_id, Address.is_default.is_(True))
+    return db.execute(stmt).scalar_one_or_none()

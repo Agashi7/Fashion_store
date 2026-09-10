@@ -42,6 +42,21 @@ class StoreSettings(UpdatedAtMixin, Base):
     # Module 4.4 — self-service return window, in days.
     return_window_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
 
+    # Module 2.9 — GST rate applied uniformly across the catalog. Real GST
+    # has per-category apparel slabs (5%/12% by price threshold at various
+    # points) that neither source document specifies; rather than guess at
+    # tax law, v1 applies one configurable store-wide rate the owner sets
+    # here. Per-product/category slab rates are a real gap to flag with the
+    # accountant at the G1 sign-off (Master Plan §5 Gate G1), not something
+    # to hardcode a guess for now.
+    # `server_default` (not just the Python-side `default`) matters here:
+    # this column was added by a later migration to an already-single-row
+    # table, and PostgreSQL refuses `ADD COLUMN ... NOT NULL` on a non-empty
+    # table with no server-side default to backfill the existing row with.
+    default_tax_rate_percent: Mapped[float] = mapped_column(
+        Numeric(4, 2), default=5.0, server_default="5.00", nullable=False
+    )
+
 
 class ServiceablePincode(Base):
     __tablename__ = "serviceable_pincodes"

@@ -33,6 +33,7 @@ def _to_out(settings_row) -> StoreSettingsOut:
         cod_token_advance_amount=settings_row.cod_token_advance_amount,
         reviews_auto_publish=settings_row.reviews_auto_publish,
         return_window_days=settings_row.return_window_days,
+        default_tax_rate_percent=float(settings_row.default_tax_rate_percent),
         updated_at=settings_row.updated_at,
     )
 

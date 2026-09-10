@@ -10,9 +10,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_customer, get_db
 from app.core.security import TokenAudience, TokenType, decode_token
 from app.core.time import utcnow
+from app.modules.cart import service as cart_service
 from app.modules.customers import service
 from app.modules.customers.models import Customer
 from app.modules.customers.schemas import (
+    AddressIn,
+    AddressOut,
+    AddressUpdateIn,
     CustomerOut,
     CustomerRefreshIn,
     CustomerTokenResponse,
@@ -38,6 +42,7 @@ def otp_request(payload: OTPRequestIn, db: Session = Depends(get_db)) -> None:
 @router.post("/otp/verify", response_model=CustomerTokenResponse)
 def otp_verify(payload: OTPVerifyIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
     customer = service.verify_otp(db, phone=payload.phone, otp=payload.otp)
+    cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
     return CustomerTokenResponse(access_token=access, refresh_token=refresh)
 
@@ -54,6 +59,7 @@ def register(payload: EmailRegisterIn, db: Session = Depends(get_db)) -> Custome
 @router.post("/login", response_model=CustomerTokenResponse)
 def login(payload: EmailLoginIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
     customer = service.authenticate_email_password(db, email=payload.email, password=payload.password)
+    cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
     return CustomerTokenResponse(access_token=access, refresh_token=refresh)
 
@@ -92,3 +98,35 @@ def update_profile(
     db.commit()
     db.refresh(customer)
     return customer
+
+
+# --- Address book (Module 2.5) ---------------------------------------------
+
+
+@router.get("/me/addresses", response_model=list[AddressOut])
+def list_addresses(customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)) -> list:
+    return service.list_addresses(db, customer.id)
+
+
+@router.post("/me/addresses", response_model=AddressOut, status_code=status.HTTP_201_CREATED)
+def create_address(
+    payload: AddressIn, customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)
+):
+    return service.create_address(db, customer.id, payload)
+
+
+@router.patch("/me/addresses/{address_id}", response_model=AddressOut)
+def update_address(
+    address_id: str,
+    payload: AddressUpdateIn,
+    customer: Customer = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    return service.update_address(db, customer.id, address_id, payload)
+
+
+@router.delete("/me/addresses/{address_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_address(
+    address_id: str, customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)
+) -> None:
+    service.delete_address(db, customer.id, address_id)

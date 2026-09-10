@@ -10,11 +10,13 @@ class OTPRequestIn(BaseModel):
 class OTPVerifyIn(BaseModel):
     phone: str
     otp: str
+    guest_session_token: str | None = None  # merges that guest cart into the account cart (IDN-2)
 
 
 class EmailLoginIn(BaseModel):
     email: EmailStr
     password: str
+    guest_session_token: str | None = None
 
 
 class EmailRegisterIn(BaseModel):
@@ -54,3 +56,42 @@ class ProfileUpdateIn(BaseModel):
     email: EmailStr | None = None
     preferred_language: str | None = Field(default=None, pattern="^(en|ta)$")
     marketing_consent: bool | None = None
+
+
+# --- Address book (Module 2.5) --------------------------------------------
+
+
+class AddressIn(BaseModel):
+    label: str = "Home"
+    line1: str
+    line2: str | None = None
+    landmark: str | None = None
+    city: str
+    state: str
+    pincode: str = Field(..., min_length=6, max_length=6)
+    is_default: bool = False
+
+
+class AddressUpdateIn(BaseModel):
+    label: str | None = None
+    line1: str | None = None
+    line2: str | None = None
+    landmark: str | None = None
+    city: str | None = None
+    state: str | None = None
+    pincode: str | None = Field(default=None, min_length=6, max_length=6)
+    is_default: bool | None = None
+
+
+class AddressOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    label: str
+    line1: str
+    line2: str | None
+    landmark: str | None
+    city: str
+    state: str
+    pincode: str
+    is_default: bool
