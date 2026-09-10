@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { CartLink } from "@/components/cart/CartLink";
 
 export default function ShopLayout({ children }: { children: ReactNode }) {
   return (
@@ -20,6 +21,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
               className="w-full rounded-md border border-line bg-bg px-3 py-1.5 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
           </form>
+          <CartLink />
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>

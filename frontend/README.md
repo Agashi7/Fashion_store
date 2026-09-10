@@ -76,10 +76,31 @@ npm run generate:api-types
   standard PLP feel; variant selection on the PDP
   (`components/shop/PurchasePanel.tsx`) is real client state since the
   displayed price/stock genuinely depends on it.
-- **"Add to Cart" is visibly, honestly disabled**, not hidden and not
-  faked — cart wiring is Phase F3's job. Same for the wishlist heart:
-  omitted entirely for now rather than shown non-functional, since it
-  needs customer auth UI that doesn't exist until Phase F5.
+- **"Add to Cart" was visibly, honestly disabled in F2**, not hidden and
+  not faked — cart wiring was deferred to F3, and is now real (see
+  below). The wishlist heart is still omitted for now: it needs customer
+  auth UI that doesn't exist until Phase F5.
+- **The anonymous cart identity is a header, not a cookie.**
+  `X-Guest-Cart-Token` (`lib/cart/guest-token.ts`) is stored in
+  localStorage and attached to every `customerApi` request by one
+  interceptor (`lib/api/index.ts`) — matching cart/router.py's own
+  documented contract exactly, including that sending it harmlessly
+  alongside a logged-in request is fine (the backend prefers the
+  authenticated customer when both are present).
+- **Checkout is two backend calls, not one — and F3 stops at the first
+  for prepaid orders.** `POST /cart/checkout/quote` (address in, full
+  GST-itemised total + serviceability + COD eligibility out) is a pure
+  preview; `POST /orders` is what actually places the order, deducts
+  stock, and — for COD — confirms it immediately. For a `prepaid` order,
+  placing it creates a real, pending order but does not open Razorpay:
+  that's `POST /payments/create-order` plus the Checkout widget, and
+  it's genuinely Phase F4's job (Module 3, not Module 2). The
+  confirmation screen says so honestly rather than pretending payment
+  happened.
+- **Guest checkout needs no OTP** — `guest_phone` on `POST /orders` is
+  enough; the backend auto-creates/reuses a guest `Customer` row from
+  the phone number (Resolution Note #2). F3 doesn't touch the OTP/login
+  flow at all.
 
 ## Phase status
 
@@ -92,7 +113,14 @@ npm run generate:api-types
       estimate, related products, reviews + fit feedback) as Server
       Components, Cloudinary image loader. Verified against a live
       backend with seeded data, not just typechecked.
-- [ ] F3 — Cart & Checkout
+- [x] **F3 — Cart & Checkout**: Zustand cart store wired to every real
+      cart endpoint (add/update/remove/coupon), guest cart token
+      plumbing, PDP "Add to Cart" now real (with a quantity stepper),
+      header cart badge, cart page, and a full checkout flow (address →
+      live GST-itemised quote → COD/prepaid placement). COD is complete
+      end to end, verified by actually placing a real order against a
+      seeded backend and confirming stock deducted and the order
+      auto-confirmed — not just exercised in the browser.
 - [ ] F4 — Payments & Orders
 - [ ] F5 — Account
 - [ ] F6 — Admin Foundation & Fulfillment

@@ -6,6 +6,7 @@
  * signed into (admin)/ in the same browser (e.g. the owner testing both)
  * never collide or silently overwrite one another's session.
  */
+import { useSyncExternalStore } from "react";
 
 export type AuthAudience = "customer" | "staff";
 
@@ -31,18 +32,44 @@ export function getRefreshToken(audience: AuthAudience): string | null {
   return window.localStorage.getItem(STORAGE_KEYS[audience].refresh);
 }
 
+const listeners = new Set<() => void>();
+function notifyChanged(): void {
+  for (const listener of listeners) listener();
+}
+
 export function setTokens(audience: AuthAudience, accessToken: string, refreshToken: string): void {
   if (!hasStorage()) return;
   window.localStorage.setItem(STORAGE_KEYS[audience].access, accessToken);
   window.localStorage.setItem(STORAGE_KEYS[audience].refresh, refreshToken);
+  notifyChanged();
 }
 
 export function clearTokens(audience: AuthAudience): void {
   if (!hasStorage()) return;
   window.localStorage.removeItem(STORAGE_KEYS[audience].access);
   window.localStorage.removeItem(STORAGE_KEYS[audience].refresh);
+  notifyChanged();
 }
 
 export function isAuthenticated(audience: AuthAudience): boolean {
   return getAccessToken(audience) !== null;
+}
+
+/**
+ * React hook for "is this audience currently logged in," backed by
+ * useSyncExternalStore rather than useState+useEffect — reads the real
+ * value during render (so server/first-client-render agree: both see
+ * "not authenticated," since localStorage doesn't exist on the server),
+ * and re-renders live if setTokens/clearTokens fires elsewhere (e.g. a
+ * silent-refresh failure logging the shopper out mid-page).
+ */
+export function useIsAuthenticated(audience: AuthAudience): boolean {
+  return useSyncExternalStore(
+    (callback) => {
+      listeners.add(callback);
+      return () => listeners.delete(callback);
+    },
+    () => isAuthenticated(audience),
+    () => false,
+  );
 }

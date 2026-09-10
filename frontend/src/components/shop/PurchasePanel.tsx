@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { discountPercent, formatInr } from "@/lib/format";
+import { useCartStore } from "@/store/cart-store";
 import type { ProductDetail } from "@/lib/api/catalog";
 
 type Variant = ProductDetail["variants"][number];
@@ -14,6 +16,23 @@ type Variant = ProductDetail["variants"][number];
 export function PurchasePanel({ basePrice, variants }: { basePrice: number; variants: Variant[] }) {
   const firstAvailable = variants.find((v) => v.in_stock) ?? variants[0];
   const [selectedId, setSelectedId] = useState<string | undefined>(firstAvailable?.id);
+  const [quantity, setQuantity] = useState(1);
+  const [justAdded, setJustAdded] = useState(false);
+  // Resets quantity/justAdded when the variant selection changes — done
+  // as a render-time state adjustment (React's own recommended pattern
+  // for "reset state when a derived value changes"), not a useEffect,
+  // which eslint-plugin-react-hooks' set-state-in-effect rule correctly
+  // flags as a needless extra render (same class of issue F1's locale
+  // provider hit).
+  const [resetKey, setResetKey] = useState(selectedId);
+  if (resetKey !== selectedId) {
+    setResetKey(selectedId);
+    setQuantity(1);
+    setJustAdded(false);
+  }
+  const addItem = useCartStore((state) => state.addItem);
+  const isLoading = useCartStore((state) => state.isLoading);
+  const error = useCartStore((state) => state.error);
   const selected = useMemo(() => variants.find((v) => v.id === selectedId) ?? firstAvailable, [variants, selectedId, firstAvailable]);
 
   const sizes = Array.from(new Set(variants.map((v) => v.size)));
@@ -24,6 +43,14 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
   }
 
   const discount = discountPercent(basePrice, selected.price);
+  const maxQuantity = Math.max(1, selected.stock_qty);
+
+  async function handleAddToCart() {
+    if (!selected) return;
+    setJustAdded(false);
+    const ok = await addItem(selected.id, quantity);
+    if (ok) setJustAdded(true);
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -93,17 +120,48 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
         selected.low_stock_message && <p className="text-sm font-medium text-warn">{selected.low_stock_message}</p>
       )}
 
-      {/* Cart wiring lands in Phase F3 — shown, not hidden, so the page
-          doesn't look broken, but honestly disabled rather than faking
-          a working button. */}
+      {selected.in_stock && (
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium text-ink-soft">Qty</span>
+          <div className="flex items-center rounded-md border border-line">
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              disabled={quantity <= 1}
+              className="px-3 py-1.5 text-sm text-ink disabled:opacity-30"
+              aria-label="Decrease quantity"
+            >
+              −
+            </button>
+            <span className="min-w-8 text-center text-sm text-ink">{quantity}</span>
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => Math.min(maxQuantity, q + 1))}
+              disabled={quantity >= maxQuantity}
+              className="px-3 py-1.5 text-sm text-ink disabled:opacity-30"
+              aria-label="Increase quantity"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
+
       <button
         type="button"
-        disabled
-        title="Cart isn't wired up yet — coming in Phase F3"
-        className="w-full cursor-not-allowed rounded-md bg-accent py-3 text-sm font-semibold text-accent-ink opacity-50"
+        onClick={handleAddToCart}
+        disabled={!selected.in_stock || isLoading}
+        className="w-full rounded-md bg-accent py-3 text-sm font-semibold text-accent-ink transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
       >
-        Add to Cart — coming soon
+        {isLoading ? "Adding…" : selected.in_stock ? "Add to Cart" : "Out of stock"}
       </button>
+
+      {error && <p className="text-sm text-danger">{error}</p>}
+      {justAdded && !error && (
+        <p className="text-sm text-good">
+          Added to cart. <Link href="/cart" className="font-medium underline">View cart →</Link>
+        </p>
+      )}
     </div>
   );
 }
