@@ -5,6 +5,7 @@ go through Celery so a provider hiccup never blocks an order/payment
 response (Reconciled Spec, WhatsApp — Notification-Only Flow).
 """
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -35,13 +36,16 @@ celery_app.conf.update(
     task_eager_propagates=(settings.ENVIRONMENT == "test"),
 )
 
-# Phase 3 (abandoned_cart) task is scaffolded but not enabled by default —
-# see Master Plan §5 WP21 and Reconciled Spec Build Phasing, Phase 3.
+# Master Plan WP21 — the abandoned-cart scan runs every 2 hours; paired
+# with cart/service.py's ABANDONMENT_IDLE_HOURS=3, an idle cart typically
+# gets its one reminder on the first or second scan after it goes idle.
+# Only takes effect for a deployment actually running `celery ... beat`;
+# no-op for the API/worker processes and for the test suite.
 celery_app.conf.beat_schedule = {
-    # "abandoned-cart-reminder": {
-    #     "task": "app.tasks.cart_tasks.send_abandoned_cart_reminders",
-    #     "schedule": crontab(minute=0, hour="*/2"),
-    # },
+    "abandoned-cart-reminder": {
+        "task": "app.tasks.cart_tasks.send_abandoned_cart_reminders",
+        "schedule": crontab(minute=0, hour="*/2"),
+    },
 }
 
 

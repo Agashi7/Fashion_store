@@ -1,21 +1,25 @@
 """Cart service: persistent guest/account carts, guest→account merge on
 login, and pre-checkout stock validation.
 
-Ref: Master Plan WP05-T22/T23/T24.
+Ref: Master Plan WP05-T22/T23/T24. `send_abandoned_cart_reminders` at the
+bottom is WP21 (Phase 3) — see its own docstring.
 """
 import secrets
+from datetime import timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.time import utcnow
 from app.modules.cart.models import Cart, CartItem
 from app.modules.cart.schemas import CartItemOut, CartOut
 from app.modules.coupons import service as coupons_service
 from app.modules.coupons.service import ScopedCartLine
 from app.modules.customers.models import Customer
 from app.modules.products.models import Product, ProductVariant
+from app.tasks.notification_tasks import send_whatsapp_template
 
 
 def _new_guest_token() -> str:
@@ -67,6 +71,10 @@ def add_item(db: Session, cart: Cart, *, variant_id: str, quantity: int) -> Cart
         existing.quantity = min(existing.quantity + quantity, max(variant.stock_qty, existing.quantity))
     else:
         db.add(CartItem(cart_id=cart.id, variant_id=variant_id, quantity=min(quantity, max(variant.stock_qty, 1))))
+    # Adding/removing a CartItem child row never issues an UPDATE against
+    # this cart row, so `onupdate` alone wouldn't move `updated_at` — set
+    # it explicitly (WP21's abandoned-cart scan reads it as "last activity").
+    cart.updated_at = utcnow()
     db.commit()
     db.refresh(cart)
     return cart
@@ -77,6 +85,7 @@ def update_item_quantity(db: Session, cart: Cart, item_id: str, quantity: int) -
     if item is None or item.cart_id != cart.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cart item not found")
     item.quantity = quantity
+    cart.updated_at = utcnow()
     db.commit()
     db.refresh(cart)
     return cart
@@ -87,6 +96,7 @@ def remove_item(db: Session, cart: Cart, item_id: str) -> Cart:
     if item is None or item.cart_id != cart.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cart item not found")
     db.delete(item)
+    cart.updated_at = utcnow()
     db.commit()
     db.refresh(cart)
     return cart
@@ -124,6 +134,11 @@ def merge_guest_cart_into_account(db: Session, *, customer: Customer, guest_sess
                     quantity=min(guest_item.quantity, max(variant.stock_qty, 1)),
                 )
             )
+    if guest_cart.items:
+        # Only counts as activity on the account cart if the guest cart
+        # actually had items to merge in — an empty guest cart merging in
+        # is a login-time no-op, not a shopping action.
+        account_cart.updated_at = utcnow()
     db.delete(guest_cart)
     db.commit()
 
@@ -228,3 +243,64 @@ def validate_stock_before_checkout(db: Session, cart: Cart) -> list[str]:
     placement in WP06, which is the actual enforcement point)."""
     detail = get_cart_detail(db, cart)
     return [f"{i.product_name} ({i.size}/{i.color}): {i.stock_warning}" for i in detail.items if i.stock_warning]
+
+
+# No owner-configurable knob for this in the spec's schema (same
+# un-spec'd-tunable treatment as WP20's BATCH_SIZE/BATCH_DELAY_SECONDS) —
+# paired with the beat schedule's own every-2-hours interval
+# (celery_app.py), so a cart typically gets its one reminder on the first
+# or second scan after it actually goes idle.
+ABANDONMENT_IDLE_HOURS = 3
+
+
+def send_abandoned_cart_reminders(db: Session) -> int:
+    """Master Plan WP21 / spec's own "abandoned_cart_reminder (optional,
+    Phase 3, Celery beat task)" line. Called from app/tasks/cart_tasks.py's
+    beat task with its own worker-owned session — never from a live
+    request.
+
+    Eligible cart = belongs to a customer (customer_id set — a guest cart
+    identified only by guest_session_token has no phone to message), has
+    at least one item (an order placed from this cart already clears its
+    items — see orders/service.py and payments/service.py's cart-clearing
+    on confirm — so a non-empty cart already means "not yet converted"),
+    and has sat unchanged for at least ABANDONMENT_IDLE_HOURS.
+
+    Sends at most one reminder per abandonment episode: once sent,
+    `last_reminder_sent_at` is stamped to now, and a cart whose
+    `updated_at` hasn't moved past that since won't be reminded again —
+    it only becomes eligible again if the shopper actually touches the
+    cart (add/update/remove an item, or a login-time guest-cart merge)
+    and then goes idle once more. This is deliberately not gated on
+    `customers.marketing_consent` (WP18): like wishlist's restock/
+    price-drop alerts, this is triggered by the shopper's own cart
+    action, not a marketing broadcast — see whatsapp/templates.py's
+    registry comment on why this template is "utility", not "marketing".
+
+    Returns the number of reminders sent (used by the calling task's log
+    line, and by tests).
+    """
+    cutoff = utcnow() - timedelta(hours=ABANDONMENT_IDLE_HOURS)
+    stmt = (
+        select(Cart)
+        .where(Cart.customer_id.isnot(None), Cart.updated_at <= cutoff)
+        .options(selectinload(Cart.items))
+    )
+    sent = 0
+    for cart in db.execute(stmt).scalars().all():
+        if not cart.items:
+            continue
+        if cart.last_reminder_sent_at is not None and cart.last_reminder_sent_at >= cart.updated_at:
+            continue  # already reminded since this cart last changed
+        customer = db.get(Customer, cart.customer_id)
+        if customer is None or not customer.is_active:
+            continue
+        send_whatsapp_template.delay(
+            to=customer.phone, template_name="abandoned_cart_reminder",
+            params={"customer_name": customer.name or "there", "item_count": str(len(cart.items))},
+            customer_id=customer.id,
+        )
+        cart.last_reminder_sent_at = utcnow()
+        sent += 1
+    db.commit()
+    return sent

@@ -55,6 +55,16 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     # `broadcasts` schema has no such column), so a marketing template
     # used for broadcast may only declare `customer_name` here, or none.
     "festival_sale_announcement": TemplateSpec(param_keys=("customer_name",), category="marketing"),
+    # Master Plan WP21. The spec lists this in the same "Pre-approved
+    # transactional message templates" bullet as order_confirmed/shipped/
+    # etc — the notification-only flow, not the Module 12.3 broadcast/
+    # marketing-category flow it explicitly distinguishes elsewhere in the
+    # same section — so it's registered here as "utility", triggered by the
+    # shopper's own cart action, same as wishlist_back_in_stock. (A real
+    # Meta submission may end up needing to register this as Marketing
+    # under their current category rules for re-engagement content; that's
+    # an external approval detail, not a reason to change this registry.)
+    "abandoned_cart_reminder": TemplateSpec(param_keys=("customer_name", "item_count"), category="utility"),
 }
 
 

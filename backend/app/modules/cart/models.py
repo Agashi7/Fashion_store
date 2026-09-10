@@ -9,15 +9,30 @@ schema table: the cart needs somewhere to remember which coupon the shopper
 selected while still browsing (Module 2.8), re-validated at every read
 rather than trusted — same pattern as the products_secondary_categories /
 fabric/tags additions in WP04.
+
+`carts.updated_at` and `carts.last_reminder_sent_at` are further additions,
+both for Master Plan WP21's abandoned-cart reminders: `created_at` alone
+never moves again after the cart's first row is inserted, so there was
+previously no column recording "when did this cart last actually change"
+(`cart_items` doesn't carry a timestamp of its own either) — WP21's beat
+scan needs that to tell an idle cart from a live one. `updated_at` is set
+explicitly wherever cart/service.py mutates line items (SQLAlchemy's
+`onupdate` alone wouldn't fire here: adding/removing a `CartItem` child row
+never issues an UPDATE against the parent `carts` row). `last_reminder_sent_at`
+exists purely to stop the same idle cart being re-reminded on every beat
+tick — see cart/service.py's abandoned-cart scan for how the two together
+allow exactly one reminder per abandonment episode.
 """
-from sqlalchemy import ForeignKey, Integer, String
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.db.mixins import UUID_LENGTH, TimestampMixin, UUIDPKMixin
+from app.db.mixins import UUID_LENGTH, TimestampMixin, UpdatedAtMixin, UUIDPKMixin
 
 
-class Cart(UUIDPKMixin, TimestampMixin, Base):
+class Cart(UUIDPKMixin, TimestampMixin, UpdatedAtMixin, Base):
     __tablename__ = "carts"
 
     customer_id: Mapped[str | None] = mapped_column(
@@ -25,6 +40,7 @@ class Cart(UUIDPKMixin, TimestampMixin, Base):
     )
     guest_session_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     coupon_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    last_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
 
     items: Mapped[list["CartItem"]] = relationship(
         "CartItem", back_populates="cart", cascade="all, delete-orphan"
