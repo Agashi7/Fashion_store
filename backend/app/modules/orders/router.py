@@ -25,7 +25,7 @@ from app.modules.customers.models import Address, Customer
 from app.modules.orders import documents, service
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.notifications import notify_order_status
-from app.modules.orders.schemas import AdminStatusUpdateIn, OrderOut, PlaceOrderIn
+from app.modules.orders.schemas import AdminStatusUpdateIn, CourierAssignIn, OrderOut, PlaceOrderIn
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.staff.models import Staff
 
@@ -59,6 +59,9 @@ def _to_out(db: Session, order: Order) -> OrderOut:
         created_at=order.created_at,
         payment_type=payment.payment_type if payment else None,
         razorpay_order_id=payment.razorpay_order_id if payment else None,
+        courier_partner=order.courier_partner,
+        tracking_number=order.tracking_number,
+        awb_number=order.awb_number,
     )
 
 
@@ -120,6 +123,34 @@ def admin_update_status(
     db.commit()
     db.refresh(order)
     notify_order_status(db, order)
+    return _to_out(db, order)
+
+
+@router.patch("/admin/{order_id}/courier", response_model=OrderOut)
+def admin_assign_courier(
+    order_id: str,
+    payload: CourierAssignIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> OrderOut:
+    """Module 10.4 — manual courier assignment, independent of the order
+    status machine (an order can be re-assigned or corrected without a
+    status transition)."""
+    order = service.get_order_or_404(db, order_id)
+    before = {
+        "courier_partner": order.courier_partner, "tracking_number": order.tracking_number,
+        "awb_number": order.awb_number,
+    }
+    service.assign_courier(
+        db, order, courier_partner=payload.courier_partner,
+        tracking_number=payload.tracking_number, awb_number=payload.awb_number,
+    )
+    record_audit(
+        db, staff=acting_staff, action="order.assign_courier", entity_type="order", entity_id=order.id,
+        before=before, after=payload.model_dump(),
+    )
+    db.commit()
+    db.refresh(order)
     return _to_out(db, order)
 
 

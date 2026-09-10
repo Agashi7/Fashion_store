@@ -16,6 +16,7 @@ from app.modules.cart.service import get_cart_detail
 from app.modules.coupons.service import ScopedCartLine, redeem_coupon
 from app.modules.customers.models import Address, Customer
 from app.modules.customers.service import get_or_create_guest_customer
+from app.modules.logistics.service import create_remittance_for_order
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import PlaceOrderIn
@@ -66,6 +67,21 @@ def transition_order_status(
         )
     order.status = new_status
     db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
+    db.flush()
+    return order
+
+
+def assign_courier(
+    db: Session, order: Order, *, courier_partner: str, tracking_number: str | None, awb_number: str | None
+) -> Order:
+    """Module 10.4 — recorded manually by staff (a local delivery boy or
+    a 3PL like Delhivery/ST Courier/India Post), on the same
+    courier_partner/tracking_number/awb_number columns a future automated
+    3PL integration could populate without a schema change. Does not
+    commit — the caller pairs this with its own audit_log row."""
+    order.courier_partner = courier_partner
+    order.tracking_number = tracking_number
+    order.awb_number = awb_number
     db.flush()
     return order
 
@@ -236,6 +252,13 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
         settings_row.cod_token_advance_amount if payment_type == PaymentType.COD_TOKEN_ADVANCE else total
     )
     db.add(Payment(order_id=order.id, payment_type=payment_type, amount=payment_amount))
+
+    if payment_type in (PaymentType.COD, PaymentType.COD_TOKEN_ADVANCE):
+        # Module 10.5 — every COD order gets a remittance row from day
+        # one, in the same not-yet-committed transaction as the order
+        # itself, so the reconciliation screen never has to distinguish
+        # "not created yet" from "pending".
+        create_remittance_for_order(db, order)
 
     if payment_type == PaymentType.COD:
         # Module 3.2/Build Phasing — plain COD (no token advance) skips the

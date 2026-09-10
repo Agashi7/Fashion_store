@@ -20,6 +20,12 @@ class AdminStatusUpdateIn(BaseModel):
     note: str | None = None
 
 
+class CourierAssignIn(BaseModel):
+    courier_partner: str
+    tracking_number: str | None = None
+    awb_number: str | None = None
+
+
 class OrderItemOut(BaseModel):
     id: str
     variant_id: str
@@ -55,3 +61,6 @@ class OrderOut(BaseModel):
     payment_type: PaymentType | None = None
     razorpay_order_id: str | None = None
     razorpay_key_id: str | None = None
+    courier_partner: str | None = None
+    tracking_number: str | None = None
+    awb_number: str | None = None

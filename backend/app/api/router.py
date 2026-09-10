@@ -11,6 +11,7 @@ from app.modules.audit.router import router as audit_router
 from app.modules.cart.router import router as cart_router
 from app.modules.coupons.router import router as coupons_router
 from app.modules.customers.router import router as customers_router
+from app.modules.logistics.router import router as logistics_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
 from app.modules.products.router import router as products_router
@@ -30,3 +31,4 @@ api_router.include_router(coupons_router)
 api_router.include_router(orders_router)
 api_router.include_router(payments_router)
 api_router.include_router(reporting_router)
+api_router.include_router(logistics_router)
