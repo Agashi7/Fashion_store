@@ -16,6 +16,7 @@ from app.modules.logistics import models as logistics_models  # noqa: F401,E402
 from app.modules.orders import models as orders_models  # noqa: F401,E402
 from app.modules.payments import models as payments_models  # noqa: F401,E402
 from app.modules.products import models as products_models  # noqa: F401,E402
+from app.modules.returns import models as returns_models  # noqa: F401,E402
 from app.modules.settings import models as settings_models  # noqa: F401,E402
 from app.modules.staff import models as staff_models  # noqa: F401,E402
 from app.modules.whatsapp import models as whatsapp_models  # noqa: F401,E402

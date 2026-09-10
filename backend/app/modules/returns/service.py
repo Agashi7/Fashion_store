@@ -1,0 +1,210 @@
+"""Return / exchange requests — Reconciled Spec Module 4.4, 10.6.
+
+Ref: Master Plan WP12. Business rules use the REV- prefix from the Master
+Plan's own business-rules category list:
+
+    REV-1 — a return can only be requested for a DELIVERED order, within
+    the owner-configured return window (store_settings.return_window_days,
+    default 7) counted from the DELIVERED status log entry, not from
+    order placement.
+    REV-2 — at most one active (requested/approved/refunded) return per
+    order item — no duplicate/concurrent requests for the same line.
+    REV-3 — refund routing: a prepaid order refunds through the payment
+    gateway; a COD order (cash was never captured by the gateway to
+    begin with) goes to store credit instead.
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.time import utcnow
+from app.modules.customers.models import Customer
+from app.modules.orders.models import Order, OrderItem, OrderStatus
+from app.modules.payments.gateway import PaymentGateway
+from app.modules.payments.models import Payment, PaymentStatus, PaymentType
+from app.modules.returns.models import RefundType, Return, ReturnReason, ReturnStatus
+from app.modules.settings.service import get_or_create_settings
+from app.tasks.notification_tasks import send_whatsapp_template
+
+# Every status a return can be in before it's "done" one way or another —
+# used by REV-2's duplicate-request guard.
+_ACTIVE_RETURN_STATUSES = (ReturnStatus.REQUESTED, ReturnStatus.APPROVED, ReturnStatus.REFUNDED)
+
+
+def get_delivered_at(order: Order):
+    """The order's own DELIVERED status-log entry, not order.created_at —
+    the return window (REV-1) counts from delivery, not from placement."""
+    delivered_logs = [log.changed_at for log in order.status_logs if log.status == OrderStatus.DELIVERED]
+    return max(delivered_logs) if delivered_logs else None
+
+
+def request_return(
+    db: Session,
+    *,
+    order: Order,
+    customer_id: str,
+    order_item_id: str,
+    reason: ReturnReason,
+    photo_url: str | None,
+) -> Return:
+    """Does not commit internally on failure paths (raises before any
+    write); on success it commits and returns the created row — a
+    customer self-service action with no staff attribution to audit,
+    same as orders/service.py::self_service_cancel."""
+    if order.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+    if order.status != OrderStatus.DELIVERED:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only delivered orders can be returned")
+
+    delivered_at = get_delivered_at(order)
+    settings_row = get_or_create_settings(db)
+    if delivered_at is None or utcnow() > delivered_at + timedelta(days=settings_row.return_window_days):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"The return window ({settings_row.return_window_days} days from delivery) has closed for this order",
+        )
+
+    order_item = db.get(OrderItem, order_item_id)
+    if order_item is None or order_item.order_id != order.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order item not found")
+
+    existing = db.execute(
+        select(Return).where(
+            Return.order_item_id == order_item_id, Return.status.in_(_ACTIVE_RETURN_STATUSES)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A return request already exists for this item")
+
+    ret = Return(order_id=order.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url)
+    db.add(ret)
+    db.commit()
+    db.refresh(ret)
+    return ret
+
+
+def get_return_or_404(db: Session, return_id: str) -> Return:
+    ret = db.get(Return, return_id)
+    if ret is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Return request not found")
+    return ret
+
+
+def list_customer_returns(db: Session, customer_id: str) -> list[Return]:
+    stmt = (
+        select(Return)
+        .join(Order, Return.order_id == Order.id)
+        .where(Order.customer_id == customer_id)
+        .order_by(Return.requested_at.desc())
+    )
+    return list(db.execute(stmt).scalars().all())
+
+
+def list_returns_admin(db: Session, *, status_filter: ReturnStatus | None = None) -> list[Return]:
+    stmt = select(Return).order_by(Return.requested_at.desc())
+    if status_filter is not None:
+        stmt = stmt.where(Return.status == status_filter)
+    return list(db.execute(stmt).scalars().all())
+
+
+def resolve_return(
+    db: Session,
+    return_id: str,
+    *,
+    approve: bool,
+    refund_type: RefundType | None,
+    note: str | None,
+    gateway: PaymentGateway,
+) -> tuple[Return, Decimal | None]:
+    """Does not commit — the caller (returns/router.py) commits this
+    alongside its own audit_log row (RBAC-3 pattern: mutation and audit
+    commit or roll back together). The gateway refund call itself, like
+    payments/service.py's order creation, happens before that commit; a
+    network failure there raises and rolls back the status/refund_type
+    changes made here too.
+
+    Returns (the updated Return row, the amount refunded via gateway —
+    None for a rejection or a store-credit approval) so the router can
+    send the refund_processed WhatsApp notification only after commit,
+    without needing to re-derive the amount itself.
+    """
+    ret = get_return_or_404(db, return_id)
+    if ret.status != ReturnStatus.REQUESTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This return has already been {ret.status.value}")
+
+    if not approve:
+        ret.status = ReturnStatus.REJECTED
+        ret.resolution_note = note
+        ret.resolved_at = utcnow()
+        db.flush()
+        return ret, None
+
+    order = db.get(Order, ret.order_id)
+    order_item = db.get(OrderItem, ret.order_item_id)
+    payment = db.execute(select(Payment).where(Payment.order_id == ret.order_id)).scalar_one_or_none()
+
+    # REV-3 default, overridable by staff (e.g. a COD order the owner
+    # wants refunded by hand outside the gateway is still store_credit
+    # here — v1 has no manual-cash-refund status distinct from credit).
+    effective_refund_type = refund_type or (
+        RefundType.GATEWAY_REFUND
+        if payment and payment.payment_type == PaymentType.PREPAID_FULL
+        else RefundType.STORE_CREDIT
+    )
+
+    refund_amount: Decimal | None = None
+    if effective_refund_type == RefundType.GATEWAY_REFUND:
+        if payment is None or payment.status != PaymentStatus.PAID or not payment.razorpay_payment_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "This order has no captured gateway payment to refund")
+
+        # The item's own line total, not the order total — a return is
+        # per order-item, and most orders have more than one. Refunding
+        # only the taxable line total (not a proportional share of GST)
+        # is a simplification neither source document resolves; flagging
+        # it here rather than guessing at a tax-refund allocation rule.
+        refund_amount = Decimal(str(order_item.price_at_purchase)) * order_item.quantity
+        gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(refund_amount))
+
+        # Whether every item on the order has now been refunded decides
+        # Payment.status (full vs. partial) — a monetary comparison
+        # against order.total would need to allocate discount and GST
+        # per line, which neither source document specifies.
+        already_refunded_item_ids = {
+            r.order_item_id
+            for r in db.execute(
+                select(Return).where(Return.order_id == ret.order_id, Return.status == ReturnStatus.REFUNDED)
+            ).scalars().all()
+        }
+        all_refunded = (already_refunded_item_ids | {ret.order_item_id}) >= {item.id for item in order.items}
+        payment.status = PaymentStatus.REFUNDED if all_refunded else PaymentStatus.PARTIALLY_REFUNDED
+        ret.status = ReturnStatus.REFUNDED
+    else:
+        # STORE_CREDIT — WP13 (Wallet) adds the wallet_ledger table and the
+        # actual crediting step; until it exists there is nowhere to post
+        # the credit to, so this only records that the return was approved
+        # for one.
+        ret.status = ReturnStatus.APPROVED
+
+    ret.refund_type = effective_refund_type
+    ret.resolution_note = note
+    ret.resolved_at = utcnow()
+    db.flush()
+    return ret, refund_amount
+
+
+def notify_refund_processed(db: Session, order: Order, amount: Decimal) -> None:
+    """Module 4.5's "refund processed" notification — call only after the
+    resolving transaction has committed."""
+    if not order.customer_id:
+        return
+    customer = db.get(Customer, order.customer_id)
+    if customer is None:
+        return
+    send_whatsapp_template.delay(
+        to=customer.phone, template_name="refund_processed",
+        params={"order_id": order.id, "amount": str(amount)},
+        customer_id=customer.id, order_id=order.id,
+    )

@@ -7,13 +7,14 @@ flow uses this instead.
 """
 import itertools
 
-from app.modules.payments.gateway import GatewayOrder, PaymentGateway
+from app.modules.payments.gateway import GatewayOrder, GatewayRefund, PaymentGateway
 
 
 class FakePaymentGateway(PaymentGateway):
     def __init__(self):
         self._counter = itertools.count(1)
         self.created_orders: list[GatewayOrder] = []
+        self.refunds: list[GatewayRefund] = []
         self.signature_valid = True
 
     def create_order(self, *, amount_rupees: float, receipt: str) -> GatewayOrder:
@@ -27,3 +28,12 @@ class FakePaymentGateway(PaymentGateway):
 
     def verify_webhook_signature(self, *, payload_body: bytes, signature: str) -> bool:
         return self.signature_valid
+
+    def refund_payment(self, *, payment_id: str, amount_rupees: float) -> GatewayRefund:
+        refund = GatewayRefund(
+            gateway_refund_id=f"rfnd_fake_{next(self._counter)}",
+            amount=int(round(amount_rupees * 100)),
+            status="processed",
+        )
+        self.refunds.append(refund)
+        return refund

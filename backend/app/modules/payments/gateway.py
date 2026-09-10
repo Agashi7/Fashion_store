@@ -24,12 +24,26 @@ class GatewayOrder:
     currency: str
 
 
+@dataclass
+class GatewayRefund:
+    gateway_refund_id: str
+    amount: int  # paise
+    status: str
+
+
 class PaymentGateway(ABC):
     @abstractmethod
     def create_order(self, *, amount_rupees: float, receipt: str) -> GatewayOrder: ...
 
     @abstractmethod
     def verify_webhook_signature(self, *, payload_body: bytes, signature: str) -> bool: ...
+
+    @abstractmethod
+    def refund_payment(self, *, payment_id: str, amount_rupees: float) -> GatewayRefund:
+        """Module 10.6 — refunds for prepaid orders go through the gateway's
+        own refund process (WP12). A partial refund (a single returned
+        line item, not the whole order) is the normal case here."""
+        ...
 
 
 class RazorpayGateway(PaymentGateway):
@@ -60,6 +74,18 @@ class RazorpayGateway(PaymentGateway):
     def verify_webhook_signature(self, *, payload_body: bytes, signature: str) -> bool:
         expected = hmac.new(self._webhook_secret.encode(), payload_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
+
+    def refund_payment(self, *, payment_id: str, amount_rupees: float) -> GatewayRefund:
+        amount_paise = int(round(amount_rupees * 100))
+        response = httpx.post(
+            f"{self._BASE_URL}/payments/{payment_id}/refund",
+            auth=(self._key_id, self._key_secret),
+            json={"amount": amount_paise},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return GatewayRefund(gateway_refund_id=data["id"], amount=data["amount"], status=data.get("status", ""))
 
 
 @lru_cache

@@ -13,11 +13,12 @@ not something to invent an auth-bypass for here.
 """
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_db, get_optional_customer, require_any_staff
+from app.core.media import upload_image
 from app.modules.audit.service import record_audit
 from app.modules.cart.models import Cart
 from app.modules.cart.router import get_current_cart
@@ -27,6 +28,9 @@ from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import AdminStatusUpdateIn, CourierAssignIn, OrderOut, PlaceOrderIn
 from app.modules.payments.models import Payment, PaymentType
+from app.modules.returns import service as returns_service
+from app.modules.returns.models import ReturnReason
+from app.modules.returns.schemas import ReturnOut
 from app.modules.staff.models import Staff
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -210,3 +214,27 @@ def cancel_order(
     order = service.get_order_or_404(db, order_id)
     order = service.self_service_cancel(db, order, customer_id=customer.id)
     return _to_out(db, order)
+
+
+@router.post("/{order_id}/return", response_model=ReturnOut, status_code=status.HTTP_201_CREATED)
+async def request_return(
+    order_id: str,
+    order_item_id: str = Form(...),
+    reason: ReturnReason = Form(...),
+    photo: UploadFile | None = File(default=None),
+    customer: Customer | None = Depends(get_optional_customer),
+    db: Session = Depends(get_db),
+) -> ReturnOut:
+    """Module 4.4 — matches the spec's own frontend route,
+    `(shop)/account/orders/[id]/return`. The photo is optional in
+    general but expected for damaged/wrong-item claims (Module 4.4)."""
+    if customer is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    order = service.get_order_or_404(db, order_id)
+    photo_url = None
+    if photo is not None:
+        contents = await photo.read()
+        photo_url = upload_image(contents, folder=f"returns/{order_id}")
+    return returns_service.request_return(
+        db, order=order, customer_id=customer.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url,
+    )
