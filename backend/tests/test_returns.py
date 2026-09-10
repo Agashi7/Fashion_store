@@ -16,6 +16,8 @@ from app.modules.returns import service as returns_service
 from app.modules.returns.models import RefundType, ReturnReason, ReturnStatus
 from app.modules.settings import service as settings_service
 from app.modules.settings.schemas import ServiceablePincodeIn, StoreSettingsUpdateIn
+from app.modules.staff.models import Staff, StaffRole
+from app.modules.wallet.models import WalletLedger, WalletTransactionType
 
 
 def _make_customer(db_session, phone="+919777700001") -> Customer:
@@ -24,6 +26,14 @@ def _make_customer(db_session, phone="+919777700001") -> Customer:
     db_session.commit()
     db_session.refresh(customer)
     return customer
+
+
+def _make_staff_id(db_session, phone="+919777799001") -> str:
+    staff = Staff(name="Returns Clerk", phone=phone, password_hash="x", role=StaffRole.STAFF)
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    return staff.id
 
 
 def _seed_variant(db_session, price=1000, stock=5, slug="rtn", sku_suffix=""):
@@ -135,8 +145,9 @@ def test_resolve_reject_marks_rejected(db_session):
         reason=ReturnReason.CHANGED_MIND, photo_url=None,
     )
 
+    staff_id = _make_staff_id(db_session)
     updated, refund_amount = returns_service.resolve_return(
-        db_session, ret.id, approve=False, refund_type=None, note="Outside policy", gateway=None
+        db_session, ret.id, approve=False, refund_type=None, note="Outside policy", gateway=None, staff_id=staff_id
     )
     db_session.commit()
     assert updated.status == ReturnStatus.REJECTED
@@ -144,24 +155,36 @@ def test_resolve_reject_marks_rejected(db_session):
     assert updated.resolution_note == "Outside policy"
 
 
-def test_resolve_approve_cod_defaults_to_store_credit(db_session):
-    """REV-3: a COD order has no gateway-captured payment to refund."""
+def test_resolve_approve_cod_credits_wallet(db_session):
+    """REV-3 + WP13: a COD order has no gateway-captured payment to refund,
+    so approval credits the wallet instead — and now actually posts it,
+    completing the path WP12 left open."""
     customer = _make_customer(db_session, phone="+919777700006")
-    variant = _seed_variant(db_session, slug="rtn6")
+    variant = _seed_variant(db_session, slug="rtn6", price=1000)
     order = _place_order(db_session, customer, delivery_method="cod", pincode="629006", variants_qty=[(variant, 1)])
     order = _advance_to_delivered(db_session, order)
     ret = returns_service.request_return(
         db_session, order=order, customer_id=customer.id, order_item_id=order.items[0].id,
         reason=ReturnReason.SIZE_FIT, photo_url=None,
     )
+    staff_id = _make_staff_id(db_session, phone="+919777799002")
+    balance_before = float(customer.wallet_balance)
 
     updated, refund_amount = returns_service.resolve_return(
-        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
     )
     db_session.commit()
-    assert updated.status == ReturnStatus.APPROVED  # WP13 completes the credit
+    db_session.refresh(customer)
+
+    assert updated.status == ReturnStatus.REFUNDED
     assert updated.refund_type == RefundType.STORE_CREDIT
-    assert refund_amount is None
+    assert float(refund_amount) == 1000
+    assert float(customer.wallet_balance) == balance_before + 1000
+
+    entry = db_session.query(WalletLedger).filter_by(order_id=order.id).one()
+    assert entry.type == WalletTransactionType.CREDIT
+    assert entry.customer_id == customer.id
+    assert entry.created_by_staff_id == staff_id
 
 
 def test_resolve_approve_prepaid_refunds_via_gateway(db_session, fake_gateway):
@@ -183,8 +206,9 @@ def test_resolve_approve_prepaid_refunds_via_gateway(db_session, fake_gateway):
         reason=ReturnReason.WRONG_ITEM, photo_url=None,
     )
 
+    staff_id = _make_staff_id(db_session, phone="+919777799003")
     updated, refund_amount = returns_service.resolve_return(
-        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=fake_gateway
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=fake_gateway, staff_id=staff_id
     )
     db_session.commit()
     db_session.refresh(payment)
@@ -217,7 +241,10 @@ def test_partial_refund_leaves_payment_partially_refunded(db_session, fake_gatew
         db_session, order=order, customer_id=customer.id, order_item_id=item_a.id,
         reason=ReturnReason.DAMAGED, photo_url=None,
     )
-    returns_service.resolve_return(db_session, ret.id, approve=True, refund_type=None, note=None, gateway=fake_gateway)
+    staff_id = _make_staff_id(db_session, phone="+919777799004")
+    returns_service.resolve_return(
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=fake_gateway, staff_id=staff_id
+    )
     db_session.commit()
     db_session.refresh(payment)
 
@@ -233,11 +260,16 @@ def test_cannot_resolve_already_resolved_return(db_session):
         db_session, order=order, customer_id=customer.id, order_item_id=order.items[0].id,
         reason=ReturnReason.OTHER, photo_url=None,
     )
-    returns_service.resolve_return(db_session, ret.id, approve=False, refund_type=None, note=None, gateway=None)
+    staff_id = _make_staff_id(db_session, phone="+919777799005")
+    returns_service.resolve_return(
+        db_session, ret.id, approve=False, refund_type=None, note=None, gateway=None, staff_id=staff_id
+    )
     db_session.commit()
 
     with pytest.raises(HTTPException) as exc_info:
-        returns_service.resolve_return(db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None)
+        returns_service.resolve_return(
+            db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
+        )
     assert exc_info.value.status_code == 409
 
 
@@ -256,8 +288,10 @@ def test_gateway_refund_without_captured_payment_400s(db_session, fake_gateway):
         db_session, order=order, customer_id=customer.id, order_item_id=order.items[0].id,
         reason=ReturnReason.OTHER, photo_url=None,
     )
+    staff_id = _make_staff_id(db_session, phone="+919777799006")
     with pytest.raises(HTTPException) as exc_info:
         returns_service.resolve_return(
-            db_session, ret.id, approve=True, refund_type=RefundType.GATEWAY_REFUND, note=None, gateway=fake_gateway
+            db_session, ret.id, approve=True, refund_type=RefundType.GATEWAY_REFUND, note=None,
+            gateway=fake_gateway, staff_id=staff_id,
         )
     assert exc_info.value.status_code == 400

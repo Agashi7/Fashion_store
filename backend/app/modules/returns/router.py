@@ -50,7 +50,8 @@ def admin_resolve_return(
 ) -> ReturnOut:
     before_status = service.get_return_or_404(db, return_id).status
     ret, refund_amount = service.resolve_return(
-        db, return_id, approve=payload.approve, refund_type=payload.refund_type, note=payload.note, gateway=gateway
+        db, return_id, approve=payload.approve, refund_type=payload.refund_type, note=payload.note,
+        gateway=gateway, staff_id=acting_staff.id,
     )
     record_audit(
         db, staff=acting_staff, action="return.resolve", entity_type="return", entity_id=ret.id,

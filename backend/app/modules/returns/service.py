@@ -27,6 +27,8 @@ from app.modules.payments.gateway import PaymentGateway
 from app.modules.payments.models import Payment, PaymentStatus, PaymentType
 from app.modules.returns.models import RefundType, Return, ReturnReason, ReturnStatus
 from app.modules.settings.service import get_or_create_settings
+from app.modules.wallet.models import WalletTransactionType
+from app.modules.wallet.service import post_wallet_entry
 from app.tasks.notification_tasks import send_whatsapp_template
 
 # Every status a return can be in before it's "done" one way or another —
@@ -118,6 +120,7 @@ def resolve_return(
     refund_type: RefundType | None,
     note: str | None,
     gateway: PaymentGateway,
+    staff_id: str,
 ) -> tuple[Return, Decimal | None]:
     """Does not commit — the caller (returns/router.py) commits this
     alongside its own audit_log row (RBAC-3 pattern: mutation and audit
@@ -126,10 +129,10 @@ def resolve_return(
     network failure there raises and rolls back the status/refund_type
     changes made here too.
 
-    Returns (the updated Return row, the amount refunded via gateway —
-    None for a rejection or a store-credit approval) so the router can
-    send the refund_processed WhatsApp notification only after commit,
-    without needing to re-derive the amount itself.
+    Returns (the updated Return row, the amount refunded/credited —
+    None only for a rejection) so the router can send the
+    refund_processed WhatsApp notification only after commit, without
+    needing to re-derive the amount itself.
     """
     ret = get_return_or_404(db, return_id)
     if ret.status != ReturnStatus.REQUESTED:
@@ -155,17 +158,17 @@ def resolve_return(
         else RefundType.STORE_CREDIT
     )
 
-    refund_amount: Decimal | None = None
+    # The item's own line total, not the order total — a return is
+    # per order-item, and most orders have more than one. Refunding/
+    # crediting only the taxable line total (not a proportional share of
+    # GST) is a simplification neither source document resolves;
+    # flagging it here rather than guessing at a tax allocation rule.
+    refund_amount = Decimal(str(order_item.price_at_purchase)) * order_item.quantity
+
     if effective_refund_type == RefundType.GATEWAY_REFUND:
         if payment is None or payment.status != PaymentStatus.PAID or not payment.razorpay_payment_id:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "This order has no captured gateway payment to refund")
 
-        # The item's own line total, not the order total — a return is
-        # per order-item, and most orders have more than one. Refunding
-        # only the taxable line total (not a proportional share of GST)
-        # is a simplification neither source document resolves; flagging
-        # it here rather than guessing at a tax-refund allocation rule.
-        refund_amount = Decimal(str(order_item.price_at_purchase)) * order_item.quantity
         gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(refund_amount))
 
         # Whether every item on the order has now been refunded decides
@@ -180,14 +183,20 @@ def resolve_return(
         }
         all_refunded = (already_refunded_item_ids | {ret.order_item_id}) >= {item.id for item in order.items}
         payment.status = PaymentStatus.REFUNDED if all_refunded else PaymentStatus.PARTIALLY_REFUNDED
-        ret.status = ReturnStatus.REFUNDED
     else:
-        # STORE_CREDIT — WP13 (Wallet) adds the wallet_ledger table and the
-        # actual crediting step; until it exists there is nowhere to post
-        # the credit to, so this only records that the return was approved
-        # for one.
-        ret.status = ReturnStatus.APPROVED
+        # STORE_CREDIT — completes the path WP12 left open: WP13 adds the
+        # wallet_ledger table and the crediting step itself
+        # (wallet/service.py::post_wallet_entry, the same function the
+        # admin manual-adjust endpoint uses, so the denormalised
+        # customers.wallet_balance can't drift between the two paths).
+        if order.customer_id:
+            post_wallet_entry(
+                db, customer_id=order.customer_id, entry_type=WalletTransactionType.CREDIT,
+                amount=refund_amount, reason=f"Return credit — order {order.id}", staff_id=staff_id,
+                order_id=order.id,
+            )
 
+    ret.status = ReturnStatus.REFUNDED
     ret.refund_type = effective_refund_type
     ret.resolution_note = note
     ret.resolved_at = utcnow()

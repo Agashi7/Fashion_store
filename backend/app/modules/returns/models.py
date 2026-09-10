@@ -7,9 +7,9 @@ request/reason/photo workflow behind it."
 `refund_type` is only ever set at resolution (Module 10.6): prepaid
 orders refund through the payment gateway; COD orders — which never had
 gateway-captured cash to refund — go to store credit instead (REV-3,
-returns/service.py). The STORE_CREDIT path is only *recorded* here; the
-wallet_ledger table that actually posts the credit is WP13's addition,
-not this one's (see Master Plan WP13 depends-on WP12).
+returns/service.py). WP13 added the wallet_ledger table and the actual
+crediting step, so both refund_type paths now resolve straight to
+REFUNDED — see the ReturnStatus.APPROVED note below.
 """
 import enum
 from datetime import datetime
@@ -33,9 +33,14 @@ class ReturnReason(str, enum.Enum):
 
 class ReturnStatus(str, enum.Enum):
     REQUESTED = "requested"
-    APPROVED = "approved"  # store-credit path, pending WP13's wallet crediting
+    # Not currently reached by returns/service.py::resolve_return — both
+    # refund_type paths (gateway and store credit) complete synchronously
+    # to REFUNDED as of WP13. Kept defined (schema-compatible, no
+    # migration impact) as a reserved intermediate state for a future
+    # two-step or manual-exchange resolution flow, not a live one today.
+    APPROVED = "approved"
     REJECTED = "rejected"
-    REFUNDED = "refunded"  # gateway refund path, already completed
+    REFUNDED = "refunded"
 
 
 class RefundType(str, enum.Enum):
