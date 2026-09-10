@@ -49,3 +49,28 @@ class SalesReportOut(BaseModel):
     total_revenue: float
     date_from: date | None
     date_to: date | None
+
+
+class ReturnsReportRowOut(BaseModel):
+    return_id: str
+    order_id: str
+    product_id: str
+    product_name: str
+    size: str
+    color: str
+    reason: str
+    status: str
+    refund_type: str | None
+    refund_amount: float | None
+    requested_at: datetime
+    resolved_at: datetime | None
+
+
+class ReturnsReportOut(BaseModel):
+    rows: list[ReturnsReportRowOut]
+    total_requests: int
+    total_refunded_amount: float
+    refunded_amount_by_type: dict[str, float]
+    requests_by_reason: dict[str, int]
+    date_from: date | None
+    date_to: date | None

@@ -1,13 +1,23 @@
 """Dashboard summary + sales reporting — Reconciled Spec Module 8.
 
-Ref: Master Plan WP09. No new tables — everything here is an aggregation
-query over orders/order_items, per the spec's own Technical Implementation
-note for Module 8.2.
+Ref: Master Plan WP09 for the sales report/CSV baseline. Master Plan
+WP22 ("advanced reporting/export beyond the Phase 2 baseline") added:
+real .xlsx export (Module 8.2 names "Excel/CSV" explicitly; WP09 only
+ever built CSV) via `_rows_to_xlsx`/`render_*_xlsx`, and a Returns &
+Refunds report (`get_returns_report`) — WP09's baseline had zero
+visibility into returns, which matters for the owner's own accounting
+since a delivered-then-refunded order still shows as full revenue in
+the sales report above. Still no new tables for either addition — both
+are aggregation queries over existing orders/order_items/returns rows,
+same "no new table needed" note WP09 made for the original baseline.
 """
 import csv
 import io
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
+from openpyxl import Workbook
+from openpyxl.styles import Font
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,10 +27,13 @@ from app.modules.products.models import Category, Product, ProductVariant
 from app.modules.reporting.schemas import (
     DashboardSummaryOut,
     LowStockVariantOut,
+    ReturnsReportOut,
+    ReturnsReportRowOut,
     SalesReportOut,
     SalesReportRowOut,
     TopSellingProductOut,
 )
+from app.modules.returns.models import Return, ReturnStatus
 
 # Cancelled orders never generated real revenue or a real sale — every
 # aggregation below excludes them explicitly rather than counting them and
@@ -161,3 +174,138 @@ def render_sales_report_csv(report: SalesReportOut) -> str:
     writer.writerow([])
     writer.writerow(["", "", "", "", "", "", "TOTAL", report.total_quantity, "", f"{report.total_revenue:.2f}"])
     return buffer.getvalue()
+
+
+def _rows_to_xlsx(headers: list[str], rows: list[list], *, total_row: list | None = None) -> bytes:
+    """Shared .xlsx writer for every export in this module — one bold
+    header row, plain data rows, and an optional bold total row at the
+    bottom (mirrors the blank-line-then-TOTAL-row shape the CSV renderers
+    above already use). Datetimes are written as real values, not
+    isoformat() strings — cells then sort/filter as actual Excel dates,
+    which is the whole point of offering .xlsx over CSV here."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(headers)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    for row in rows:
+        sheet.append(row)
+    if total_row is not None:
+        sheet.append([])
+        sheet.append(total_row)
+        for cell in sheet[sheet.max_row]:
+            cell.font = Font(bold=True)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def render_sales_report_xlsx(report: SalesReportOut) -> bytes:
+    headers = [
+        "order_id", "order_date", "order_status", "product_name", "category_name",
+        "size", "color", "quantity", "unit_price", "line_total",
+    ]
+    rows = [
+        [
+            r.order_id, r.order_date, r.order_status, r.product_name, r.category_name,
+            r.size, r.color, r.quantity, r.unit_price, r.line_total,
+        ]
+        for r in report.rows
+    ]
+    total_row = ["", "", "", "", "", "", "TOTAL", report.total_quantity, "", report.total_revenue]
+    return _rows_to_xlsx(headers, rows, total_row=total_row)
+
+
+def get_returns_report(
+    db: Session, *, date_from: date | None = None, date_to: date | None = None
+) -> ReturnsReportOut:
+    """Master Plan WP22. Every return in the date range (filtered on
+    `requested_at`, matching the sales report's own `Order.created_at`
+    convention) — not only REFUNDED ones — so the reason breakdown covers
+    the full request volume (a size_fit-heavy skew is an operational
+    signal even before a return reaches resolution), while
+    `refund_amount`/`refund_type` stay unset for anything not yet
+    resolved. Refund amount is recomputed the same way
+    returns/service.py::resolve_return computes it at resolution time
+    (price_at_purchase * quantity) rather than reading a stored total —
+    the `returns` table itself carries no amount column, by design (see
+    its own models.py docstring)."""
+    stmt = (
+        select(Return, OrderItem, ProductVariant, Product)
+        .join(OrderItem, Return.order_item_id == OrderItem.id)
+        .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
+        .join(Product, ProductVariant.product_id == Product.id)
+        .order_by(Return.requested_at.desc())
+    )
+    if date_from is not None:
+        stmt = stmt.where(Return.requested_at >= datetime.combine(date_from, datetime.min.time()))
+    if date_to is not None:
+        stmt = stmt.where(Return.requested_at < datetime.combine(date_to, datetime.min.time()) + timedelta(days=1))
+    rows_raw = db.execute(stmt).all()
+
+    rows: list[ReturnsReportRowOut] = []
+    total_refunded = 0.0
+    refunded_by_type: dict[str, float] = {}
+    by_reason: dict[str, int] = {}
+    for ret, item, variant, product in rows_raw:
+        refund_amount = None
+        if ret.status == ReturnStatus.REFUNDED:
+            refund_amount = float(Decimal(str(item.price_at_purchase)) * item.quantity)
+            total_refunded += refund_amount
+            if ret.refund_type is not None:
+                key = ret.refund_type.value
+                refunded_by_type[key] = refunded_by_type.get(key, 0.0) + refund_amount
+        by_reason[ret.reason.value] = by_reason.get(ret.reason.value, 0) + 1
+        rows.append(
+            ReturnsReportRowOut(
+                return_id=ret.id, order_id=ret.order_id, product_id=product.id, product_name=product.name,
+                size=variant.size, color=variant.color, reason=ret.reason.value, status=ret.status.value,
+                refund_type=ret.refund_type.value if ret.refund_type else None,
+                refund_amount=refund_amount, requested_at=ret.requested_at, resolved_at=ret.resolved_at,
+            )
+        )
+
+    return ReturnsReportOut(
+        rows=rows,
+        total_requests=len(rows),
+        total_refunded_amount=round(total_refunded, 2),
+        refunded_amount_by_type={k: round(v, 2) for k, v in refunded_by_type.items()},
+        requests_by_reason=by_reason,
+        date_from=date_from,
+        date_to=date_to,
+    )
+
+
+def render_returns_report_csv(report: ReturnsReportOut) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["return_id", "order_id", "product_name", "size", "color", "reason", "status", "refund_type", "refund_amount", "requested_at", "resolved_at"]
+    )
+    for row in report.rows:
+        writer.writerow(
+            [
+                row.return_id, row.order_id, row.product_name, row.size, row.color, row.reason, row.status,
+                row.refund_type or "", f"{row.refund_amount:.2f}" if row.refund_amount is not None else "",
+                row.requested_at.isoformat(), row.resolved_at.isoformat() if row.resolved_at else "",
+            ]
+        )
+    writer.writerow([])
+    writer.writerow(["", "", "", "", "", "", "", "TOTAL REFUNDED", f"{report.total_refunded_amount:.2f}", "", ""])
+    return buffer.getvalue()
+
+
+def render_returns_report_xlsx(report: ReturnsReportOut) -> bytes:
+    headers = [
+        "return_id", "order_id", "product_name", "size", "color", "reason", "status",
+        "refund_type", "refund_amount", "requested_at", "resolved_at",
+    ]
+    rows = [
+        [
+            r.return_id, r.order_id, r.product_name, r.size, r.color, r.reason, r.status,
+            r.refund_type or "", r.refund_amount, r.requested_at, r.resolved_at,
+        ]
+        for r in report.rows
+    ]
+    total_row = ["", "", "", "", "", "", "", "TOTAL REFUNDED", report.total_refunded_amount, "", ""]
+    return _rows_to_xlsx(headers, rows, total_row=total_row)
