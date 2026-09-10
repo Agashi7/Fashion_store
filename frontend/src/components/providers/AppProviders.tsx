@@ -1,11 +1,19 @@
-"use client";
-
 import type { ReactNode } from "react";
-import { LocaleProvider } from "@/lib/i18n/locale";
 
-/** Single mount point for every client-side context — grows as later
- * phases add providers (e.g. a cart-hydration boundary in F3) without
- * layout.tsx itself needing to become a client component. */
+/**
+ * Single mount point for client-side context providers, grown as later
+ * phases need one (e.g. a cart-hydration boundary in F3).
+ *
+ * F1 originally mounted a LocaleProvider here for an EN/TA preference
+ * toggle, guessing the backend would want a persisted client-side
+ * language choice. Building F2 against the real catalog endpoints showed
+ * that's not how bilingual content actually works here: only the PDP is
+ * localized, server-side, via a `?lang=` URL query param
+ * (products/service.py::localize_product_detail) — the PLP has no
+ * Tamil support at all in v1. A URL param needs no client state or
+ * provider, so LocaleProvider was removed rather than kept as unused,
+ * now-misleading infrastructure. See (shop)/products/[slug]/page.tsx.
+ */
 export function AppProviders({ children }: { children: ReactNode }) {
-  return <LocaleProvider>{children}</LocaleProvider>;
+  return children;
 }

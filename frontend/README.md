@@ -45,24 +45,53 @@ npm run generate:api-types
   in-flight refresh call rather than each firing their own (a refresh
   token rotates on use, so a naive implementation would fail every
   request but the first).
-- **EN/TA is a toggle, not routing.** `src/lib/i18n/locale.tsx` holds a
-  `LocaleProvider` + `pickLocalized(en, ta, locale)` — there's no `/ta/...`
-  URL tree; the backend already stores bilingual content as paired
-  columns (`products.name` / `name_ta`, etc.), so the frontend's only job
-  is picking which field to render, with a fallback to English wherever a
-  `_ta` field is null.
-- **Design tokens live in `globals.css`** as CSS custom properties, a
+- **Design tokens live in `globals.css`**, mapped into Tailwind's
+  `@theme` so they're real utilities (`bg-surface`, `text-ink-soft`,
+  `border-line`, `bg-accent`, ...), not one-off arbitrary values. A
   neutral placeholder palette (not the "indigo" or "black and red"
   directions explored in the standalone PDP mockup — neither was
-  confirmed as the final brand). Swap the values there once a direction
-  is settled.
+  confirmed as the final brand). Swap the values once a direction is
+  settled.
+- **Cloudinary via a custom `next/image` loader**
+  (`src/lib/media/cloudinary-loader.ts`) — the spec names this
+  explicitly. Injects a transform segment into Cloudinary's own
+  `secure_url` (`/upload/w_800,q_75,f_auto,c_limit/...`) rather than
+  proxying or re-uploading anything.
+- **EN/TA is a URL param, not a client toggle.** F1 originally built a
+  persisted `LocaleProvider` (localStorage-backed), guessing the
+  backend would want a client-side language preference. Building F2
+  against the real catalog endpoints showed that's not how it actually
+  works: only the PDP is localized, server-side, via `?lang=en|ta`
+  (`products/service.py::localize_product_detail`) — the PLP has no
+  Tamil support at all in v1. A URL param needs no client state, so
+  `LocaleProvider` was removed rather than kept as unused, misleading
+  infrastructure — see `(shop)/products/[slug]/page.tsx`'s two plain
+  `<Link>`s.
+- **The PLP/PDP are almost entirely link- and form-driven, not client
+  state.** Category chips, in-stock/discount toggles, search, and the
+  language toggle are all plain `<Link>`/`<form>` elements changing the
+  URL — server-rendered, no JS required, fully crawlable. The one
+  deliberate exception is the sort `<select>`
+  (`components/shop/SortSelect.tsx`), which navigates on change for a
+  standard PLP feel; variant selection on the PDP
+  (`components/shop/PurchasePanel.tsx`) is real client state since the
+  displayed price/stock genuinely depends on it.
+- **"Add to Cart" is visibly, honestly disabled**, not hidden and not
+  faked — cart wiring is Phase F3's job. Same for the wishlist heart:
+  omitted entirely for now rather than shown non-functional, since it
+  needs customer auth UI that doesn't exist until Phase F5.
 
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
-      refresh, dual auth (customer/staff), EN/TA toggle, base layout,
-      generated API types
-- [ ] F2 — Catalog & Discovery
+      refresh, dual auth (customer/staff), base layout, generated API
+      types
+- [x] **F2 — Catalog & Discovery**: PLP (category browsing, search,
+      sort, in-stock/discount filters, pagination) and PDP (gallery,
+      variant selection, EN/TA localization, fabric/care/delivery
+      estimate, related products, reviews + fit feedback) as Server
+      Components, Cloudinary image loader. Verified against a live
+      backend with seeded data, not just typechecked.
 - [ ] F3 — Cart & Checkout
 - [ ] F4 — Payments & Orders
 - [ ] F5 — Account

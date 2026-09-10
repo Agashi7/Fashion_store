@@ -10,13 +10,15 @@
 :root {
   --color-bg: #FAF9F6;
   --color-surface: #FFFFFF;
-  --color-border: #E4E1D8;
+  --color-line: #E4E1D8;
   --color-ink: #201D18;
   --color-ink-soft: #6B6459;
   --color-accent: #A34428;
   --color-accent-ink: #FFFFFF;
   --color-good: #3F7A4E;
+  --color-good-soft: #E1EDE3;
   --color-warn: #B9791E;
+  --color-warn-soft: #F4E7CE;
   --color-danger: #B3261E;
 }
 
@@ -24,20 +26,38 @@
   :root {
     --color-bg: #17140F;
     --color-surface: #201C16;
-    --color-border: #34302A;
+    --color-line: #34302A;
     --color-ink: #F2EFE9;
     --color-ink-soft: #A79E90;
     --color-accent: #D97A57;
     --color-accent-ink: #17140F;
     --color-good: #6FBF80;
+    --color-good-soft: #1F2F22;
     --color-warn: #E0A648;
+    --color-warn-soft: #34290F;
     --color-danger: #E5766D;
   }
 }
 
+/* Namespacing everything under --color-* here is what makes Tailwind
+   generate real utilities from these tokens (bg-surface, text-ink-soft,
+   border-line, bg-accent, text-accent-ink, ...) instead of every call
+   site reaching for an arbitrary-value bg-[var(--color-x)]. */
 @theme inline {
   --color-background: var(--color-bg);
   --color-foreground: var(--color-ink);
+  --color-bg: var(--color-bg);
+  --color-surface: var(--color-surface);
+  --color-line: var(--color-line);
+  --color-ink: var(--color-ink);
+  --color-ink-soft: var(--color-ink-soft);
+  --color-accent: var(--color-accent);
+  --color-accent-ink: var(--color-accent-ink);
+  --color-good: var(--color-good);
+  --color-good-soft: var(--color-good-soft);
+  --color-warn: var(--color-warn);
+  --color-warn-soft: var(--color-warn-soft);
+  --color-danger: var(--color-danger);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }

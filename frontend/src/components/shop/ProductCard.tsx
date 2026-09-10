@@ -1,0 +1,43 @@
+import Image from "next/image";
+import Link from "next/link";
+import { formatInr } from "@/lib/format";
+import type { ProductListItem } from "@/lib/api/catalog";
+
+export function ProductCard({ product }: { product: ProductListItem }) {
+  const hasDiscount = product.max_discount_percent > 0;
+
+  return (
+    <Link
+      href={`/products/${product.slug}`}
+      className="group flex flex-col gap-2 rounded-lg border border-line bg-surface p-2 transition-colors hover:border-accent"
+    >
+      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-md bg-line">
+        {product.primary_image_url ? (
+          <Image
+            src={product.primary_image_url}
+            alt={product.name}
+            fill
+            sizes="(min-width: 1024px) 23vw, (min-width: 640px) 45vw, 90vw"
+            className="object-cover transition-transform group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-xs text-ink-soft">No image yet</div>
+        )}
+        {!product.in_stock && (
+          <div className="absolute inset-0 flex items-center justify-center bg-surface/80 text-xs font-semibold text-ink-soft">
+            Out of stock
+          </div>
+        )}
+      </div>
+      <div className="flex flex-col gap-0.5 px-1 pb-1">
+        <span className="line-clamp-2 text-sm text-ink">{product.name}</span>
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-ink">{formatInr(product.min_price)}</span>
+          {hasDiscount && (
+            <span className="text-xs font-medium text-good">{Math.round(product.max_discount_percent)}% off</span>
+          )}
+        </div>
+      </div>
+    </Link>
+  );
+}
