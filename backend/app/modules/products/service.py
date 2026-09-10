@@ -222,6 +222,8 @@ def to_admin_out(product: Product) -> ProductAdminOut:
         category_id=product.category_id,
         base_price=float(product.base_price),
         fabric=product.fabric,
+        meta_title=product.meta_title,
+        meta_description=product.meta_description,
         is_active=product.is_active,
         low_stock_threshold=product.low_stock_threshold,
         created_at=product.created_at,

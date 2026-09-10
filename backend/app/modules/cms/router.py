@@ -1,0 +1,126 @@
+"""Content & Marketing endpoints — Reconciled Spec Module 7.1 (banners)
+and 7.2 (static policy pages). `require_any_staff` rather than
+Owner-only, matching products/router.py's reasoning: Module 13.1 only
+carves financial reports and payment/settings out of the Staff role,
+and running a festival banner or fixing a typo on the Shipping Policy
+page is day-to-day content upkeep, not a financial action.
+
+No DELETE on pages: About Us / Shipping / Return / Privacy / Terms are
+launch-readiness items (Master Plan Gate G2 checklist) an owner could
+otherwise remove by accident, leaving the store non-compliant with
+nothing but a 404. Staff can always overwrite a page's content; there's
+no legitimate reason to delete one of the six policy slugs outright.
+"""
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db, require_any_staff
+from app.core.i18n import Language
+from app.modules.audit.service import record_audit
+from app.modules.cms import service
+from app.modules.cms.schemas import (
+    BannerCreateIn,
+    BannerOut,
+    BannerUpdateIn,
+    CmsPageAdminOut,
+    CmsPageCreateIn,
+    CmsPagePublicOut,
+    CmsPageUpdateIn,
+)
+from app.modules.staff.models import Staff
+
+router = APIRouter(tags=["cms"])
+
+
+# --- Banners -----------------------------------------------------------
+
+
+@router.get("/banners", response_model=list[BannerOut])
+def list_active_banners(db: Session = Depends(get_db)) -> list[BannerOut]:
+    return service.list_active_banners(db)
+
+
+@router.get("/banners/admin", response_model=list[BannerOut], dependencies=[Depends(require_any_staff)])
+def admin_list_banners(db: Session = Depends(get_db)) -> list[BannerOut]:
+    return service.list_banners_admin(db)
+
+
+@router.post("/banners/admin", response_model=BannerOut, status_code=status.HTTP_201_CREATED)
+def admin_create_banner(
+    payload: BannerCreateIn, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> BannerOut:
+    banner = service.create_banner(db, payload)
+    record_audit(
+        db, staff=acting_staff, action="banner.create", entity_type="banner", entity_id=banner.id,
+        after=payload.model_dump(mode="json"),
+    )
+    db.commit()
+    return banner
+
+
+@router.patch("/banners/admin/{banner_id}", response_model=BannerOut)
+def admin_update_banner(
+    banner_id: str,
+    payload: BannerUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> BannerOut:
+    banner = service.update_banner(db, banner_id, payload)
+    record_audit(
+        db, staff=acting_staff, action="banner.update", entity_type="banner", entity_id=banner.id,
+        after=payload.model_dump(exclude_unset=True, mode="json"),
+    )
+    db.commit()
+    return banner
+
+
+@router.delete("/banners/admin/{banner_id}", status_code=status.HTTP_204_NO_CONTENT)
+def admin_delete_banner(
+    banner_id: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> None:
+    service.get_banner_or_404(db, banner_id)  # 404 before the audit row would reference a deleted id
+    record_audit(db, staff=acting_staff, action="banner.delete", entity_type="banner", entity_id=banner_id)
+    service.delete_banner(db, banner_id)
+    db.commit()
+
+
+# --- Static policy pages -------------------------------------------------
+
+
+@router.get("/pages/admin", response_model=list[CmsPageAdminOut], dependencies=[Depends(require_any_staff)])
+def admin_list_pages(db: Session = Depends(get_db)) -> list[CmsPageAdminOut]:
+    return service.list_pages_admin(db)
+
+
+@router.post("/pages/admin", response_model=CmsPageAdminOut, status_code=status.HTTP_201_CREATED)
+def admin_create_page(
+    payload: CmsPageCreateIn, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> CmsPageAdminOut:
+    page = service.create_page(db, payload)
+    record_audit(
+        db, staff=acting_staff, action="cms_page.create", entity_type="cms_page", entity_id=page.id,
+        after={"slug": page.slug},
+    )
+    db.commit()
+    return page
+
+
+@router.patch("/pages/admin/{slug}", response_model=CmsPageAdminOut)
+def admin_update_page(
+    slug: str,
+    payload: CmsPageUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> CmsPageAdminOut:
+    page = service.update_page(db, slug, payload)
+    record_audit(
+        db, staff=acting_staff, action="cms_page.update", entity_type="cms_page", entity_id=page.id,
+        after=payload.model_dump(exclude_unset=True),
+    )
+    db.commit()
+    return page
+
+
+@router.get("/pages/{slug}", response_model=CmsPagePublicOut)
+def get_page(slug: str, db: Session = Depends(get_db), lang: Language = Query(default="en")) -> CmsPagePublicOut:
+    return service.get_public_page(db, slug, lang)

@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from app.modules.audit.router import router as audit_router
 from app.modules.cart.router import router as cart_router
+from app.modules.cms.router import router as cms_router
 from app.modules.coupons.router import router as coupons_router
 from app.modules.customers.router import router as customers_router
 from app.modules.logistics.router import router as logistics_router
@@ -40,3 +41,4 @@ api_router.include_router(returns_router)
 api_router.include_router(wallet_router)
 api_router.include_router(reviews_router)
 api_router.include_router(wishlist_router)
+api_router.include_router(cms_router)

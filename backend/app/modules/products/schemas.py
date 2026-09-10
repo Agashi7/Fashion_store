@@ -44,6 +44,8 @@ class CategoryOut(BaseModel):
     parent_id: str | None
     banner_image_url: str | None
     description: str | None
+    meta_title: str | None
+    meta_description: str | None
     sort_order: int
     is_active: bool
 
@@ -200,6 +202,8 @@ class ProductAdminOut(BaseModel):
     category_id: str
     base_price: float
     fabric: str | None
+    meta_title: str | None
+    meta_description: str | None
     is_active: bool
     low_stock_threshold: int
     created_at: datetime
