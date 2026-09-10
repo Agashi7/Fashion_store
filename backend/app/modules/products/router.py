@@ -36,6 +36,8 @@ from app.modules.products.schemas import (
     VariantUpdateIn,
 )
 from app.modules.products.service import ListingFilters, SortOption
+from app.modules.reviews import service as reviews_service
+from app.modules.reviews.schemas import ProductReviewsOut
 from app.modules.settings.service import check_serviceability
 from app.modules.staff.models import Staff
 
@@ -130,6 +132,19 @@ def get_product(
 
     detail = service.get_product_detail(db, slug, estimated_delivery_days=delivery_days)
     return service.localize_product_detail(detail, product, lang)
+
+
+@router.get("/products/{slug}/reviews", response_model=ProductReviewsOut)
+def get_product_reviews(slug: str, db: Session = Depends(get_db)) -> ProductReviewsOut:
+    """Module 6.3 — approved reviews + the size-fit aggregation, kept as
+    its own endpoint (not embedded in ProductDetailOut) so this module
+    doesn't need to import the reviews module's service/models directly —
+    only this router does, the same layering reviews/router.py's own
+    admin/customer endpoints use."""
+    product = db.execute(select(Product).where(Product.slug == slug)).scalar_one_or_none()
+    if product is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
+    return reviews_service.get_product_reviews(db, product.id)
 
 
 @router.get("/search", response_model=SearchResultOut)

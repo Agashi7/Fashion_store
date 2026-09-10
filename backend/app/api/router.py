@@ -17,6 +17,7 @@ from app.modules.payments.router import router as payments_router
 from app.modules.products.router import router as products_router
 from app.modules.reporting.router import router as reporting_router
 from app.modules.returns.router import router as returns_router
+from app.modules.reviews.router import router as reviews_router
 from app.modules.settings.router import router as settings_router
 from app.modules.staff.router import router as staff_router
 from app.modules.wallet.router import router as wallet_router
@@ -36,3 +37,4 @@ api_router.include_router(reporting_router)
 api_router.include_router(logistics_router)
 api_router.include_router(returns_router)
 api_router.include_router(wallet_router)
+api_router.include_router(reviews_router)

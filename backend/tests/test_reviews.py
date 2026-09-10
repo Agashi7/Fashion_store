@@ -1,0 +1,225 @@
+"""Reviews — Master Plan WP15: verified-purchase submit (Module 6.1),
+moderation queue (6.2), size-fit aggregation (6.3).
+"""
+import pytest
+from fastapi import HTTPException
+
+from app.modules.cart import service as cart_service
+from app.modules.customers.models import Customer
+from app.modules.orders import service as order_service
+from app.modules.orders.models import Order, OrderStatus
+from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.products import service as product_service
+from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
+from app.modules.reviews import service as review_service
+from app.modules.reviews.models import FitFeedback, ReviewStatus
+from app.modules.reviews.schemas import ReviewCreateIn
+from app.modules.settings import service as settings_service
+from app.modules.settings.schemas import ServiceablePincodeIn, StoreSettingsUpdateIn
+
+
+def _make_customer(db_session, phone="+919222300001", name=None) -> Customer:
+    customer = Customer(phone=phone, name=name, is_guest=False, is_verified=True)
+    db_session.add(customer)
+    db_session.commit()
+    db_session.refresh(customer)
+    return customer
+
+
+def _seed_variant(db_session, price=1000, slug="rev"):
+    category = product_service.create_category(db_session, CategoryCreateIn(name=f"Cat-{slug}", slug=f"cat-{slug}"))
+    product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="Item", slug=slug, category_id=category.id, base_price=price,
+            variants=[VariantIn(size="M", color="Red", sku=f"SKU-{slug}", price=price, stock_qty=5)],
+        ),
+    )
+    return product, product.variants[0]
+
+
+def _place_and_deliver(db_session, customer, variant, pincode="631001") -> Order:
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode=pincode))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode=pincode),
+        ),
+    )
+    for target in (OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED):
+        order_service.transition_order_status(db_session, order, target)
+    db_session.commit()
+    db_session.refresh(order)
+    return order
+
+
+def test_cannot_review_before_delivered(db_session):
+    customer = _make_customer(db_session)
+    _, variant = _seed_variant(db_session, slug="rev1")
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="631002"))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="631002"),
+        ),
+    )
+    assert order.status == OrderStatus.CONFIRMED
+
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.submit_review(
+            db_session, customer_id=customer.id,
+            payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Great!"),
+        )
+    assert exc_info.value.status_code == 400
+
+
+def test_submit_review_pending_by_default(db_session):
+    customer = _make_customer(db_session, phone="+919222300002")
+    _, variant = _seed_variant(db_session, slug="rev2")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631003")
+
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(
+            order_item_id=order.items[0].id, rating=4, review_text="Good fabric",
+            fit_feedback=FitFeedback.TRUE_TO_SIZE,
+        ),
+    )
+    assert review.status == ReviewStatus.PENDING
+
+
+def test_submit_review_auto_publish_enabled(db_session):
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(reviews_auto_publish=True))
+    customer = _make_customer(db_session, phone="+919222300003")
+    _, variant = _seed_variant(db_session, slug="rev3")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631004")
+
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Loved it"),
+    )
+    assert review.status == ReviewStatus.APPROVED
+
+
+def test_duplicate_review_for_same_order_item_conflicts(db_session):
+    customer = _make_customer(db_session, phone="+919222300004")
+    _, variant = _seed_variant(db_session, slug="rev4")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631005")
+
+    review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=3, review_text="Ok"),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.submit_review(
+            db_session, customer_id=customer.id,
+            payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=1, review_text="Changed my mind"),
+        )
+    assert exc_info.value.status_code == 409
+
+
+def test_review_for_someone_elses_order_404s(db_session):
+    owner = _make_customer(db_session, phone="+919222300005")
+    other = _make_customer(db_session, phone="+919222300006")
+    _, variant = _seed_variant(db_session, slug="rev5")
+    order = _place_and_deliver(db_session, owner, variant, pincode="631006")
+
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.submit_review(
+            db_session, customer_id=other.id,
+            payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Not mine"),
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_moderate_approve_makes_review_visible(db_session):
+    customer = _make_customer(db_session, phone="+919222300007")
+    product, variant = _seed_variant(db_session, slug="rev6")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631007")
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Excellent"),
+    )
+    assert review.status == ReviewStatus.PENDING
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.review_count == 0  # pending, not shown yet
+
+    review_service.moderate_review(db_session, review.id, approve=True)
+    db_session.commit()
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.review_count == 1
+    assert out.reviews[0].rating == 5
+
+
+def test_moderate_reject_stays_hidden(db_session):
+    customer = _make_customer(db_session, phone="+919222300008")
+    product, variant = _seed_variant(db_session, slug="rev7")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631008")
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=1, review_text="Spam-ish"),
+    )
+    review_service.moderate_review(db_session, review.id, approve=False)
+    db_session.commit()
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.review_count == 0
+
+
+def test_cannot_moderate_already_moderated_review(db_session):
+    customer = _make_customer(db_session, phone="+919222300009")
+    _, variant = _seed_variant(db_session, slug="rev8")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631009")
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=4, review_text="Nice"),
+    )
+    review_service.moderate_review(db_session, review.id, approve=True)
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.moderate_review(db_session, review.id, approve=False)
+    assert exc_info.value.status_code == 409
+
+
+def test_fit_feedback_aggregate_percentages(db_session):
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(reviews_auto_publish=True))
+    product, variant = _seed_variant(db_session, slug="rev9")
+
+    feedbacks = [FitFeedback.RUNS_SMALL, FitFeedback.TRUE_TO_SIZE, FitFeedback.TRUE_TO_SIZE, FitFeedback.RUNS_LARGE]
+    for i, fb in enumerate(feedbacks):
+        customer = _make_customer(db_session, phone=f"+91922230001{i}")
+        order = _place_and_deliver(db_session, customer, variant, pincode=f"63101{i}")
+        review_service.submit_review(
+            db_session, customer_id=customer.id,
+            payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=4, review_text="x", fit_feedback=fb),
+        )
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.review_count == 4
+    assert out.fit_feedback.total_responses == 4
+    assert out.fit_feedback.runs_small_percent == 25.0
+    assert out.fit_feedback.true_to_size_percent == 50.0
+    assert out.fit_feedback.runs_large_percent == 25.0
+
+
+def test_customer_with_no_name_shows_verified_buyer(db_session):
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(reviews_auto_publish=True))
+    customer = _make_customer(db_session, phone="+919222399001", name=None)
+    product, variant = _seed_variant(db_session, slug="rev10")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631020")
+    review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Nice"),
+    )
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.reviews[0].customer_name == "Verified Buyer"
