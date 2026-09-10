@@ -211,3 +211,16 @@ class SearchResultOut(BaseModel):
     query: str
     results: list[ProductListItemOut]
     suggested_categories: list[CategoryOut] = Field(default_factory=list)
+
+
+class ImportSummaryOut(BaseModel):
+    products_created: int
+    products_updated: int
+    variants_created: int
+    variants_updated: int
+    errors: list[str]
+
+
+class AdjustStockIn(BaseModel):
+    delta: int = Field(..., description="Negative for a physical-shop sale, positive for a restock/correction")
+    reason: str

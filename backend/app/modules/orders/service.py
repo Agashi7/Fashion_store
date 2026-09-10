@@ -21,6 +21,7 @@ from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import PlaceOrderIn
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.products.models import Product, ProductVariant
+from app.modules.products.stock import maybe_alert_low_stock
 from app.modules.settings.service import check_serviceability, get_or_create_settings
 from app.modules.settings.tax import compute_tax
 
@@ -200,7 +201,9 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
     db.flush()  # assigns order.id
 
     scoped_lines: list[ScopedCartLine] = []
+    stock_before_by_variant: dict[str, int] = {}
     for item in cart.items:
+        stock_before_by_variant[item.variant_id] = db.get(ProductVariant, item.variant_id).stock_qty
         variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
         product = db.get(Product, variant.product_id)
         db.add(
@@ -246,6 +249,10 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
     db.refresh(order)
     if order.status == OrderStatus.CONFIRMED:
         notify_order_status(db, order)  # only after commit — see notifications.py
+    for variant_id, stock_before in stock_before_by_variant.items():
+        variant = db.get(ProductVariant, variant_id)
+        product = db.get(Product, variant.product_id)
+        maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
     return order
 
 

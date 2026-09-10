@@ -7,7 +7,7 @@ Ref: Master Plan WP04. Catalog mutation endpoints are `require_any_staff`
 reports and payment/settings out of the Staff role — catalog editing isn't
 named as restricted.
 """
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,14 +15,16 @@ from app.api.deps import get_db, require_any_staff
 from app.core.i18n import Language
 from app.core.media import upload_image
 from app.modules.audit.service import record_audit
-from app.modules.products import service
-from app.modules.products.models import Category, Product
+from app.modules.products import csv_io, service, stock
+from app.modules.products.models import Category, Product, ProductVariant
 from app.modules.products.schemas import (
+    AdjustStockIn,
     CategoryCreateIn,
     CategoryOut,
     CategoryTreeNode,
     CategoryUpdateIn,
     ImageOut,
+    ImportSummaryOut,
     ProductAdminOut,
     ProductCreateIn,
     ProductDetailOut,
@@ -149,6 +151,74 @@ def create_product(
     )
     db.commit()
     return service.to_admin_out(service.get_product_or_404(db, product.id))
+
+
+@router.get("/products/admin/export.csv", dependencies=[Depends(require_any_staff)])
+def export_catalog(db: Session = Depends(get_db)) -> Response:
+    """Module 9.2 — registered before `/products/admin/{product_id}` below:
+    without that ordering, a request for this literal path would instead
+    match the parameterized route with product_id="export.csv"."""
+    csv_text = csv_io.export_catalog_csv(db)
+    return Response(
+        content=csv_text, media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=catalog_export.csv"},
+    )
+
+
+@router.post("/products/admin/import", response_model=ImportSummaryOut)
+async def import_catalog(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> ImportSummaryOut:
+    contents = (await file.read()).decode("utf-8-sig")  # -sig: tolerate a BOM from Excel-saved CSVs
+    summary = csv_io.import_catalog_csv(db, contents)
+    record_audit(
+        db, staff=acting_staff, action="catalog.import", entity_type="product", entity_id="bulk",
+        after={
+            "products_created": summary.products_created, "products_updated": summary.products_updated,
+            "variants_created": summary.variants_created, "variants_updated": summary.variants_updated,
+            "error_count": len(summary.errors),
+        },
+    )
+    db.commit()
+    return ImportSummaryOut(
+        products_created=summary.products_created, products_updated=summary.products_updated,
+        variants_created=summary.variants_created, variants_updated=summary.variants_updated,
+        errors=summary.errors,
+    )
+
+
+@router.get("/products/admin/variants/by-barcode/{barcode}", response_model=VariantOut)
+def get_variant_by_barcode(
+    barcode: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> VariantOut:
+    """Module 9.4 — staff scan/type a barcode during physical-shop
+    reconciliation to see the matching online variant and its live stock."""
+    variant = stock.get_variant_by_barcode(db, barcode)
+    product = service.get_product_or_404(db, variant.product_id)
+    return service.variant_out(variant, product.low_stock_threshold)
+
+
+@router.post("/products/admin/variants/{variant_id}/adjust-stock", response_model=VariantOut)
+def adjust_variant_stock(
+    variant_id: str,
+    payload: AdjustStockIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> VariantOut:
+    """Module 9.4 — records a physical-shop sale (delta<0) or a stock
+    correction (delta>0) against the online count."""
+    existing = db.get(ProductVariant, variant_id)
+    stock_before = existing.stock_qty if existing else None
+    variant = stock.adjust_stock(db, variant_id, delta=payload.delta)
+    record_audit(
+        db, staff=acting_staff, action="variant.adjust_stock", entity_type="product_variant", entity_id=variant.id,
+        before={"stock_qty": stock_before}, after={"stock_qty": variant.stock_qty, "delta": payload.delta, "reason": payload.reason},
+    )
+    db.commit()
+    product = service.get_product_or_404(db, variant.product_id)
+    return service.variant_out(variant, product.low_stock_threshold)
 
 
 @router.get("/products/admin/{product_id}", response_model=ProductAdminOut)
