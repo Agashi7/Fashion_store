@@ -3,11 +3,11 @@
 Route group: `(shop)/account/` (Reconciled Spec Frontend route table) —
 Module 5.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_customer, get_db
+from app.api.deps import get_current_customer, get_db, require_any_staff
 from app.core.security import TokenAudience, TokenType, decode_token
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
@@ -17,6 +17,10 @@ from app.modules.customers.schemas import (
     AddressIn,
     AddressOut,
     AddressUpdateIn,
+    CustomerAdminDetailOut,
+    CustomerAdminListItemOut,
+    CustomerAdminListOut,
+    CustomerOrderSummaryOut,
     CustomerOut,
     CustomerRefreshIn,
     CustomerTokenResponse,
@@ -130,3 +134,45 @@ def delete_address(
     address_id: str, customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)
 ) -> None:
     service.delete_address(db, customer.id, address_id)
+
+
+# --- Customer List & History (Module 11.1, admin) ---------------------------
+
+
+def _list_item_out(row: dict) -> CustomerAdminListItemOut:
+    customer: Customer = row["customer"]
+    return CustomerAdminListItemOut(
+        id=customer.id, name=customer.name, phone=customer.phone, email=customer.email,
+        is_guest=customer.is_guest, is_verified=customer.is_verified,
+        wallet_balance=float(customer.wallet_balance), created_at=customer.created_at,
+        order_count=row["order_count"], lifetime_value=row["lifetime_value"],
+    )
+
+
+@router.get("/admin", response_model=CustomerAdminListOut, dependencies=[Depends(require_any_staff)])
+def admin_list_customers(
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None, description="Matches name, phone, or email"),
+    limit: int = Query(default=25, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> CustomerAdminListOut:
+    rows, total = service.list_customers_admin(db, search=search, limit=limit, offset=offset)
+    return CustomerAdminListOut(items=[_list_item_out(r) for r in rows], total=total, limit=limit, offset=offset)
+
+
+@router.get("/admin/{customer_id}", response_model=CustomerAdminDetailOut, dependencies=[Depends(require_any_staff)])
+def admin_get_customer(customer_id: str, db: Session = Depends(get_db)) -> CustomerAdminDetailOut:
+    row = service.get_customer_admin_detail(db, customer_id)
+    customer: Customer = row["customer"]
+    return CustomerAdminDetailOut(
+        id=customer.id, name=customer.name, phone=customer.phone, email=customer.email,
+        is_guest=customer.is_guest, is_verified=customer.is_verified,
+        wallet_balance=float(customer.wallet_balance), created_at=customer.created_at,
+        order_count=row["order_count"], lifetime_value=row["lifetime_value"],
+        orders=[
+            CustomerOrderSummaryOut(
+                id=o.id, status=o.status.value, total=float(o.total), source=o.source.value, created_at=o.created_at
+            )
+            for o in row["orders"]
+        ],
+    )

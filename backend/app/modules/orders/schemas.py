@@ -26,6 +26,26 @@ class CourierAssignIn(BaseModel):
     awb_number: str | None = None
 
 
+class ManualOrderItemIn(BaseModel):
+    variant_id: str
+    quantity: int = Field(..., gt=0)
+
+
+class ManualOrderCreateIn(BaseModel):
+    """Module 11.2 — a phone/WhatsApp order staff key in on a customer's
+    behalf. Identified by phone, same as guest checkout (IDN-1): a repeat
+    phone number reuses that customer's existing row rather than creating
+    a duplicate. No coupon field — out of scope for v1's manual-order flow
+    (see orders/service.py::create_manual_order)."""
+
+    customer_phone: str = Field(..., min_length=10, max_length=20)
+    customer_name: str | None = Field(default=None, description="Only used if this phone number is new")
+    address_id: str | None = None
+    address: InlineAddressIn | None = None
+    delivery_method: Literal["cod", "prepaid"]
+    items: list[ManualOrderItemIn] = Field(..., min_length=1)
+
+
 class OrderItemOut(BaseModel):
     id: str
     variant_id: str

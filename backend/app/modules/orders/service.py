@@ -19,7 +19,7 @@ from app.modules.customers.service import get_or_create_guest_customer
 from app.modules.logistics.service import create_remittance_for_order
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
-from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.orders.schemas import ManualOrderCreateIn, PlaceOrderIn
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.products.models import Product, ProductVariant
 from app.modules.products.stock import maybe_alert_low_stock
@@ -86,28 +86,33 @@ def assign_courier(
     return order
 
 
-def _resolve_or_create_address(db: Session, *, customer_id: str, payload: PlaceOrderIn) -> Address:
-    if payload.address_id:
-        address = db.get(Address, payload.address_id)
-        if address is None or address.customer_id != customer_id:
+def _resolve_or_create_address(
+    db: Session, *, customer_id: str, address_id: str | None, address: InlineAddressIn | None
+) -> Address:
+    """Shared by place_order (online checkout) and create_manual_order
+    (WP14, staff-keyed phone orders) — takes the two fields directly
+    rather than a whole payload object so it isn't coupled to either
+    caller's own request schema."""
+    if address_id:
+        resolved = db.get(Address, address_id)
+        if resolved is None or resolved.customer_id != customer_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
-        return address
-    if payload.address:
-        inline: InlineAddressIn = payload.address
-        address = Address(
+        return resolved
+    if address:
+        resolved = Address(
             customer_id=customer_id,
             label="Checkout",
-            line1=inline.line1,
-            line2=inline.line2,
-            landmark=inline.landmark,
-            city=inline.city,
-            state=inline.state,
-            pincode=inline.pincode,
+            line1=address.line1,
+            line2=address.line2,
+            landmark=address.landmark,
+            city=address.city,
+            state=address.state,
+            pincode=address.pincode,
             is_default=False,
         )
-        db.add(address)
+        db.add(resolved)
         db.flush()
-        return address
+        return resolved
     raise HTTPException(status.HTTP_400_BAD_REQUEST, "Provide either address_id or an inline address")
 
 
@@ -133,15 +138,17 @@ def _deduct_stock_or_raise(db: Session, variant_id: str, quantity: int) -> Produ
     # `with_for_update()` locks the row on PostgreSQL so two orders racing
     # for the last units of stock can't both succeed; a correct no-op on
     # SQLite's single-writer model (what the test suite runs against).
+    # Message text stays checkout-neutral ("this item", not "your cart")
+    # since WP14's create_manual_order shares this helper too.
     variant = db.execute(
         select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update()
     ).scalar_one_or_none()
     if variant is None or not variant.is_active:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "One of the items in your cart is no longer available")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "One of the selected items is no longer available")
     if variant.stock_qty < quantity:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            f"Only {variant.stock_qty} left in stock for one of the items in your cart",
+            f"Only {variant.stock_qty} left in stock for one of the selected items",
         )
     variant.stock_qty -= quantity
     db.flush()
@@ -159,7 +166,9 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "guest_phone is required for guest checkout")
         customer = get_or_create_guest_customer(db, phone=payload.guest_phone)
 
-    address = _resolve_or_create_address(db, customer_id=customer.id, payload=payload)
+    address = _resolve_or_create_address(
+        db, customer_id=customer.id, address_id=payload.address_id, address=payload.address
+    )
 
     serviceability = check_serviceability(db, address.pincode)
     if not serviceability.serviceable:
@@ -277,6 +286,115 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
         product = db.get(Product, variant.product_id)
         maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
     return order
+
+
+def create_manual_order(
+    db: Session, *, staff_id: str, payload: ManualOrderCreateIn
+) -> tuple[Order, dict[str, int]]:
+    """Module 11.2 — staff key in a phone/WhatsApp order on a customer's
+    behalf; it follows the same status lifecycle and notification flow as
+    a self-service online order (place_order above), just without a Cart
+    object driving it. No coupon support here — the terse WP14 task list
+    names only customer list/history and manual order creation, and a
+    staff-applied coupon adds real surface (validation, per-line scoping)
+    for a feature phone orders rarely use; a gap worth raising if it turns
+    out to matter, not something to half-build.
+    """
+    customer = get_or_create_guest_customer(db, phone=payload.customer_phone, name=payload.customer_name)
+    address = _resolve_or_create_address(
+        db, customer_id=customer.id, address_id=payload.address_id, address=payload.address
+    )
+
+    serviceability = check_serviceability(db, address.pincode)
+    if not serviceability.serviceable:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, serviceability.message or "This pincode is not serviceable")
+
+    settings_row = get_or_create_settings(db)
+
+    order = Order(
+        customer_id=customer.id,
+        guest_phone=customer.phone if customer.is_guest else None,
+        address_id=address.id,
+        status=OrderStatus.PLACED,
+        subtotal=0,
+        discount=0,
+        cgst_amount=0,
+        sgst_amount=0,
+        igst_amount=0,
+        tax_type="",
+        total=0,
+        created_by_staff_id=staff_id,
+        source=OrderSource.STAFF_MANUAL,
+    )
+    db.add(order)
+    db.flush()  # assigns order.id
+
+    subtotal = Decimal("0")
+    stock_before_by_variant: dict[str, int] = {}
+    for item in payload.items:
+        stock_before_by_variant[item.variant_id] = db.get(ProductVariant, item.variant_id).stock_qty
+        variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
+        subtotal += Decimal(str(variant.price)) * item.quantity
+        db.add(
+            OrderItem(
+                order_id=order.id, variant_id=variant.id, quantity=item.quantity, price_at_purchase=variant.price
+            )
+        )
+
+    tax = compute_tax(
+        taxable_amount=subtotal, home_state=settings_row.home_state,
+        shipping_state=address.state, rate_percent=settings_row.default_tax_rate_percent,
+    )
+    total = subtotal + tax.total_tax
+    order.subtotal = subtotal
+    order.cgst_amount = tax.cgst_amount
+    order.sgst_amount = tax.sgst_amount
+    order.igst_amount = tax.igst_amount
+    order.tax_type = tax.tax_type
+    order.total = total
+
+    if payload.delivery_method == "cod":
+        _check_cod_eligibility(db, pincode=address.pincode, total=total)
+        payment_type = (
+            PaymentType.COD_TOKEN_ADVANCE if settings_row.cod_token_advance_enabled else PaymentType.COD
+        )
+    else:
+        payment_type = PaymentType.PREPAID_FULL
+
+    db.add(OrderStatusLog(order_id=order.id, status=OrderStatus.PLACED, changed_by_staff_id=staff_id))
+
+    payment_amount = (
+        settings_row.cod_token_advance_amount if payment_type == PaymentType.COD_TOKEN_ADVANCE else total
+    )
+    db.add(Payment(order_id=order.id, payment_type=payment_type, amount=payment_amount))
+
+    if payment_type in (PaymentType.COD, PaymentType.COD_TOKEN_ADVANCE):
+        create_remittance_for_order(db, order)
+
+    if payment_type == PaymentType.COD:
+        # A staff-confirmed order is attributed to the staff member who
+        # took the call, unlike place_order's online path (staff_id=None,
+        # a system auto-confirm) — this one really was a staff action.
+        transition_order_status(db, order, OrderStatus.CONFIRMED, staff_id=staff_id)
+
+    # Does not commit — unlike place_order, this is a staff-attributable
+    # action (RBAC-3): the caller (orders/router.py) commits this
+    # alongside its own audit_log row, then calls finalize_manual_order
+    # for the post-commit notification/low-stock-alert steps.
+    db.flush()
+    return order, stock_before_by_variant
+
+
+def finalize_manual_order(db: Session, order: Order, stock_before_by_variant: dict[str, int]) -> None:
+    """Call only after the router's commit — same "notify/alert after
+    commit, never before" rule place_order follows."""
+    db.refresh(order)
+    if order.status == OrderStatus.CONFIRMED:
+        notify_order_status(db, order)
+    for variant_id, stock_before in stock_before_by_variant.items():
+        variant = db.get(ProductVariant, variant_id)
+        product = db.get(Product, variant.product_id)
+        maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
 
 
 def get_order_or_404(db: Session, order_id: str) -> Order:

@@ -95,3 +95,48 @@ class AddressOut(BaseModel):
     state: str
     pincode: str
     is_default: bool
+
+
+# --- Customer List & History (Module 11.1, admin) --------------------------
+
+
+class CustomerAdminListItemOut(BaseModel):
+    id: str
+    name: str | None
+    phone: str
+    email: str | None
+    is_guest: bool
+    is_verified: bool
+    wallet_balance: float
+    created_at: datetime
+    order_count: int
+    lifetime_value: float
+
+
+class CustomerAdminListOut(BaseModel):
+    items: list[CustomerAdminListItemOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class CustomerOrderSummaryOut(BaseModel):
+    id: str
+    status: str
+    total: float
+    source: str
+    created_at: datetime
+
+
+class CustomerAdminDetailOut(BaseModel):
+    id: str
+    name: str | None
+    phone: str
+    email: str | None
+    is_guest: bool
+    is_verified: bool
+    wallet_balance: float
+    created_at: datetime
+    order_count: int
+    lifetime_value: float
+    orders: list[CustomerOrderSummaryOut]

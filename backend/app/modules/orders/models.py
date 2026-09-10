@@ -30,7 +30,7 @@ class OrderStatus(str, enum.Enum):
 
 class OrderSource(str, enum.Enum):
     ONLINE = "online"
-    STAFF_MANUAL = "staff_manual"  # WP11 manual order creation
+    STAFF_MANUAL = "staff_manual"  # WP14 manual order creation
 
 
 class Order(UUIDPKMixin, TimestampMixin, Base):

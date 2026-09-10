@@ -26,7 +26,13 @@ from app.modules.customers.models import Address, Customer
 from app.modules.orders import documents, service
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.notifications import notify_order_status
-from app.modules.orders.schemas import AdminStatusUpdateIn, CourierAssignIn, OrderOut, PlaceOrderIn
+from app.modules.orders.schemas import (
+    AdminStatusUpdateIn,
+    CourierAssignIn,
+    ManualOrderCreateIn,
+    OrderOut,
+    PlaceOrderIn,
+)
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.returns import service as returns_service
 from app.modules.returns.models import ReturnReason
@@ -106,6 +112,25 @@ def admin_list_orders(
     stmt = stmt.order_by(Order.created_at.desc())
     orders = db.execute(stmt).scalars().unique().all()
     return [_to_out(db, o) for o in orders]
+
+
+@router.post("/admin/manual", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+def admin_create_manual_order(
+    payload: ManualOrderCreateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> OrderOut:
+    """Module 11.2 — a phone/WhatsApp order staff key in on a customer's
+    behalf. Registered here, ahead of `/{order_id}` further down, per this
+    file's own convention for literal `/admin/...` routes."""
+    order, stock_before_by_variant = service.create_manual_order(db, staff_id=acting_staff.id, payload=payload)
+    record_audit(
+        db, staff=acting_staff, action="order.create_manual", entity_type="order", entity_id=order.id,
+        after={"customer_phone": payload.customer_phone, "delivery_method": payload.delivery_method},
+    )
+    db.commit()
+    service.finalize_manual_order(db, order, stock_before_by_variant)  # only after commit
+    return _to_out(db, order)
 
 
 @router.patch("/admin/{order_id}/status", response_model=OrderOut)

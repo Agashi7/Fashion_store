@@ -9,7 +9,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -18,6 +18,7 @@ from app.core.security import TokenAudience, TokenType, create_token, hash_passw
 from app.core.time import utcnow
 from app.modules.customers.models import Address, Customer, OTPVerification
 from app.modules.customers.schemas import AddressIn, AddressUpdateIn
+from app.modules.orders.models import Order, OrderStatus
 
 settings = get_settings()
 
@@ -79,9 +80,18 @@ def _get_or_create_customer(db: Session, *, phone: str, mark_verified: bool) -> 
     return customer
 
 
-def get_or_create_guest_customer(db: Session, *, phone: str) -> Customer:
-    """Used by guest checkout (Module 2.3 / WP05) — never marks verified."""
-    return _get_or_create_customer(db, phone=phone, mark_verified=False)
+def get_or_create_guest_customer(db: Session, *, phone: str, name: str | None = None) -> Customer:
+    """Used by guest checkout (Module 2.3 / WP05) and manual order
+    creation (Module 11.2 / WP14) — never marks verified. `name` is only
+    applied when the customer has none yet: staff keying in a phone order
+    usually know the caller's name, but it must never silently overwrite
+    a name an existing customer already set for themselves."""
+    customer = _get_or_create_customer(db, phone=phone, mark_verified=False)
+    if name and not customer.name:
+        customer.name = name
+        db.commit()
+        db.refresh(customer)
+    return customer
 
 
 def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
@@ -203,3 +213,57 @@ def delete_address(db: Session, customer_id: str, address_id: str) -> None:
 def get_default_address(db: Session, customer_id: str) -> Address | None:
     stmt = select(Address).where(Address.customer_id == customer_id, Address.is_default.is_(True))
     return db.execute(stmt).scalar_one_or_none()
+
+
+# --- Customer List & History (Module 11.1, admin) --------------------------
+#
+# "customers + orders join for 11.1 — lifetime value is an aggregation, no
+# new table needed" (spec's own Technical Implementation note). Lifetime
+# value excludes CANCELLED orders (no money ever moved on those) but is
+# otherwise a simple sum of order totals, not a net-of-refunds figure —
+# computing the latter would mean pulling in payments/wallet_ledger data
+# per order for a "customer list" screen; flagging the simplification
+# rather than quietly picking a more elaborate definition.
+
+
+def _customer_order_stats(db: Session, customer_id: str) -> tuple[int, float]:
+    order_count = db.execute(
+        select(func.count()).select_from(Order).where(Order.customer_id == customer_id)
+    ).scalar_one()
+    lifetime_value = db.execute(
+        select(func.coalesce(func.sum(Order.total), 0)).where(
+            Order.customer_id == customer_id, Order.status != OrderStatus.CANCELLED
+        )
+    ).scalar_one()
+    return order_count, float(lifetime_value)
+
+
+def list_customers_admin(
+    db: Session, *, search: str | None, limit: int, offset: int
+) -> tuple[list[dict], int]:
+    stmt = select(Customer)
+    if search:
+        pattern = f"%{search}%"
+        stmt = stmt.where(
+            or_(Customer.name.ilike(pattern), Customer.phone.ilike(pattern), Customer.email.ilike(pattern))
+        )
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    stmt = stmt.order_by(Customer.created_at.desc()).limit(limit).offset(offset)
+    customers = db.execute(stmt).scalars().all()
+
+    rows = []
+    for customer in customers:
+        order_count, lifetime_value = _customer_order_stats(db, customer.id)
+        rows.append({"customer": customer, "order_count": order_count, "lifetime_value": lifetime_value})
+    return rows, total
+
+
+def get_customer_admin_detail(db: Session, customer_id: str) -> dict:
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Customer not found")
+    orders = db.execute(
+        select(Order).where(Order.customer_id == customer_id).order_by(Order.created_at.desc())
+    ).scalars().all()
+    lifetime_value = sum(float(o.total) for o in orders if o.status != OrderStatus.CANCELLED)
+    return {"customer": customer, "orders": orders, "order_count": len(orders), "lifetime_value": lifetime_value}
