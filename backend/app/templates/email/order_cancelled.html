@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; font-size: 14px; color: #1a1a1a; }
+  .muted { color: #666; font-size: 12px; }
+</style>
+</head>
+<body>
+  <p>Hi {{ customer_name }},</p>
+  <p>Your order <strong>#{{ order_id }}</strong> has been cancelled.</p>
+  <p class="muted">If you paid online, any captured amount will be refunded to your original payment method. If you have questions, just reply to this email or reach out on WhatsApp.</p>
+  <p class="muted">— {{ business_name }}</p>
+</body>
+</html>

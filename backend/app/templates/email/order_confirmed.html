@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; font-size: 14px; color: #1a1a1a; }
+  .muted { color: #666; font-size: 12px; }
+  .box { border: 1px solid #ddd; border-radius: 6px; padding: 16px; margin-top: 16px; }
+  .total { font-weight: bold; }
+</style>
+</head>
+<body>
+  <p>Hi {{ customer_name }},</p>
+  <p>Thanks for your order — it's confirmed! Your GST invoice is attached to this email.</p>
+  <div class="box">
+    <div>Order <strong>#{{ order_id }}</strong></div>
+    <div class="total">Total: ₹{{ "%.2f"|format(total) }}</div>
+  </div>
+  <p class="muted">We'll email you again once your order ships. If you have any questions, just reply to this email or reach out on WhatsApp.</p>
+  <p class="muted">— {{ business_name }}</p>
+</body>
+</html>

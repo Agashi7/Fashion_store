@@ -79,6 +79,20 @@ def fake_whatsapp(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def fake_email(monkeypatch):
+    # Same reasoning as fake_whatsapp above: app/tasks/notification_tasks.py
+    # looks up `email_client.get_email_client` as a module attribute
+    # specifically so this monkeypatch is observed instead of a real SMTP
+    # connection attempt firing during tests.
+    from app.modules.notifications import client as email_client_module
+    from tests.fake_email import FakeEmailSender
+
+    fake = FakeEmailSender()
+    monkeypatch.setattr(email_client_module, "get_email_client", lambda: fake)
+    return fake
+
+
 @pytest.fixture()
 def client(db_session, fake_gateway):
     from app.main import app

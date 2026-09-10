@@ -29,7 +29,7 @@ from app.modules.returns.models import RefundType, Return, ReturnReason, ReturnS
 from app.modules.settings.service import get_or_create_settings
 from app.modules.wallet.models import WalletTransactionType
 from app.modules.wallet.service import post_wallet_entry
-from app.tasks.notification_tasks import send_whatsapp_template
+from app.tasks.notification_tasks import send_email_template, send_whatsapp_template
 
 # Every status a return can be in before it's "done" one way or another —
 # used by REV-2's duplicate-request guard.
@@ -206,7 +206,9 @@ def resolve_return(
 
 def notify_refund_processed(db: Session, order: Order, amount: Decimal) -> None:
     """Module 4.5's "refund processed" notification — call only after the
-    resolving transaction has committed."""
+    resolving transaction has committed. Module 4.6 (WP19): also emails
+    the customer when they have an address on file, same as
+    orders/notifications.py::notify_order_status."""
     if not order.customer_id:
         return
     customer = db.get(Customer, order.customer_id)
@@ -217,3 +219,17 @@ def notify_refund_processed(db: Session, order: Order, amount: Decimal) -> None:
         params={"order_id": order.id, "amount": str(amount)},
         customer_id=customer.id, order_id=order.id,
     )
+    if customer.email:
+        settings_row = get_or_create_settings(db)
+        send_email_template.delay(
+            to=customer.email,
+            template_name="refund_processed",
+            context={
+                "order_id": order.id,
+                "customer_name": customer.name or "Customer",
+                "amount": float(amount),
+                "business_name": settings_row.business_name or "The Store",
+            },
+            customer_id=customer.id,
+            order_id=order.id,
+        )

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; font-size: 14px; color: #1a1a1a; }
+  .muted { color: #666; font-size: 12px; }
+  .box { border: 1px solid #ddd; border-radius: 6px; padding: 16px; margin-top: 16px; }
+</style>
+</head>
+<body>
+  <p>Hi {{ customer_name }},</p>
+  <p>Good news — your order is on its way!</p>
+  <div class="box">
+    <div>Order <strong>#{{ order_id }}</strong></div>
+    {% if courier_partner %}<div>Courier: {{ courier_partner }}</div>{% endif %}
+    {% if tracking_number %}<div>Tracking number: {{ tracking_number }}</div>{% endif %}
+  </div>
+  <p class="muted">— {{ business_name }}</p>
+</body>
+</html>
