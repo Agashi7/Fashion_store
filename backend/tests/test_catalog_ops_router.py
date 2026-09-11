@@ -56,3 +56,34 @@ def test_export_import_barcode_and_adjust_stock_via_http(client, db_session):
 def test_catalog_ops_endpoints_require_staff_auth(client, db_session):
     resp = client.get("/api/v1/products/admin/export.csv")
     assert resp.status_code == 401
+
+
+def test_admin_list_products_includes_inactive(client, db_session):
+    """F7 — the public GET /products (list_products) hardcodes
+    is_active.is_(True), so staff could never find a deactivated product
+    through it. GET /products/admin exists precisely to fix that."""
+    token = _staff_token(db_session)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Admin List Cat", slug="admin-list-cat"))
+    active = product_service.create_product(
+        db_session,
+        ProductCreateIn(name="Active Item", slug="active-item", category_id=category.id, base_price=100),
+    )
+    inactive = product_service.create_product(
+        db_session,
+        ProductCreateIn(name="Inactive Item", slug="inactive-item", category_id=category.id, base_price=100, is_active=False),
+    )
+
+    resp = client.get("/api/v1/products", params={"category_id": category.id})
+    assert inactive.slug not in {p["slug"] for p in resp.json()["items"]}
+
+    resp = client.get("/api/v1/products/admin", params={"category_id": category.id}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    ids = {p["id"] for p in resp.json()}
+    assert active.id in ids
+    assert inactive.id in ids
+
+    resp = client.get("/api/v1/products/admin", params={"category_id": category.id, "is_active": False}, headers=headers)
+    ids = {p["id"] for p in resp.json()}
+    assert ids == {inactive.id}

@@ -302,6 +302,80 @@ npm run generate:api-types
   is structurally identical to `(shop)/account/layout.tsx`, just for the
   `"staff"` audience.
 
+## Architecture notes (Phase F7 — Catalog Ops & CRM)
+
+- **F7 is a split, not the original plan.** The F6 summary described a
+  single "F7 — Admin Operations" covering catalog, logistics, returns,
+  wallet, CRM, reviews, content, compliance, reporting, and broadcasts —
+  eight backend modules in one phase, well past the granularity every
+  other F-phase held to (roughly one or two modules each). Split here
+  into F7 (Catalog Ops + CRM — this phase), F8 (Logistics/Returns/
+  Reviews), and F9 (Content/Compliance/Marketing/Reporting) instead of
+  either asking to re-scope mid-flow or shipping eight modules at a
+  shallower verification depth.
+- **A real backend gap, found while building the catalog list page**:
+  `GET /products` (the public PLP query) hardcodes
+  `Product.is_active.is_(True)` — reasonable for the storefront, but it
+  means staff could never find, let alone re-activate, a deactivated
+  product through it. Added `GET /products/admin`
+  (`backend/app/modules/products/{router,service}.py`,
+  `admin_list_products`) — staff-gated, no `is_active` filter unless
+  explicitly asked for, no caching. Registered ahead of the existing
+  `GET /products/{slug}` route (a request for the literal path
+  `/products/admin` would otherwise match that route with
+  `slug="admin"` — same ordering trap this file's own `export.csv`
+  route already comments on). Covered by a new backend test.
+- **A second, more consequential real bug, found by testing image
+  upload against a live backend with no real Cloudinary credentials
+  (this environment doesn't have one, same situation as F4's Razorpay
+  testing)**: the Cloudinary SDK's `ValueError: Must supply api_key`
+  went completely unhandled, and the resulting 500 reached the browser
+  with **no CORS header at all** — Chrome reported "blocked by CORS
+  policy" instead of the real error, and axios's caller never got a
+  response object to read `detail` from (a CORS-blocked response looks
+  like a network error, not an HTTP error). This isn't specific to
+  image upload — it's how *any* unhandled exception anywhere in the
+  app now behaved, silently, until this phase's testing happened to hit
+  one. Registering `@app.exception_handler(Exception)` alone does
+  *not* fix it: Starlette's own `build_middleware_stack()` specifically
+  pulls an `Exception`/500 handler out and uses it as
+  `ServerErrorMiddleware`'s handler rather than adding it to
+  `ExceptionMiddleware`'s table — and `ServerErrorMiddleware` sits
+  *outside* `CORSMiddleware` by design, so even a registered handler's
+  response never passes back through CORS. Fixed in `backend/app/main.py`
+  by adding the `Access-Control-Allow-Origin` header by hand inside the
+  handler. Covered by a new backend test that registers a
+  route that always raises and asserts the resulting 500 carries the
+  header.
+- **Wallet adjustment is owner-only; viewing isn't.** Mirrors
+  `wallet/router.py`'s own split (`require_any_staff` to view,
+  `require_owner` to credit/debit) — the customer detail page shows the
+  wallet statement to any staff member but only renders the
+  credit/debit form when `useStaffStore().staff.role === "owner"`.
+  Verified with two real accounts: an owner sees and successfully uses
+  the form; a staff account sees the statement but no form at all,
+  never a 403 after the fact.
+- **No admin image *delete* endpoint exists** — only upload, with
+  `is_primary` set at upload time. Noted in `lib/api/admin-catalog.ts`
+  and left as a known gap rather than a new endpoint invented for it: a
+  mis-uploaded image is rare, and staff can still add a correct one.
+- **Stock is adjusted by delta, not set directly** — `POST
+  /products/admin/variants/{id}/adjust-stock` takes a signed delta and a
+  reason (a physical-shop sale or a correction), not a "set stock to
+  X" absolute value, so the variant row's "Adjust stock" control is a
+  ± quantity + reason form, not an editable stock number.
+- **`GET /products/admin` returns full `ProductAdminOut` rows
+  (variants and images inline)**, not a lightweight list item — fine at
+  this store's catalog size, but worth revisiting if the catalog grows
+  large enough that N+1-shaped payloads become a real cost.
+- **CSV export/import (Module 9.2) is exposed as-is**: "Export CSV"
+  fetches the blob and opens it (same pattern as F6's invoice
+  download — the endpoint needs the staff Bearer token, so a plain
+  `<a href>` can't authenticate it), and "Import CSV" posts a chosen
+  file and surfaces the returned created/updated/error counts inline.
+  Verified round-trip against a live backend: exported the seeded
+  catalog, confirmed the CSV content directly.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -370,4 +444,27 @@ npm run generate:api-types
       crash. Found and fixed a real backend gap along the way (`OrderOut`
       had no customer/shipping-address fields at all) — see the
       architecture notes above.
-- [ ] F7 — Admin Operations
+- [x] **F7 — Catalog Ops & CRM**: catalog management (categories,
+      products, variants, stock adjustment, image upload, CSV
+      import/export — an admin-only product list that, unlike the
+      public PLP, can actually find a deactivated product) and CRM
+      (customer list/detail with order history and a wallet statement,
+      owner-only wallet credit/debit). A split of the originally-planned
+      "F7 — Admin Operations" — see the architecture notes above for
+      why. Verified against a live backend with two real staff accounts
+      (owner + staff): created a category and a product with two
+      variants, edited price and stock, deactivated it and confirmed it
+      only surfaces under an explicit "inactive" filter (never the
+      default view), attempted an image upload against this
+      environment's real (credential-less) Cloudinary account and
+      confirmed the failure surfaces as a clean error rather than a
+      crash, exported and inspected the real catalog CSV, and searched
+      and opened a real customer's detail page — confirming a staff
+      account sees the wallet statement but never the adjustment form,
+      which only an owner gets. Surfaced and fixed two real backend
+      bugs along the way (the public PLP endpoint hiding inactive
+      products from staff too, and an unhandled-exception response
+      losing its CORS header entirely) — see the architecture notes
+      above.
+- [ ] F8 — Fulfillment Support (Logistics, Returns, Reviews)
+- [ ] F9 — Content, Compliance & Marketing

@@ -5,8 +5,10 @@ is considered working; a raised exception anywhere must reach Sentry.
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import sentry_sdk
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -34,22 +36,62 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# .rstrip("/") undoes AnyHttpUrl's normalization, which appends a
+# trailing slash to any bare origin (e.g. "http://localhost:3000" becomes
+# "http://localhost:3000/"). Browsers never send a trailing slash in the
+# Origin header, so without this every request from a configured origin
+# was rejected as "Disallowed CORS origin" — CORS was effectively broken
+# for any deployment that set CORS_ORIGINS per the .env.example format,
+# only appearing to work when the setting was left unset and the
+# hardcoded fallback below was used instead. Also read by the exception
+# handler below, so it's named at module scope rather than inlined into
+# the middleware call.
+ALLOWED_ORIGINS = [str(o).rstrip("/") for o in settings.CORS_ORIGINS] or ["http://localhost:3000"]
+
 app.add_middleware(
     CORSMiddleware,
-    # .rstrip("/") undoes AnyHttpUrl's normalization, which appends a
-    # trailing slash to any bare origin (e.g. "http://localhost:3000"
-    # becomes "http://localhost:3000/"). Browsers never send a trailing
-    # slash in the Origin header, so without this every request from a
-    # configured origin was rejected as "Disallowed CORS origin" — CORS
-    # was effectively broken for any deployment that set CORS_ORIGINS
-    # per the .env.example format, only appearing to work when the
-    # setting was left unset and the hardcoded fallback below was used
-    # instead.
-    allow_origins=[str(o).rstrip("/") for o in settings.CORS_ORIGINS] or ["http://localhost:3000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A real bug, found by testing catalog image upload against a live
+    backend: an unhandled exception (e.g. the Cloudinary SDK raising on
+    a network/auth failure, as it does with no real credentials
+    configured in this environment) reached the browser as a 500 with no
+    Access-Control-Allow-Origin header — the browser reported a
+    confusing "blocked by CORS policy" error instead of the real 500,
+    and the frontend's error handling (which reads
+    `err.response.data.detail`) never even got a response object to
+    read, since a CORS-blocked response looks like a network error to
+    axios.
+
+    Registering this handler for the base `Exception` class does turn
+    the crash into a clean JSON response — but Starlette's own
+    `build_middleware_stack()` special-cases a handler registered for
+    `Exception` (or status 500): it's pulled out and used as
+    `ServerErrorMiddleware`'s handler specifically, rather than being
+    added to `ExceptionMiddleware`'s table like every other handler.
+    `ServerErrorMiddleware` sits *outside* `CORSMiddleware` (deliberately
+    — it exists to catch failures even when other middleware is broken),
+    so its response never passes back through `CORSMiddleware`'s
+    response wrapper and still gets no CORS header, even from inside a
+    registered handler. There is no middleware-ordering fix for that;
+    the header is added by hand below instead."""
+    logger.exception("unhandled_exception", extra={"path": request.url.path})
+    sentry_sdk.capture_exception(exc)  # no-op if SENTRY_DSN is unset
+    response = JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    origin = request.headers.get("origin")
+    if origin in ALLOWED_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
+    return response
+
 
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 

@@ -9,8 +9,14 @@ import { useStaffStore } from "@/store/staff-store";
 const NAV_ITEMS = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/orders", label: "Orders" },
+  { href: "/admin/catalog", label: "Catalog" },
+  { href: "/admin/customers", label: "Customers" },
 ];
 const OWNER_NAV_ITEMS = [{ href: "/admin/staff", label: "Team" }];
+
+function isNavItemActive(pathname: string, href: string): boolean {
+  return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+}
 
 // Same auth-guard shape as (shop)/account/layout.tsx, including the same
 // fix for the same bug: a hard load straight into /admin/* hits
@@ -62,7 +68,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={`rounded-md px-3 py-1.5 text-sm ${
-                  pathname === item.href ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"
+                  isNavItemActive(pathname, item.href) ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"
                 }`}
               >
                 {item.label}

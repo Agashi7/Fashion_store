@@ -124,6 +124,30 @@ def update_product(db: Session, product_id: str, payload: ProductUpdateIn) -> Pr
     return product
 
 
+def admin_list_products(
+    db: Session,
+    *,
+    category_id: str | None = None,
+    is_active: bool | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Product]:
+    """F7 (admin catalog UI) — deliberately separate from `list_products`
+    above: that one is the public PLP query, hardcoded to
+    `is_active.is_(True)` and cache-backed, so staff could never see (and
+    therefore never re-activate) a deactivated product through it."""
+    stmt = select(Product).options(selectinload(Product.variants), selectinload(Product.images))
+    if category_id:
+        stmt = stmt.where(Product.category_id == category_id)
+    if is_active is not None:
+        stmt = stmt.where(Product.is_active == is_active)
+    if q:
+        stmt = stmt.where(Product.name.ilike(f"%{q}%"))
+    stmt = stmt.order_by(Product.created_at.desc()).limit(limit).offset(offset)
+    return list(db.execute(stmt).scalars().unique().all())
+
+
 def get_product_or_404(db: Session, product_id: str) -> Product:
     stmt = (
         select(Product)
