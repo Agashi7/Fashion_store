@@ -739,6 +739,83 @@ npm run generate:api-types
   and phone widths, zero unexpected console errors.
   `tsc --noEmit`, `eslint`, and a clean production build all pass.
 
+## Architecture notes (Phase F14 — PDP Design Implementation)
+
+- **The approved Figma PDP, built onto the real product data** —
+  breadcrumb, a gallery with prev/next stepping and a thumbnail strip,
+  serif title with a rating that links to the reviews, price with
+  MRP strike-through and discount badge, colour-then-size selectors,
+  quantity, add to cart, a collapsible size guide, fabric/care/delivery
+  rows, a related-products grid, and a reviews block with a rating
+  summary panel beside the list.
+- **What the design shows that the backend cannot honestly back was
+  dropped, not faked** — the same line F12 and F13 held:
+  - **No sold count.** Nothing in the catalog API exposes units sold,
+    and "2.3k sold" invented on the client would be a sales claim about
+    a real product that no data supports.
+  - **No per-star histogram.** `GET /products/{slug}/reviews` returns an
+    average, a count and the fit split — never a breakdown. Deriving
+    bars from the handful of published reviews on the page would
+    misreport the product's actual rating distribution, so the summary
+    panel carries what is genuinely measured instead.
+  - **No review filters, sorting or helpful-votes.** There is no vote
+    table, no endpoint, and no sort parameter on that route; controls
+    that silently did nothing would be worse than their absence.
+  - **No "Checkout Now" second CTA** — it would have to mean either a
+    real buy-now flow (the checkout is cart-based; there is no
+    single-item express path) or a disguised add-to-cart.
+- **Colour swatches are painted only when the name is actually known.**
+  Variant colours are free text an admin typed, not hex
+  (`product_variants.color`), so `lib/colors.ts` maps a conservative,
+  apparel-oriented list of unambiguous names to real values and returns
+  `null` for everything else — an unmatched name ("Royal Brown")
+  renders as a labelled chip rather than a guessed dot. A shopper
+  picking a saree by a swatch must not be picking a colour the garment
+  isn't.
+- **The size guide parses defensively or renders nothing.**
+  `size_chart_cm_json` / `size_chart_in_json` are free-text columns with
+  no server-side schema. `SizeChart` accepts the two shapes a sane
+  payload would use (`{"S": {…}}` and `[{"size": "S", …}]`), bails out
+  entirely on anything else, and only offers the cm/in toggle when both
+  charts exist. A mangled measurements table is worse for a shopper than
+  no table.
+- **The description is passed into `PurchasePanel` as a slot.** The
+  design places it between the price and the selectors, but the price is
+  variant-derived client state that lives inside that component. Rather
+  than have it re-fetch or re-derive the product, the page renders the
+  description on the server and hands the node down as a `description`
+  prop — a Server Component's output positioned inside a Client
+  Component's tree.
+- **The breadcrumb's category crumb is garnish that can fail.**
+  `ProductDetailOut` carries only `category_id`, so the name comes from
+  a `getCategoryTree()` lookup wrapped in try/catch: a tree-call failure
+  or an id that isn't in the tree drops the crumb rather than failing
+  the page or printing a raw UUID.
+- **"Read more" only appears when there is more to read** — short
+  descriptions, which most of this catalog has, get no toggle at all.
+- **The rating summary panel is hidden when nothing has been measured.**
+  Found while reviewing the live render: an unrated product showed an
+  empty bordered "Not rated yet" box beside the "no reviews yet" copy —
+  the same absence stated twice. The panel now renders only when there
+  is a rating or fit data.
+- **Kept `bg-accent` (terracotta) for the primary CTA** rather than the
+  design's black, so the button matches every other primary action in
+  the F13 design system. This is a deliberate divergence from the mock.
+- **Verified against a live backend** with a product seeded to exercise
+  every branch — four photos, three colours (two that resolve to
+  swatches, one that deliberately does not), two sizes, a discounted
+  variant, a low-stock variant, both size charts, fabric/care, and a
+  related product. Confirmed the price tracked the selected variant
+  (₹12,499 → ₹12,999), "Only 3 left" appeared on the low-stock variant,
+  "Read more" un-clamped the description, the size guide toggled cm→in
+  with the right numbers, the gallery arrow advanced the photo, and add
+  to cart succeeded as a guest. Also checked a thin product (no photos,
+  no chart, no related, no reviews) degrades to placeholders and hidden
+  sections rather than empty shells, and a rated product rendered its
+  real 4.0 average, real fit split and real review date. Desktop and
+  phone widths, zero horizontal overflow, zero console errors.
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -944,3 +1021,24 @@ npm run generate:api-types
       Verified live end to end at desktop and phone widths with zero
       unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
       production build all pass.
+- [x] **F14 — PDP Design Implementation**: the approved Figma product
+      detail page built onto real catalog data — breadcrumb, gallery
+      with arrows and a thumbnail strip, serif title with a rating that
+      jumps to the reviews, colour-then-size selectors, collapsible
+      size guide, fabric/care/delivery rows, related-products grid, and
+      a reviews block with a rating summary panel. Held the honesty line
+      again: no sold count, no per-star histogram, no review
+      filters/votes and no buy-now, because nothing in the reviews or
+      catalog API can back them. Colour swatches are painted only for
+      names that resolve unambiguously (`lib/colors.ts`) — an unknown
+      name gets a labelled chip, never a guessed dot — and the size
+      guide parses the unschema'd chart JSON defensively or renders
+      nothing. One polish issue found in the live render and fixed: an
+      unrated product showed an empty "Not rated yet" panel next to the
+      "no reviews" copy, so the summary panel is now conditional.
+      Verified live against a backend seeded to hit every branch
+      (variant-tracked pricing, low stock, discount badge, cm→in
+      toggle, gallery stepping, guest add-to-cart) plus a thin product
+      and a rated one, at desktop and phone widths with zero console
+      errors. `tsc --noEmit`, `eslint`, and a clean production build
+      all pass.

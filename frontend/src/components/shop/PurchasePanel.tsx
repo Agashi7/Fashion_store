@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { swatchColor } from "@/lib/colors";
 import { discountPercent, formatInr } from "@/lib/format";
 import { useCartStore } from "@/store/cart-store";
 import type { ProductDetail } from "@/lib/api/catalog";
@@ -17,7 +18,17 @@ type Variant = ProductDetail["variants"][number];
  * price display and the cart button together — splitting the button
  * into a separate Server Component wouldn't work, since it needs to
  * know which variant is currently selected. */
-export function PurchasePanel({ basePrice, variants }: { basePrice: number; variants: Variant[] }) {
+export function PurchasePanel({
+  basePrice,
+  variants,
+  description,
+}: {
+  basePrice: number;
+  variants: Variant[];
+  /** Server-rendered description markup, slotted in between the price
+   * and the selectors — see the comment at its render site below. */
+  description?: ReactNode;
+}) {
   const firstAvailable = variants.find((v) => v.in_stock) ?? variants[0];
   const [selectedId, setSelectedId] = useState<string | undefined>(firstAvailable?.id);
   const [quantity, setQuantity] = useState(1);
@@ -125,10 +136,10 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <div className="flex items-baseline justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <span className="text-2xl font-semibold text-ink">{formatInr(selected.price)}</span>
+        <div className="flex items-baseline gap-2.5">
+          <span className="text-[1.75rem] font-semibold text-ink">{formatInr(selected.price)}</span>
           {discount > 0 && (
             <>
               <span className="text-sm text-ink-soft line-through">{formatInr(basePrice)}</span>
@@ -148,10 +159,53 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
         </button>
       </div>
 
+      {/* The design puts the description between price and the selectors,
+          but price is variant-derived client state that lives here — so
+          the page passes its server-rendered description through as a
+          slot rather than this component re-fetching or re-deriving it. */}
+      {description}
+
+      {colors.length > 1 && (
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-ink-soft">
+            Colour: <span className="font-semibold text-ink">{selected.color}</span>
+          </span>
+          <div className="flex flex-wrap gap-2.5">
+            {colors.map((color) => {
+              const variant = variants.find((v) => v.color === color && v.size === selected.size) ?? variants.find((v) => v.color === color);
+              const isSelected = selected.color === color;
+              const swatch = swatchColor(color);
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  disabled={!variant}
+                  onClick={() => variant && setSelectedId(variant.id)}
+                  aria-label={color}
+                  aria-pressed={isSelected}
+                  title={color}
+                  className={`rounded-lg border-2 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isSelected ? "border-ink" : "border-line hover:border-accent"
+                  } ${swatch ? "h-10 w-10" : "px-3 py-2 text-sm text-ink"}`}
+                  style={swatch ? { backgroundColor: swatch } : undefined}
+                >
+                  {/* A swatch only when the colour name resolves to a real
+                      colour — otherwise the name itself, never a guess
+                      (see lib/colors.ts). */}
+                  {swatch ? "" : color}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {sizes.length > 1 && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-soft">Size</span>
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-ink-soft">
+            Size: <span className="font-semibold text-ink">{selected.size}</span>
+          </span>
+          <div className="flex flex-wrap gap-2.5">
             {sizes.map((size) => {
               const variant = variants.find((v) => v.size === size && v.color === selected.color) ?? variants.find((v) => v.size === size);
               const isSelected = selected.size === size;
@@ -161,36 +215,12 @@ export function PurchasePanel({ basePrice, variants }: { basePrice: number; vari
                   type="button"
                   disabled={!variant}
                   onClick={() => variant && setSelectedId(variant.id)}
-                  className={`rounded-md border px-3 py-1.5 text-sm ${
-                    isSelected ? "border-accent bg-accent text-accent-ink" : "border-line text-ink hover:border-accent"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
+                  aria-pressed={isSelected}
+                  className={`min-w-12 rounded-lg border-2 px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isSelected ? "border-ink font-semibold text-ink" : "border-line text-ink hover:border-accent"
+                  }`}
                 >
                   {size}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {colors.length > 1 && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-soft">Colour — {selected.color}</span>
-          <div className="flex flex-wrap gap-2">
-            {colors.map((color) => {
-              const variant = variants.find((v) => v.color === color && v.size === selected.size) ?? variants.find((v) => v.color === color);
-              const isSelected = selected.color === color;
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  disabled={!variant}
-                  onClick={() => variant && setSelectedId(variant.id)}
-                  className={`rounded-md border px-3 py-1.5 text-sm ${
-                    isSelected ? "border-accent bg-accent text-accent-ink" : "border-line text-ink hover:border-accent"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
-                >
-                  {color}
                 </button>
               );
             })}
