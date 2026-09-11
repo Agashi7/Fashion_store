@@ -427,6 +427,76 @@ npm run generate:api-types
   general store settings get a page, not invented here just to
   surface one toggle.
 
+## Architecture notes (Phase F9 — Content, Compliance & Marketing)
+
+- **No backend changes this phase either** — the second F-phase in a
+  row without one (after F8). `BannerOut`/`CmsPageAdminOut`,
+  `DataRequestOut`, `SalesReportOut`/`ReturnsReportOut`, and
+  `BroadcastOut`/`BroadcastCreateIn` were all already sufficient;
+  `schema.d.ts` needed no regeneration.
+- **Two RBAC tiers on one nav bar, for real this time.** Every prior
+  admin page was `require_any_staff`; F9 is the first phase to mix
+  both tiers within itself. Content (banners + policy pages) stays
+  `require_any_staff` — day-to-day copy upkeep, explicitly not
+  financial. Compliance (DPDP export/deletion queue), Reporting
+  (sales/returns), and Marketing (WhatsApp broadcasts) are all
+  `require_owner` — added to `OWNER_NAV_ITEMS` in
+  `admin/(guarded)/layout.tsx` alongside the existing Team link, so
+  Staff-role logins never even see them in the nav (the backend would
+  403 anyway; this just avoids a dead link).
+- **DataRequestOut needed the same enrich-client-side treatment as
+  F8's thin schemas** — no customer name/phone on the row itself, just
+  `customer_id`. Each row fetches its own `getCustomer()` (F7's admin
+  customer lookup) rather than adding fields to a schema that's
+  intentionally minimal (see compliance/router.py's own docstring on
+  why the admin queue stays lean).
+- **A broadcast's own state machine is two steps by design, and the
+  admin UI mirrors it exactly, not around it.** `POST
+  /marketing/broadcasts` only ever creates a `draft` — never sends
+  anything. `sendBroadcast()` calls `POST .../send`, which the backend
+  treats as "dispatch," not "deliver": it flips `draft → scheduled` and
+  hands off to a Celery task (`send_broadcast.delay()` or `.apply_async`
+  for a future `scheduled_at`) that does the real per-recipient sending
+  and only then moves `scheduled → sending → sent`. Verified live: with
+  no Celery worker running in the verification environment, a broadcast
+  correctly stopped at `scheduled` / "Sent to 0 customers" right after
+  clicking "Send now" — matching the backend's own documented design
+  (`marketing/service.py`'s module docstring calls this split "a real
+  safety property, not just an API-shape preference"), not a bug to
+  chase down.
+- **The marketing template dropdown is a hardcoded list of one, on
+  purpose.** `message_template` is validated server-side against
+  `whatsapp/templates.py`'s `TEMPLATE_REGISTRY`, and exactly one entry
+  is `category="marketing"` (`festival_sale_announcement`) as of this
+  build. `MARKETING_TEMPLATES` in `lib/api/admin-marketing.ts` is that
+  one real option, not a freeform text input or a placeholder list —
+  adding a second marketing template later means adding a second array
+  entry, not redesigning the form.
+- **No banner image upload endpoint exists** — `BannerCreateIn` takes a
+  plain `image_url` string, so the create-banner form is a URL text
+  field (e.g. paste a Cloudinary link), same media pipeline as product
+  images but without a dedicated upload route for banners specifically.
+  Documented as a known, non-blocking gap rather than inventing a new
+  backend endpoint for it.
+- **No DELETE endpoint for CMS pages, matching the backend's own
+  reasoning** (`cms/router.py`'s docstring: an owner could otherwise
+  remove a launch-readiness policy page by accident) — the pages admin
+  UI is create + edit only, with no delete action offered anywhere.
+- **Verified against a live backend, not just typechecked:** signed in
+  as Owner and, in one Playwright pass each, created and activated a
+  banner, created a policy page and edited its content with a save
+  round-trip, exported a real pending DPDP data-export request (the
+  backend actually flipped it to `completed` and returned a genuine
+  profile/orders/reviews JSON blob), rejected a pending deletion
+  request with a reason and confirmed it moved to `rejected` with the
+  note visible, viewed the sales and returns reports with real seeded
+  order/return data and confirmed the totals matched the underlying
+  rows, downloaded real CSV and XLSX report exports (content-type and
+  file signature checked, not just a 200), and created a broadcast
+  through to a real `scheduled` dispatch. Zero unexpected console
+  errors across the whole run. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -533,4 +603,23 @@ npm run generate:api-types
       public PDP with the right rating and fit-feedback aggregate.
       `tsc --noEmit`, `eslint`, and a clean production build all pass;
       backend suite unchanged at 298 passed.
-- [ ] F9 — Content, Compliance & Marketing
+- [x] **F9 — Content, Compliance & Marketing**: banner and static policy
+      page management (`require_any_staff`), the DPDP data export/
+      deletion request queue, sales/returns reporting with CSV/XLSX
+      export, and WhatsApp broadcast messaging — the last three all
+      `require_owner` and added to the nav's owner-only section
+      alongside Team. No backend changes needed this phase either (the
+      second in a row). Verified against a live backend: created and
+      toggled a banner, created and edited a policy page, exported a
+      real pending data request to a genuine JSON profile dump and
+      confirmed it moved to `completed`, rejected a pending deletion
+      request with a note and confirmed the `rejected` state, viewed
+      sales/returns reports against real seeded orders/returns and
+      downloaded real CSV/XLSX exports, and dispatched a broadcast
+      through to a real `scheduled` state (correctly not `sent`, since
+      no Celery worker runs in the verification environment — the
+      backend's own two-step draft/dispatch design, not a bug).
+      `tsc --noEmit`, `eslint`, and a clean production build all pass;
+      this completes the three-way split of the original "Admin
+      Operations" phase (F7 Catalog Ops & CRM, F8 Fulfillment Support,
+      F9 Content/Compliance/Marketing).

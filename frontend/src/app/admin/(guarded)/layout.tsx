@@ -14,8 +14,14 @@ const NAV_ITEMS = [
   { href: "/admin/logistics", label: "COD" },
   { href: "/admin/returns", label: "Returns" },
   { href: "/admin/reviews", label: "Reviews" },
+  { href: "/admin/content", label: "Content" },
 ];
-const OWNER_NAV_ITEMS = [{ href: "/admin/staff", label: "Team" }];
+const OWNER_NAV_ITEMS = [
+  { href: "/admin/compliance", label: "Compliance" },
+  { href: "/admin/reporting", label: "Reports" },
+  { href: "/admin/marketing", label: "Marketing" },
+  { href: "/admin/staff", label: "Team" },
+];
 
 function isNavItemActive(pathname: string, href: string): boolean {
   return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
