@@ -12,8 +12,9 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
           </Link>
           {/* Module 1.5 — a plain GET form to the PLP with `q` set: no
               client JS needed, and it composes with the PLP page's own
-              searchParams-driven data fetching below. */}
-          <form action="/" className="flex flex-1 min-w-[180px] max-w-md items-center">
+              searchParams-driven data fetching below. Targets /products
+              (F12) since / is now the marketing home page, not the PLP. */}
+          <form action="/products" className="flex flex-1 min-w-[180px] max-w-md items-center">
             <input
               type="search"
               name="q"

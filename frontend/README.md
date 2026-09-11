@@ -595,6 +595,77 @@ npm run generate:api-types
   Zero unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
   production build all pass.
 
+## Architecture notes (Phase F12 — Home Page Redesign)
+
+- **`/` split from the PLP.** Started as a design-canvas exploration
+  (a FASCO-inspired marketing mockup), then built into the real app.
+  `/` is now a marketing home page; the filter/sort/search/pagination
+  page that used to live there moved to `/products` (`ProductsPage`,
+  formerly `ShopHome`). Every internal link that meant "go browse" —
+  the header search form, `CategoryChips`, cart/checkout's "Continue
+  shopping" — now points at `/products`; the header logo is the one
+  link that correctly still points at `/`, since that's genuinely home
+  now.
+- **No fabricated content shipped, even though the design concept had
+  some.** The canvas mockup that inspired this page included a
+  countdown-timer "deal of the month," site-wide customer testimonials,
+  and an anonymous WhatsApp phone-number signup form — none of which
+  the backend can honestly back (no expiring-deal concept, no
+  cross-product testimonial endpoint, no public marketing-consent
+  endpoint for a non-customer). Rather than ship invented urgency or
+  fake customer quotes on the real storefront, each was replaced with
+  a real equivalent or dropped: the countdown became a genuine
+  best-current-discount pick (`listProducts(sort="discount_desc",
+  limit=1)`, hidden entirely when nothing is on sale), testimonials
+  were dropped outright, and the WhatsApp form became a "Sign In" CTA
+  to `/login` (marketing consent is already a real toggle on the
+  account page, F5) rather than a form with nowhere real to submit to.
+- **Hero is real active banners, not a static image.** `GET /banners`
+  (public, F9's admin CRUD writes to it) is already filtered
+  server-side to `is_active` rows within their date window and ordered
+  by `sort_order` — nothing left for the frontend to filter. Renders up
+  to 3 side by side, falls back to a plain branded panel linking to
+  `/products` when there are zero active banners (a brand-new store's
+  honest starting state, not an error).
+- **New Arrivals' category pills are genuinely data-driven**, not the
+  design mockup's hardcoded "Sarees / Kurtas / Everyday Wear" guess —
+  they render whatever top-level categories actually exist
+  (`getCategoryTree()`), so they can never link to a category that
+  isn't real. Caught during live verification: the real seeded catalog
+  turned out to have a `Blouses` category too, which the pills picked
+  up automatically with no code change needed.
+- **A real bug found and fixed during this phase, not a data quirk:**
+  the new home page has no `searchParams` and no dynamic route
+  segment (unlike `/products` or the PDP), so Next.js tried to
+  **statically prerender it at build time** — running its data fetches
+  against whatever backend happened to be reachable during `next
+  build` and baking that one snapshot into the static output. A
+  production build with no backend running failed outright
+  (`ECONNREFUSED`); one with a backend running would have shipped
+  stale build-time data forever. Fixed with `export const dynamic =
+  "force-dynamic"`, so every request renders fresh (the underlying
+  `fetch` calls still get their own 60s `revalidate` caching
+  independently).
+- **No public route renders a CMS policy page yet.** The story
+  section's "Our Story" copy has no link to a fuller About page for
+  exactly this reason — `GET /pages/{slug}` (F9's CMS backend) has no
+  frontend viewer anywhere in the app. Documented as a known,
+  non-blocking gap rather than linking to a route that doesn't exist.
+- **Verified against a live backend**, including the "no active
+  banners" fallback (the one existing banner from F9's own testing
+  was left disabled), then re-verified the real-banner path after
+  activating it through the actual admin API — confirming the
+  server-rendered HTML carried the real title/link, not just that the
+  component compiled. Confirmed the discount section correctly stays
+  hidden when the only discounted product in the catalog is inactive
+  (matches `/products/admin` vs `/products` visibility rules from
+  F7), category pills link to real category IDs and actually filter
+  `/products`, and checked the page at phone width. Zero unexpected
+  console errors (the one console warning seen — `next/image`'s
+  loader-can't-verify-width notice on a non-Cloudinary test banner
+  image — is F1's documented loader passthrough behavior, not new).
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -756,3 +827,26 @@ npm run generate:api-types
       `tsc --noEmit`, `eslint`, and a clean production build all pass.
       With this, every backend capability has a wired, live-tested
       frontend.
+- [x] **F12 — Home Page Redesign**: split `/` into a real marketing
+      home page and moved the existing PLP to `/products`, updating
+      every internal link that meant "go browse" (search form,
+      category chips, cart/checkout's continue-shopping links). Hero
+      is real active banners with an honest empty-state fallback; new
+      arrivals' category pills and product grid are both live data;
+      the "best offer" is a genuine current discount, not a countdown.
+      Grew out of a design-canvas exploration first, then built for
+      real — content the mockup had but the backend can't honestly
+      back (a countdown deal, site-wide testimonials, an anonymous
+      WhatsApp signup) was replaced with real equivalents or dropped
+      rather than shipped as fabricated content. A real bug was found
+      and fixed: with no `searchParams`, Next.js tried to statically
+      prerender the page at build time against whatever backend was
+      reachable during `next build`, which both broke a backend-less
+      build and would have baked in stale data forever — fixed with
+      `export const dynamic = "force-dynamic"`. Verified against a live
+      backend: the no-banner fallback, then the real-banner path after
+      activating one through the actual admin API and confirming the
+      server-rendered HTML carried it; confirmed the discount section
+      correctly hides when the only discounted product is inactive;
+      checked phone width. `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.

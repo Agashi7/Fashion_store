@@ -32,7 +32,7 @@ export default function CartPage() {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
         <p className="text-ink">Your cart is empty.</p>
-        <Link href="/" className="text-sm font-medium text-accent hover:underline">
+        <Link href="/products" className="text-sm font-medium text-accent hover:underline">
           Continue shopping →
         </Link>
       </div>

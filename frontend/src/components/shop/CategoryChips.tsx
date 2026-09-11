@@ -18,7 +18,7 @@ export function CategoryChips({
   return (
     <nav className="flex flex-wrap gap-2" aria-label="Categories">
       <Link
-        href="/"
+        href="/products"
         className={`rounded-full border px-3 py-1 text-sm ${
           !activeCategoryId ? "border-accent bg-accent text-accent-ink" : "border-line text-ink-soft hover:border-accent"
         }`}
@@ -28,7 +28,7 @@ export function CategoryChips({
       {categories.map((category) => (
         <Link
           key={category.id}
-          href={`/?category_id=${category.id}`}
+          href={`/products?category_id=${category.id}`}
           className={`rounded-full border px-3 py-1 text-sm ${
             activeCategoryId === category.id
               ? "border-accent bg-accent text-accent-ink"
