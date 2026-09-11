@@ -15,11 +15,13 @@ const NAV_ITEMS = [
   { href: "/admin/returns", label: "Returns" },
   { href: "/admin/reviews", label: "Reviews" },
   { href: "/admin/content", label: "Content" },
+  { href: "/admin/coupons", label: "Coupons" },
 ];
 const OWNER_NAV_ITEMS = [
   { href: "/admin/compliance", label: "Compliance" },
   { href: "/admin/reporting", label: "Reports" },
   { href: "/admin/marketing", label: "Marketing" },
+  { href: "/admin/settings", label: "Settings" },
   { href: "/admin/staff", label: "Team" },
 ];
 

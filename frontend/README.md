@@ -497,6 +497,62 @@ npm run generate:api-types
   errors across the whole run. `tsc --noEmit`, `eslint`, and a clean
   production build all pass.
 
+## Architecture notes (Phase F10 — Coupon Admin & Store Settings)
+
+- **Not part of the original F1–F9 plan** — added after a direct status
+  review turned up two real backend capabilities with no frontend at
+  all: coupon CRUD (`/coupons`) and store settings + serviceable
+  pin-code management (`/settings`, `/settings/pincodes`). Both existed
+  in the backend since WP02/early catalog work; this phase is purely
+  closing that gap, not new backend scope.
+- **Two RBAC tiers in one phase, like F9.** Coupons
+  (`admin/coupons/`) is `require_any_staff` — added to the
+  staff-visible `NAV_ITEMS`, matching the backend's own framing of a
+  discount code as catalog/marketing upkeep, not a financial control.
+  Settings (`admin/settings/`) is `require_owner` throughout — added to
+  `OWNER_NAV_ITEMS` — since it covers payout bank details, GST/tax
+  rate, and COD policy.
+- **`CouponOut` has no scope fields.** A coupon's category/product
+  restriction is set once at creation via `CouponCreateIn.category_ids`/
+  `product_ids`, but never comes back on `CouponOut`, and
+  `CouponUpdateIn` has no way to change it afterward either. The create
+  form still offers scoping (a real, useful capability, and verified to
+  actually write `coupon_scopes` rows), but there's no way to see or
+  edit a coupon's scope again once it's created — a genuine, documented
+  backend gap, not a frontend omission.
+- **Bank details are write-only, deliberately.** `StoreSettingsOut`
+  only ever returns a masked account number
+  (`BankDetailsMaskedOut.account_number_masked`) — the real number is
+  encrypted at rest (`app.core.encryption`) and never leaves the
+  backend once written. The settings page's bank-details form is a
+  separate always-blank sub-form for exactly that reason: there's
+  nothing to prefill it with, only a one-line "currently on file"
+  summary built from the masked fields.
+- **A real bug found and fixed during live verification, not just a
+  backend quirk this time:** after saving bank details, the "currently
+  on file" summary didn't update — `BankDetailsForm` cleared its own
+  input on success but never told its parent (`StoreSettingsPage`)
+  about the new `StoreSettingsOut` it got back, so the parent's stale
+  `form.bank_details` kept rendering "No bank details on file yet"
+  even though the save had genuinely gone through (confirmed via a
+  direct DB check: `bank_account_details_encrypted` was populated).
+  Fixed by having `updateBankDetails`'s result flow back up through an
+  `onSaved` callback that updates the parent's `settings`/`form` state,
+  then re-verified live that the summary line updates immediately after
+  a save.
+- **Verified against a live backend:** created a flat coupon with a
+  minimum order value, created a second percent coupon scoped to a
+  real category and confirmed the `coupon_scopes` row via a direct DB
+  query, toggled a coupon inactive, edited and saved general store
+  settings (business name, GST number) and confirmed the row in
+  `store_settings`, saved bank details and confirmed both the encrypted
+  column was populated and the UI's masked summary reflected it,
+  attempted to add an already-configured pin code and confirmed the
+  backend's real 409 surfaced as a clean inline error rather than a
+  crash, then added a genuinely new pin code and toggled its COD flag.
+  Zero unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -623,3 +679,23 @@ npm run generate:api-types
       this completes the three-way split of the original "Admin
       Operations" phase (F7 Catalog Ops & CRM, F8 Fulfillment Support,
       F9 Content/Compliance/Marketing).
+- [x] **F10 — Coupon Admin & Store Settings**: not part of the original
+      plan — added after a direct status review found two real backend
+      capabilities with no frontend at all. Coupon CRUD
+      (`require_any_staff`, in the staff-visible nav) and store
+      settings/serviceable pin codes/payout bank details
+      (`require_owner`, owner-only nav). Bank details are a
+      deliberately write-only sub-form (`StoreSettingsOut` only ever
+      returns a masked account number). A real bug was found and fixed
+      during live verification: the bank-details summary didn't
+      refresh after a successful save because the child form never
+      told its parent about the updated settings it got back — fixed
+      by threading the result through an `onSaved` callback, then
+      re-verified live. Verified against a live backend: created a
+      flat and a category-scoped percent coupon (confirmed the
+      `coupon_scopes` row directly in the database), toggled a coupon
+      inactive, saved general settings and bank details and confirmed
+      both in the database, hit a real 409 adding a duplicate pin code
+      and confirmed it surfaced as a clean inline error, and added a
+      genuine new pin code. `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.
