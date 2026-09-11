@@ -137,3 +137,23 @@ def test_shipped_status_update_queues_notification(client, db_session, fake_what
     assert resp.status_code == 200
     assert len(fake_whatsapp.sent) == 1
     assert fake_whatsapp.sent[0]["template_name"] == "order_shipped"
+
+
+def test_admin_queue_exposes_customer_and_shipping_address(db_session, client):
+    """F6 (admin fulfillment UI) needs to know who an order is for and
+    where it ships — OrderOut previously carried neither, even though
+    orders/documents.py's PDFs render exactly this via the same
+    get_customer_display_name/get_display_address service helpers."""
+    token = _staff_token(db_session, phone="+919222200010")
+    headers = {"Authorization": f"Bearer {token}"}
+    customer = _make_customer(db_session, phone="+919222200011")
+    order = _place_cod_order(db_session, customer, pincode="628502")
+
+    resp = client.get("/api/v1/orders/admin", headers=headers)
+    assert resp.status_code == 200, resp.text
+    row = next(o for o in resp.json() if o["id"] == order.id)
+
+    assert row["customer_phone"] == customer.phone
+    assert row["customer_name"]  # falls back to "Customer" when unnamed, but is never blank
+    assert row["shipping_address"]["city"] == "Kovilpatti"
+    assert row["shipping_address"]["pincode"] == "628502"

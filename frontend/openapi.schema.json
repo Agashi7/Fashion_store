@@ -9025,6 +9025,24 @@
               }
             ],
             "title": "Awb Number"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Phone"
+          },
+          "shipping_address": {
+            "$ref": "#/components/schemas/AddressOut"
           }
         },
         "type": "object",
@@ -9041,7 +9059,9 @@
           "coupon_code",
           "items",
           "status_history",
-          "created_at"
+          "created_at",
+          "customer_name",
+          "shipping_address"
         ],
         "title": "OrderOut"
       },

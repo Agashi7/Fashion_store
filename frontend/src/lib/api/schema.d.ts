@@ -2817,6 +2817,11 @@ export interface components {
             tracking_number?: string | null;
             /** Awb Number */
             awb_number?: string | null;
+            /** Customer Name */
+            customer_name: string;
+            /** Customer Phone */
+            customer_phone?: string | null;
+            shipping_address: components["schemas"]["AddressOut"];
         };
         /**
          * OrderStatus

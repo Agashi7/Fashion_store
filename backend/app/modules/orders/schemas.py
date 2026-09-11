@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.modules.cart.checkout_schemas import InlineAddressIn
+from app.modules.customers.schemas import AddressOut
 from app.modules.orders.models import OrderStatus
 from app.modules.payments.models import PaymentType
 
@@ -84,3 +85,14 @@ class OrderOut(BaseModel):
     courier_partner: str | None = None
     tracking_number: str | None = None
     awb_number: str | None = None
+    # Added for F6 (admin fulfillment): the shared customer/admin OrderOut
+    # previously carried no way to know who an order is for or where it
+    # ships — orders/documents.py's PDF templates use the same
+    # get_customer_display_name/get_display_address service helpers
+    # internally, but nothing surfaced them over the JSON API. Harmless to
+    # a shopper viewing their own order (it's their own name/phone/
+    # address), and required for the admin fulfillment queue to be usable
+    # at all.
+    customer_name: str
+    customer_phone: str | None = None
+    shipping_address: AddressOut

@@ -225,6 +225,83 @@ npm run generate:api-types
   or a call to a function imported from another file (e.g. a Zustand
   store action), is not.
 
+## Architecture notes (Phase F6 — Admin Foundation & Fulfillment)
+
+- **Two URL namespaces, one app.** `(shop)/` and the new `src/app/admin/`
+  are siblings under the same root layout — `/admin/*` is a real path
+  segment (not a route-group, unlike `(shop)`), so it needs no rewrite
+  or subdomain to stay clearly separated from the storefront.
+- **`admin/login` is a sibling of the guarded section, not nested under
+  it — via a nested route group, not a second top-level one.** The
+  guard shell lives at `admin/(guarded)/layout.tsx`; `(guarded)` is
+  invisible in the URL, so its children resolve to `/admin`,
+  `/admin/orders`, etc., while `admin/login/page.tsx` sits outside that
+  group at `/admin/login`, unwrapped by the guard. Same reasoning as
+  `(shop)/login` vs `(shop)/account` in F5 — nesting login under the
+  guard it redirects to would loop.
+- **A real backend gap, found while building this phase, not just
+  found-and-immediately-obvious**: the customer/admin-shared `OrderOut`
+  carried no customer name/phone or shipping address at all — every
+  field needed to actually run a fulfillment queue. `orders/documents.py`
+  already computed exactly this (via `get_customer_display_name` /
+  `get_display_address`) to render invoice/packing-slip/shipping-label
+  PDFs server-side, but nothing surfaced it over the JSON API a
+  browser-based admin UI has to use. Added `customer_name`,
+  `customer_phone`, and `shipping_address` to `OrderOut` in
+  `backend/app/modules/orders/schemas.py` — additive, so it's harmless to
+  a shopper viewing their own order (their own name/phone/address) and
+  required for `admin/orders` to render anything useful. Covered by a
+  new backend test (`test_admin_queue_exposes_customer_and_shipping_address`).
+- **There's no `GET /orders/admin/{id}`** — only the queue list
+  (`GET /orders/admin`). `lib/api/admin-orders.ts`'s `getAdminOrder`
+  fetches the full list and finds the one order client-side rather than
+  routing around the gap with a new endpoint; noted here instead,
+  matching this codebase's practice of documenting a real backend gap
+  over inventing a workaround for it.
+- **The status-update dropdown only offers the real next states**
+  (`ALLOWED_NEXT_STATUSES` in `lib/api/admin-orders.ts`, mirroring
+  `orders/service.py`'s `_ALLOWED_TRANSITIONS`) — same "client-side
+  guess, backend enforces" pattern as the storefront's
+  `CANCELLABLE_STATUSES`. Picking an illegal transition isn't possible
+  through the UI, but the 409 the backend would return is still the
+  real enforcement.
+- **Invoice/packing-slip/shipping-label are fetched as blobs, not
+  linked.** Those endpoints require the staff Bearer token, which a
+  plain `<a href>` can't attach — `fetchOrderDocument` fetches with
+  `responseType: "blob"` and hands back an object URL the button opens
+  in a new tab. Verified end to end: fetched a real invoice PDF this
+  way and confirmed it's a genuine `%PDF-1.7` document, not an error
+  page or an empty blob.
+- **The admin dashboard is two different pages behind one route**,
+  not one page that half-403s. `GET /reporting/dashboard` is
+  `require_owner` (Module 13.1 carves financial reports out of the
+  Staff role explicitly — not a judgment call like the catalog
+  endpoints), so `admin/(guarded)/page.tsx` renders the real summary
+  (today's orders/revenue, low stock, top sellers) for an owner and a
+  plain "confirmed orders" count — from `GET /orders/admin`, which
+  staff *can* call — for everyone else, rather than showing a staff
+  member their own 403.
+- **The Team nav link and page are owner-only**, gated the same way:
+  hidden from staff in the nav (`staff.role === "owner"`), and if a
+  staff account reaches `/admin/staff` directly anyway, `GET /staff`
+  403s and the page shows that message with the "add staff" action
+  hidden rather than left clickable to fail on submit. Verified both
+  directions with real owner and staff accounts, not just by reading
+  the role check.
+- **Deliberately-triggered 403s show up as Chromium's own
+  "Failed to load resource" console lines** when testing the staff-role
+  denial above — this is the browser's standard network-panel logging
+  for any non-2xx XHR/fetch response, not a JS error our code raised
+  (no `pageerror` fired, and the page itself rendered the denial
+  message correctly). Expected noise for that one deliberately-adverse
+  scenario, not a regression in the "zero console errors" bar every
+  other phase's verification holds to.
+- **The staff auth guard reuses `checkAuthOnMount` from F5** (see F5's
+  notes on the hydration-timing redirect race in `lib/auth/tokens.ts`)
+  rather than re-solving the same problem — `admin/(guarded)/layout.tsx`
+  is structurally identical to `(shop)/account/layout.tsx`, just for the
+  `"staff"` audience.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -275,5 +352,22 @@ npm run generate:api-types
       (a CORS trailing-slash bug in the backend, and a hydration-timing
       redirect race in the account guard) — see the architecture notes
       above.
-- [ ] F6 — Admin Foundation & Fulfillment
+- [x] **F6 — Admin Foundation & Fulfillment**: staff login
+      (`/admin/login`), a role-aware auth-guarded admin shell
+      (`/admin/*`), a dashboard that shows the real owner-only reporting
+      summary to an owner and a fulfillment shortcut to staff, the order
+      fulfillment queue (filter by status/payment type/date range/
+      pincode) and detail page (status transitions restricted to real
+      next states, courier assignment, invoice/packing-slip/
+      shipping-label downloads), and owner-only team management (list,
+      add, change role, activate/deactivate). Verified against a live
+      backend with two real staff accounts (owner + staff): logged in as
+      each, walked a real order from `confirmed` through `packed` →
+      courier-assigned → `shipped`, downloaded and byte-verified a real
+      invoice PDF, and confirmed the dashboard/nav/team page all differ
+      correctly by role — including a staff account hitting the
+      owner-only team page directly and getting a graceful denial, not a
+      crash. Found and fixed a real backend gap along the way (`OrderOut`
+      had no customer/shipping-address fields at all) — see the
+      architecture notes above.
 - [ ] F7 — Admin Operations

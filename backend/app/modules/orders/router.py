@@ -23,6 +23,7 @@ from app.modules.audit.service import record_audit
 from app.modules.cart.models import Cart
 from app.modules.cart.router import get_current_cart
 from app.modules.customers.models import Address, Customer
+from app.modules.customers.schemas import AddressOut
 from app.modules.orders import documents, service
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.notifications import notify_order_status
@@ -45,6 +46,11 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 def _to_out(db: Session, order: Order) -> OrderOut:
     items_out = service.build_order_line_items(db, order)
     payment = db.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one_or_none()
+    customer_phone = order.guest_phone
+    if order.customer_id:
+        customer = db.get(Customer, order.customer_id)
+        if customer is not None:
+            customer_phone = customer.phone
     return OrderOut(
         id=order.id,
         status=order.status,
@@ -72,6 +78,9 @@ def _to_out(db: Session, order: Order) -> OrderOut:
         courier_partner=order.courier_partner,
         tracking_number=order.tracking_number,
         awb_number=order.awb_number,
+        customer_name=service.get_customer_display_name(db, order),
+        customer_phone=customer_phone,
+        shipping_address=AddressOut.model_validate(service.get_display_address(db, order)),
     )
 
 
