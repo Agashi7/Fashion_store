@@ -666,6 +666,79 @@ npm run generate:api-types
   image — is F1's documented loader passthrough behavior, not new).
   `tsc --noEmit`, `eslint`, and a clean production build all pass.
 
+## Architecture notes (Phase F13 — Exact Design Implementation)
+
+- **The approved design, section for section** — two-row header
+  (serif wordmark, search, account link, cart) over a category strip;
+  three-panel hero; full-bleed craft strip; deal of the month with a
+  countdown; new-arrivals grid behind category pills; dark story
+  banner; trust badges; testimonials; WhatsApp signup; four-column
+  footer. F12 had shipped a plainer subset of this; F13 is the whole
+  thing.
+- **Still no fabricated content — the design's invented bits were made
+  real instead of faked.** This is the same line F12 drew, held under a
+  "make it exact" brief:
+  - The countdown runs to **the actual end of the current month**. A
+    "Deal of the Month" really does expire when the month does, so the
+    urgency is true; `Countdown` takes a deadline as a prop and the one
+    caller passes a real one. Nothing computes a fake deadline.
+  - Testimonials are **real approved reviews**, gathered from the
+    newest products via `GET /products/{slug}/reviews` (the backend has
+    no site-wide "top reviews" endpoint) and sorted by rating. The
+    section is dropped entirely when a store has none. The design's
+    city line under each name is gone: `ReviewOut` has no city, and
+    inventing one would be the exact thing being avoided.
+  - The WhatsApp signup is a **working entry point**, not a decorative
+    input: it submits the number to `/login`, which now seeds its OTP
+    field from a `phone` search param, so the flow continues into the
+    real consent toggle on the account page. No public endpoint lets an
+    anonymous visitor opt in directly, so it routes through the one
+    that exists.
+  - "Read our story" only renders **when the owner has actually
+    published the `about-us` page** — checked server-side rather than
+    linking into a 404.
+- **A public CMS page viewer finally exists** (`(shop)/pages/[slug]`,
+  `lib/api/cms.ts`). F9 built the admin side and F12's notes flagged
+  the missing reader as a known gap; the design's story link and the
+  footer's policy links are what made it worth closing. Content is
+  rendered as plain text with `whitespace-pre-line`, never as HTML, so
+  markup a staff member types is shown rather than executed.
+- **Hero panels degrade through real data, never into filler.** Active
+  banners fill the two flanking panels first; a store with fewer than
+  two falls back to real top-level categories, using each category's
+  own `banner_image_url` when it has one and a tinted block when it
+  doesn't. Every panel links somewhere real, and the centre headline is
+  the campaign banner's own title — owner-controlled copy, not a
+  hardcoded "Diwali Dhamaka".
+- **One band, not a layout rewrite.** The design's craft strip runs
+  edge to edge inside a layout whose `main` is a centered
+  `max-w-6xl` container. Rather than unwrap `main` and re-wrap every
+  other route's several return paths, globals.css gained a
+  `.full-bleed` escape (`width: 100vw; margin-inline: calc(50% - 50vw)`)
+  plus `overflow-x: hidden` on `body` to absorb the scrollbar width
+  that trick otherwise leaks. Verified at 0px horizontal overflow on
+  both desktop and phone widths.
+- **A real regression, caught and fixed inside the phase:** giving the
+  shop layout a category strip made it `async`, and because that layout
+  wraps the *statically prerendered* shop pages (`/cart`, `/login`,
+  `/account/*`), `next build` started fetching the catalog at build
+  time — a build on a machine with no backend died on `ECONNREFUSED`,
+  the same failure mode F12 fixed for the home page. Proved it by
+  stopping the backend and rebuilding (exit 1), then fixed it by making
+  the strip's fetch failure-tolerant: a nav garnish on a layout that
+  wraps every page must never be able to take down the page or the
+  build, so it degrades to no strip and heals on the next 60s
+  revalidation. Re-ran the same backend-less build to confirm exit 0.
+- **Verified against a live backend:** every section rendered with real
+  data (an active banner as the hero campaign, a genuinely discounted
+  product as the deal at its real 7% and ₹1,299, three real products in
+  the grid, one real 4-star review as the single testimonial), the
+  story link resolved to the real CMS page, the signup form landed on
+  `/login` with the number prefilled, and the category and On Sale nav
+  links resolved to genuinely filtered PLP queries. Checked at desktop
+  and phone widths, zero unexpected console errors.
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -849,4 +922,25 @@ npm run generate:api-types
       server-rendered HTML carried it; confirmed the discount section
       correctly hides when the only discounted product is inactive;
       checked phone width. `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.
+- [x] **F13 — Exact Design Implementation**: the approved home page
+      design built section for section — two-row header over a category
+      strip, three-panel hero, full-bleed craft strip, deal of the
+      month with a countdown, new-arrivals grid behind category pills,
+      story banner, trust badges, testimonials, WhatsApp signup, and a
+      four-column footer, with Cormorant Garamond as the display face.
+      Held F12's line on honesty under a "make it exact" brief: the
+      countdown runs to the real end of the month, testimonials are
+      real approved reviews (section dropped when there are none, and
+      no invented city under the name), and the signup form genuinely
+      submits into the OTP flow via a new `phone` prefill on /login.
+      Also shipped the public CMS page viewer (`/pages/[slug]`) that
+      F12 flagged as a gap, which is what makes the story and footer
+      policy links real. One regression found and fixed inside the
+      phase: the new async shop layout made `next build` fetch the
+      catalog while prerendering the static shop pages, so a
+      backend-less build failed — proved it (exit 1), made the nav
+      strip's fetch failure-tolerant, and re-proved the fix (exit 0).
+      Verified live end to end at desktop and phone widths with zero
+      unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
       production build all pass.

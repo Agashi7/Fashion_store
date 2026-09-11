@@ -60,9 +60,26 @@
   --color-danger: var(--color-danger);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  /* Storefront display face (F13) — `font-serif` rather than a bespoke
+     utility name so it reads as the standard Tailwind escape hatch it is. */
+  --font-serif: var(--font-cormorant), Georgia, "Times New Roman", serif;
 }
 
 body {
   background: var(--color-bg);
   color: var(--color-ink);
+  /* Guards the `.full-bleed` escape below: `100vw` counts the vertical
+     scrollbar's width, so a full-bleed child is a few pixels wider than
+     the visible viewport and would otherwise add a horizontal scrollbar. */
+  overflow-x: hidden;
+}
+
+/* Lets a section inside the shop layout's centered `main` container run
+   edge to edge — the storefront's banded rows (F13's craft strip) — while
+   every other page keeps inheriting that container untouched. Re-apply an
+   inner `mx-auto max-w-6xl px-4` to keep the band's *contents* aligned
+   with the rest of the page. */
+.full-bleed {
+  width: 100vw;
+  margin-inline: calc(50% - 50vw);
 }

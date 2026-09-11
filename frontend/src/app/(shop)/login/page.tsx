@@ -34,7 +34,11 @@ function LoginForm() {
   const fetchCart = useCartStore((state) => state.fetchCart);
 
   const [mode, setMode] = useState<Mode>("otp-phone");
-  const [phone, setPhone] = useState("");
+  // The home page's WhatsApp-updates form (F13) submits its number here
+  // rather than to an opt-in endpoint of its own — there is no public
+  // one — so the OTP flow picks up already filled in. Seeded once as
+  // initial state, not synced: the shopper owns the field after that.
+  const [phone, setPhone] = useState(() => searchParams.get("phone") ?? "");
   const [otp, setOtp] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
