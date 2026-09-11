@@ -553,6 +553,48 @@ npm run generate:api-types
   Zero unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
   production build all pass.
 
+## Architecture notes (Phase F11 — Audit Log Viewer)
+
+- **Closes the last identified backend-without-frontend gap.** A
+  systematic pass over every one of the backend's 17 routers against
+  the frontend's `admin-*.ts` clients turned up exactly one remaining
+  capability with no page: `GET /audit-log` (owner-only, Module 13.2).
+  Every write action across the whole admin app — coupon changes,
+  store settings, order status transitions, banner/CMS edits, COD
+  remittances, returns, reviews, broadcasts, DPDP requests — already
+  calls `record_audit(...)` in its own service and has been landing
+  rows here the entire time; this phase is just the first place to
+  read them back.
+- **One page, three moving parts.** `admin/audit-log/page.tsx` filters
+  by `entity_type`/`entity_id` (free-text, not a fixed dropdown — the
+  set of entity types spans a dozen-plus modules and grows with the
+  app, so a hardcoded list would drift), paginates via `limit`/`offset`
+  (a filter change always resets to offset 0 — a stale page deep into
+  results after narrowing the filter would silently show nothing), and
+  resolves `staff_id` to a name via `listStaff()` (F6) built into an
+  id→name lookup — falling back to the raw ID if that call 403s, since
+  a name lookup failing shouldn't take down the whole log.
+- **The before/after diff is real, not decorative.** Each row expands
+  to two pretty-printed JSON panes read straight from
+  `before_value_json`/`after_value_json`. Verified live against a
+  `store_settings.update` row from F10's own bank-details save: "After"
+  correctly showed `{}` — not a bug, but `settings/router.py` deliberately
+  excluding `bank_details` from what it hands to `record_audit`, so a
+  partial account number never lands in the audit trail even as a diff
+  fragment. The UI just renders what the backend chose to record.
+- **Verified against a live backend** with the real audit trail
+  accumulated across every prior phase's own verification (25 distinct
+  action/entity-type combinations, spanning F6 through F10) still on
+  disk: confirmed the full unfiltered list renders in the right order,
+  expanded a `store_settings.update` row and matched its diff against
+  the case above, filtered by `entity_type=coupon` and got exactly the
+  three rows from F10's coupon testing, cross-checked an
+  `entity_type`+`entity_id` combination against a direct API call and
+  got the same two rows back, and confirmed pagination's "Older" button
+  correctly disables once a page returns fewer than the page size.
+  Zero unexpected console errors. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -699,3 +741,18 @@ npm run generate:api-types
       and confirmed it surfaced as a clean inline error, and added a
       genuine new pin code. `tsc --noEmit`, `eslint`, and a clean
       production build all pass.
+- [x] **F11 — Audit Log Viewer**: closes the last identified
+      backend-without-frontend gap, found by a systematic pass over all
+      17 backend routers against the frontend's API clients.
+      `GET /audit-log` (owner-only) — filterable by entity type/ID,
+      paginated, staff names resolved via F6's `listStaff()`, each row
+      expandable to a before/after JSON diff. Verified against a live
+      backend using the real audit trail accumulated across every
+      prior phase's own verification (25 distinct action/entity-type
+      combinations from F6 through F10): confirmed the full list and
+      an expanded diff render correctly, filtered by entity type and
+      cross-checked the result against a direct API call, and
+      confirmed pagination behaves correctly at the end of the list.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+      With this, every backend capability has a wired, live-tested
+      frontend.

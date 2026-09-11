@@ -22,6 +22,7 @@ const OWNER_NAV_ITEMS = [
   { href: "/admin/reporting", label: "Reports" },
   { href: "/admin/marketing", label: "Marketing" },
   { href: "/admin/settings", label: "Settings" },
+  { href: "/admin/audit-log", label: "Audit log" },
   { href: "/admin/staff", label: "Team" },
 ];
 
