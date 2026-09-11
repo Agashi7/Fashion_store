@@ -376,6 +376,57 @@ npm run generate:api-types
   Verified round-trip against a live backend: exported the seeded
   catalog, confirmed the CSV content directly.
 
+## Architecture notes (Phase F8 — Fulfillment Support)
+
+- **No backend changes this phase** — the first F-phase without one.
+  `CODRemittanceOut`, `ReturnOut`, and `ReviewOut` were all already
+  sufficient for a working admin UI (unlike F6's `OrderOut` or F7's
+  missing `GET /products/admin`), though each is missing a
+  nice-to-have field (see below) — worth a real backend addition later,
+  but not blocking.
+- **Enriched client-side by reusing existing admin list endpoints,
+  not new backend fields.** `CODRemittanceOut` has no customer/shipping
+  info; `ReturnOut` has no product/customer info; `ReviewOut` has
+  `product_id` but no `product_name`. Each admin page (logistics,
+  returns, reviews) fetches the relevant list *and* the full admin
+  orders/products list once (`listAdminOrders()` from F6,
+  `listAdminProducts()` from F7), builds an id→row lookup map, and reads
+  customer name/shipping city/product name/line item off of that —
+  rather than adding three narrow fields to three schemas for what's
+  fundamentally the same shape of gap already solved twice.
+- **COD reconciliation is genuinely a three-state cash workflow, not a
+  simple approve/reject** — pending → collected → remitted, with
+  discrepancy (COD-5) as a real fourth state when a remitted amount
+  doesn't match what was collected. `admin/logistics/page.tsx` shows a
+  different action form per status (mark-collected only from pending;
+  record-remittance from both collected *and* discrepancy, since a
+  discrepancy is corrected by remitting again, not by starting over).
+  This was verified for real, not just read off the backend: an amount
+  typo while testing put a live remittance into `discrepancy` by
+  accident, and the fix (recording the correct amount from that state)
+  cleanly resolved it to `remitted` — an unplanned but genuine test of
+  the whole state machine, including the one path (discrepancy →
+  remitted) that's easy to leave unexercised.
+- **Refund type on a return approval defaults on the backend, not the
+  frontend.** The resolve form's dropdown includes an explicit "use the
+  default" option (blank) alongside the two real `RefundType` values,
+  matching `ReturnResolveIn.refund_type`'s own optionality — REV-3's
+  "gateway refund for prepaid, store credit for COD" rule lives in
+  `returns/service.py`, not duplicated here. Verified against a live
+  COD order: leaving the dropdown on default resolved to
+  `STORE_CREDIT`, and the customer's wallet balance increased by
+  exactly the order item's line total.
+- **A review's photo and a return's photo are both just a link**
+  (`target="_blank"` to the Cloudinary URL), not an inline thumbnail —
+  unlike the catalog page's product image grid, there's exactly one
+  photo per row here and it's only relevant while actively moderating,
+  so a full preview grid felt like more chrome than the workflow needs.
+- **Reviews-auto-publish is a store setting
+  (`store_settings.reviews_auto_publish`) this phase doesn't touch** —
+  no settings admin page exists yet in this build. Left for whenever
+  general store settings get a page, not invented here just to
+  surface one toggle.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -466,5 +517,20 @@ npm run generate:api-types
       products from staff too, and an unhandled-exception response
       losing its CORS header entirely) — see the architecture notes
       above.
-- [ ] F8 — Fulfillment Support (Logistics, Returns, Reviews)
+- [x] **F8 — Fulfillment Support (Logistics, Returns, Reviews)**: COD
+      cash reconciliation (pending → collected → remitted, with a real
+      discrepancy state), the returns/exchange queue (approve with a
+      refund type or reject, enriched with product/customer context
+      from the admin orders list), and review moderation (approve/
+      reject, enriched with product names from the admin catalog
+      list). No backend changes needed this phase — the first F-phase
+      without one. Verified against a live backend: walked a real COD
+      order from pending through an accidental discrepancy (an amount
+      typo while testing) to a corrected remittance, approved a real
+      return request and confirmed the customer's wallet was credited
+      the exact line-item total via the correct default refund type,
+      and approved a pending review and confirmed it went live on the
+      public PDP with the right rating and fit-feedback aggregate.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass;
+      backend suite unchanged at 298 passed.
 - [ ] F9 — Content, Compliance & Marketing

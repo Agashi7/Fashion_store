@@ -11,6 +11,9 @@ const NAV_ITEMS = [
   { href: "/admin/orders", label: "Orders" },
   { href: "/admin/catalog", label: "Catalog" },
   { href: "/admin/customers", label: "Customers" },
+  { href: "/admin/logistics", label: "COD" },
+  { href: "/admin/returns", label: "Returns" },
+  { href: "/admin/reviews", label: "Reviews" },
 ];
 const OWNER_NAV_ITEMS = [{ href: "/admin/staff", label: "Team" }];
 
