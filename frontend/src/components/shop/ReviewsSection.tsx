@@ -85,6 +85,7 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
             {reviews.reviews.map((review) => (
               <li key={review.id} className="rounded-xl border border-line bg-surface p-5">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Avatar name={review.customer_name} />
                   <span className="text-sm font-semibold text-ink">{review.customer_name}</span>
                   <Stars rating={review.rating} />
                   <span className="ml-auto text-xs text-ink-soft">
@@ -115,6 +116,27 @@ function Stars({ rating }: { rating: number }) {
     <span className="text-sm text-accent" aria-label={`${rating.toFixed(1)} out of 5`}>
       {"★".repeat(filled)}
       <span className="text-line">{"★".repeat(5 - filled)}</span>
+    </span>
+  );
+}
+
+/** The design shows a photo beside each reviewer. Nothing in the backend
+ * can supply one — the `Customer` model has no profile-picture column and
+ * `ReviewOut` exposes only a name (its `photo_url` is a photo of the
+ * product, not of the person). A stock face or a generated portrait would
+ * be inventing an identity for a real customer, so the avatar is their
+ * own initial instead: real data, rendered. The backend never sends an
+ * empty name (reviews/service.py substitutes "Verified Buyer" for a
+ * customer with none), so the blank fallback below is belt-and-braces
+ * rather than a path this can currently reach. */
+function Avatar({ name }: { name: string }) {
+  const initial = name.trim().charAt(0).toUpperCase();
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-ink"
+    >
+      {initial || "\u00b7"}
     </span>
   );
 }
