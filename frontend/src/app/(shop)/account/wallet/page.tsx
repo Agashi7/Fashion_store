@@ -21,7 +21,7 @@ export default function WalletPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-5">
-      <h1 className="text-lg font-semibold text-ink">Wallet</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">Wallet</h1>
       {error && <p className="text-sm text-danger">{error}</p>}
       {!statement && !error && <p className="text-sm text-ink-soft">Loading…</p>}
 

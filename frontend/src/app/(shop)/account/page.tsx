@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useCustomerStore } from "@/store/customer-store";
 
@@ -10,7 +11,6 @@ export default function ProfilePage() {
   const fetchMe = useCustomerStore((state) => state.fetchMe);
   const saveProfile = useCustomerStore((state) => state.saveProfile);
   const toggleMarketingConsent = useCustomerStore((state) => state.toggleMarketingConsent);
-  const logout = useCustomerStore((state) => state.logout);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -42,43 +42,71 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="flex max-w-md flex-col gap-5">
-      <h1 className="text-lg font-semibold text-ink">Profile</h1>
-
-      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
-        <label className="flex flex-col gap-1.5 text-sm text-ink">
-          Name
-          <input value={name} onChange={(e) => setName(e.target.value)} className="rounded-md border border-line bg-bg px-3 py-2 focus:border-accent focus:outline-none" />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm text-ink">
-          Email
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="rounded-md border border-line bg-bg px-3 py-2 focus:border-accent focus:outline-none" />
-        </label>
-        <div className="text-sm text-ink-soft">Phone: {customer.phone} (not editable)</div>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={isLoading}
-          className="self-start rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Link
+          href="/account/orders"
+          className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-accent"
         >
-          Save changes
-        </button>
-        {saved && <span className="text-sm text-good">Saved.</span>}
-        {error && <span className="text-sm text-danger">{error}</span>}
+          <span className="font-serif text-lg font-semibold text-ink">Order Tracking</span>
+          <span className="text-sm text-ink-soft">See your order history.</span>
+        </Link>
+        <Link
+          href="/account/addresses"
+          className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-accent"
+        >
+          <span className="font-serif text-lg font-semibold text-ink">Delivery Addresses</span>
+          <span className="text-sm text-ink-soft">Manage where your orders ship.</span>
+        </Link>
       </div>
 
-      <label className="flex items-center gap-2 rounded-lg border border-line bg-surface p-4 text-sm text-ink">
-        <input
-          type="checkbox"
-          checked={customer.marketing_consent}
-          onChange={(e) => toggleMarketingConsent(e.target.checked)}
-        />
-        Send me WhatsApp updates about sales and new arrivals
-      </label>
+      <div className="flex max-w-md flex-col gap-5">
+        <h1 className="font-serif text-xl font-semibold text-ink">Account Details</h1>
 
-      <button type="button" onClick={logout} className="self-start text-sm text-ink-soft underline">
-        Sign out
-      </button>
+        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+          <label className="flex flex-col gap-1.5 text-sm text-ink">
+            First & last name
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="rounded-md border border-line bg-bg px-3 py-2 focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm text-ink">
+            Email address
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="rounded-md border border-line bg-bg px-3 py-2 focus:border-accent focus:outline-none"
+            />
+          </label>
+          {/* Phone is the real login credential (OTP-based auth — see
+              lib/auth) and isn't editable here; there's no password
+              anywhere in this app's customer auth for the design's
+              password field to map onto. */}
+          <div className="text-sm text-ink-soft">Phone: {customer.phone} (not editable)</div>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isLoading}
+            className="self-start rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
+          >
+            Save changes
+          </button>
+          {saved && <span className="text-sm text-good">Saved.</span>}
+          {error && <span className="text-sm text-danger">{error}</span>}
+        </div>
+
+        <label className="flex items-center gap-2 rounded-lg border border-line bg-surface p-4 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={customer.marketing_consent}
+            onChange={(e) => toggleMarketingConsent(e.target.checked)}
+          />
+          Send me WhatsApp updates about sales and new arrivals
+        </label>
+      </div>
     </div>
   );
 }

@@ -58,7 +58,7 @@ export default function WishlistPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Wishlist</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">Wishlist</h1>
       {error && <p className="text-sm text-danger">{error}</p>}
       {items === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
       {items?.length === 0 && <p className="text-sm text-ink-soft">Nothing saved yet — tap the heart on a product to save it here.</p>}

@@ -968,6 +968,50 @@ npm run generate:api-types
   test, not a bug). `tsc --noEmit`, `eslint`, a clean production build,
   and the full backend test suite (298 tests) all pass.
 
+## Architecture notes (Phase F17 — Account Pages Design Implementation)
+
+- **The approved E-Shop "My Account" layout**, same source file as F15's
+  PLP and F16's cart/checkout — a sidebar profile card (avatar, name,
+  phone, nav) beside a content panel, mapped onto the account pages
+  that already existed (Orders, Addresses, Wishlist, Wallet, Data &
+  Privacy, Profile → "Account Details") rather than a new page tree.
+- **A real avatar photo, not just an initial** — the user explicitly
+  asked for this rather than the honest-fallback-only default. Nothing
+  backed it (`Customer` had no photo column at all), so this phase adds
+  the real thing: `Customer.avatar_url` (migration `f99ffb151bd1`),
+  `POST/DELETE /customers/me/avatar` using the same Cloudinary wrapper
+  and multipart pattern the product-image editor already uses, and
+  `CustomerAvatar` — a real uploaded photo when set, the shopper's own
+  initial on a colour circle when it isn't. Never a stock photo or a
+  generated face standing in for a real person. Covered by 4 new
+  backend tests (upload sets the URL, requires auth, remove clears it,
+  a new customer has none by default) — 302 backend tests now pass.
+- **The design's password field was dropped, not adapted.** Customer
+  auth in this app is phone + OTP only (`app/modules/customers/service.py`)
+  — there has never been a customer password anywhere to mask and
+  toggle. Email and name stay editable; phone is shown but not, since
+  it's the real login credential.
+- **A real gap found and fixed during live verification**: a failed
+  avatar save (this environment's Cloudinary has no real credentials,
+  same situation F7's product-image testing already documented) reverted
+  the upload button with zero feedback — the store's `error` state was
+  already captured correctly, nothing in the layout ever rendered it.
+  Fixed by surfacing it next to the avatar controls, confirmed by
+  reading the real "Internal server error" response back from a live
+  failed upload rather than assuming the fix worked.
+- **Verified against a live backend**: a photo set via a direct
+  Cloudinary-style URL rendered correctly with "Change photo"/"Remove"
+  controls, removing it correctly fell back to the initial with "Add
+  photo," a real profile edit (`PATCH /customers/me`) saved and updated
+  the sidebar name immediately, every nav link (Orders, Wallet,
+  Addresses, Wishlist, Account Details, Data & Privacy) routed
+  correctly, Log Out cleared the session and the route guard redirected
+  away, and the credential-less upload attempt failed with a real,
+  now-visible error instead of a silent no-op. Desktop and phone
+  widths, zero horizontal overflow. `tsc --noEmit`, `eslint`, a clean
+  production build, and the full backend test suite (302 tests) all
+  pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1260,3 +1304,27 @@ npm run generate:api-types
       real order. Desktop and phone, zero horizontal overflow, zero
       unexpected console errors. `tsc --noEmit`, `eslint`, a clean
       production build, and the full 298-test backend suite all pass.
+- [x] **F17 — Account Pages Design Implementation**: the approved
+      E-Shop "My Account" layout — a sidebar profile card (avatar,
+      name, phone, nav) beside a content panel — mapped onto the
+      account pages that already existed rather than a new page tree.
+      A real avatar photo, at the user's explicit request rather than
+      an initial-only default: `Customer.avatar_url` (new column),
+      `POST`/`DELETE /customers/me/avatar` via the same Cloudinary
+      pipeline product images already use, `CustomerAvatar` showing a
+      real photo when set and the shopper's own initial on a colour
+      circle when not — never a stock photo standing in for a real
+      person. Covered by 4 new backend tests; 302 backend tests now
+      pass. The design's password field was dropped, not adapted:
+      customer auth here is phone + OTP only, and there has never been
+      a password to mask and toggle. A real gap found live: a failed
+      avatar save (this environment's Cloudinary has no real
+      credentials) reverted the button with zero feedback — the error
+      was already captured, nothing rendered it; fixed and confirmed by
+      reading the real error back from a live failed upload. Verified
+      live: photo set/shown/removed with the initial-fallback restored,
+      a real profile edit saved and updated the sidebar name
+      immediately, every nav link routed correctly, Log Out cleared the
+      session. Desktop and phone, zero horizontal overflow. `tsc
+      --noEmit`, `eslint`, a clean production build, and the full
+      302-test backend suite all pass.

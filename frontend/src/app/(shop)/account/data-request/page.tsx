@@ -57,7 +57,7 @@ export default function DataRequestPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-5">
-      <h1 className="text-lg font-semibold text-ink">Data &amp; Privacy</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">Data &amp; Privacy</h1>
       <p className="text-sm text-ink-soft">
         Under India&rsquo;s Digital Personal Data Protection Act, you can request a copy of your data or ask us to delete
         your account. We respond by the due date shown on your request.

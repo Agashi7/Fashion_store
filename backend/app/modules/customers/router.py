@@ -3,11 +3,12 @@
 Route group: `(shop)/account/` (Reconciled Spec Frontend route table) —
 Module 5.
 """
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db, require_any_staff
+from app.core.media import upload_image
 from app.core.security import TokenAudience, TokenType, decode_token
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
@@ -98,6 +99,30 @@ def update_profile(
     data = payload.model_dump(exclude_unset=True)
     for field, value in data.items():
         setattr(customer, field, value)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@router.post("/me/avatar", response_model=CustomerOut)
+async def upload_avatar(
+    file: UploadFile = File(...),
+    customer: Customer = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+) -> Customer:
+    """F17 — same Cloudinary wrapper the product image editor already
+    uses (app/core/media.py), scoped to this customer's own folder so
+    one shopper's upload can never collide with or overwrite another's."""
+    contents = await file.read()
+    customer.avatar_url = upload_image(contents, folder=f"customers/{customer.id}/avatar")
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@router.delete("/me/avatar", response_model=CustomerOut)
+def remove_avatar(customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)) -> Customer:
+    customer.avatar_url = None
     db.commit()
     db.refresh(customer)
     return customer

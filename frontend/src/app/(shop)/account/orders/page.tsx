@@ -30,7 +30,7 @@ export default function OrdersPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Your orders</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">Your orders</h1>
       {error && <p className="text-sm text-danger">{error}</p>}
       {orders === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
       {orders?.length === 0 && <p className="text-sm text-ink-soft">No orders yet.</p>}

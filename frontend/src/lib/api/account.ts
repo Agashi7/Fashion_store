@@ -30,6 +30,22 @@ export async function setMarketingConsent(optedIn: boolean): Promise<Customer> {
   return data;
 }
 
+/** F17 — same Cloudinary wrapper and multipart pattern the admin
+ * product-image uploader already uses (lib/api/admin-catalog.ts). */
+export async function uploadAvatar(file: File): Promise<Customer> {
+  const form = new FormData();
+  form.set("file", file);
+  const { data } = await customerApi.post<Customer>("/customers/me/avatar", form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+
+export async function removeAvatar(): Promise<Customer> {
+  const { data } = await customerApi.delete<Customer>("/customers/me/avatar");
+  return data;
+}
+
 export async function listAddresses(): Promise<Address[]> {
   const { data } = await customerApi.get<Address[]>("/customers/me/addresses");
   return data;

@@ -898,6 +898,77 @@
         ]
       }
     },
+    "/api/v1/customers/me/avatar": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Upload Avatar",
+        "description": "F17 \u2014 same Cloudinary wrapper the product image editor already\nuses (app/core/media.py), scoped to this customer's own folder so\none shopper's upload can never collide with or overwrite another's.",
+        "operationId": "upload_avatar_api_v1_customers_me_avatar_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_avatar_api_v1_customers_me_avatar_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Remove Avatar",
+        "operationId": "remove_avatar_api_v1_customers_me_avatar_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/customers/me/marketing-consent": {
       "post": {
         "tags": [
@@ -6777,6 +6848,20 @@
         ],
         "title": "Body_submit_review_api_v1_reviews_post"
       },
+      "Body_upload_avatar_api_v1_customers_me_avatar_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_avatar_api_v1_customers_me_avatar_post"
+      },
       "Body_upload_product_image_api_v1_products_admin__product_id__images_post": {
         "properties": {
           "file": {
@@ -8436,6 +8521,17 @@
             ],
             "title": "Email"
           },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
           "is_guest": {
             "type": "boolean",
             "title": "Is Guest"
@@ -8468,6 +8564,7 @@
           "name",
           "phone",
           "email",
+          "avatar_url",
           "is_guest",
           "is_verified",
           "preferred_language",

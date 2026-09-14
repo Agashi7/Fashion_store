@@ -70,7 +70,7 @@ export default function AddressesPage() {
 
   return (
     <div className="flex max-w-lg flex-col gap-5">
-      <h1 className="text-lg font-semibold text-ink">Addresses</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">Addresses</h1>
 
       {addresses === null ? (
         <p className="text-sm text-ink-soft">Loading…</p>

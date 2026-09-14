@@ -301,6 +301,29 @@ export interface paths {
         patch: operations["update_profile_api_v1_customers_me_patch"];
         trace?: never;
     };
+    "/api/v1/customers/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Avatar
+         * @description F17 — same Cloudinary wrapper the product image editor already
+         *     uses (app/core/media.py), scoped to this customer's own folder so
+         *     one shopper's upload can never collide with or overwrite another's.
+         */
+        post: operations["upload_avatar_api_v1_customers_me_avatar_post"];
+        /** Remove Avatar */
+        delete: operations["remove_avatar_api_v1_customers_me_avatar_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers/me/marketing-consent": {
         parameters: {
             query?: never;
@@ -2029,6 +2052,14 @@ export interface components {
             /** Photo */
             photo?: string | null;
         };
+        /** Body_upload_avatar_api_v1_customers_me_avatar_post */
+        Body_upload_avatar_api_v1_customers_me_avatar_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_upload_product_image_api_v1_products_admin__product_id__images_post */
         Body_upload_product_image_api_v1_products_admin__product_id__images_post: {
             /**
@@ -2537,6 +2568,8 @@ export interface components {
             phone: string;
             /** Email */
             email: string | null;
+            /** Avatar Url */
+            avatar_url: string | null;
             /** Is Guest */
             is_guest: boolean;
             /** Is Verified */
@@ -4365,6 +4398,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_avatar_api_v1_customers_me_avatar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_avatar_api_v1_customers_me_avatar_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_avatar_api_v1_customers_me_avatar_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
                 };
             };
         };

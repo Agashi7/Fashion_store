@@ -43,6 +43,7 @@ class CustomerOut(BaseModel):
     name: str | None
     phone: str
     email: str | None
+    avatar_url: str | None
     is_guest: bool
     is_verified: bool
     preferred_language: str

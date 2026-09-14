@@ -17,6 +17,11 @@ class Customer(UUIDPKMixin, TimestampMixin, Base):
     phone: Mapped[str] = mapped_column(String(20), unique=True, index=True, nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # F17 — account page avatar. Same Cloudinary upload wrapper the
+    # product image editor already uses (app/core/media.py); None means
+    # the account page falls back to an initial on a colour circle,
+    # never a stock photo standing in for a real person.
+    avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # A guest is a real row created automatically at checkout from a phone
     # number (Resolution Note #2). OTP verification "claims" it — see IDN-3
