@@ -3,9 +3,12 @@ customer-overview series the admin Customers page redesign is built on.
 Order-seeding helpers mirror test_reporting.py's own (not shared/exported
 there, same "each test file keeps its own small helper" convention).
 """
+from datetime import timedelta
+
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
+from app.core.time import ist_last_n_days_utc_bounds
 from app.modules.analytics import service as analytics_service
-from app.modules.analytics.models import AnalyticsEventType
+from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.cart import service as cart_service
 from app.modules.customers.models import Customer
 from app.modules.orders import service as order_service
@@ -152,3 +155,74 @@ def test_analytics_customer_overview_requires_staff_auth(client):
 def test_analytics_visit_rejects_short_visitor_id(client):
     resp = client.post("/api/v1/analytics/visit", json={"visitor_id": "short"})
     assert resp.status_code == 422
+
+
+# --- F20c: period-over-period KPI change (the reference cards' "↑14.4%") ---
+
+
+def _yesterday_ist(db_session):
+    """A timestamp inside the IST calendar day immediately before
+    "today" — the previous-period bucket every `days=1` test below
+    compares against."""
+    period_start = ist_last_n_days_utc_bounds(1)[0][1]
+    return period_start - timedelta(hours=12)
+
+
+def test_percent_change_helper():
+    from app.modules.analytics.service import _percent_change
+
+    assert _percent_change(23, 20) == 15.0
+    assert _percent_change(10, 20) == -50.0
+    assert _percent_change(5, 0) == 100.0  # went from nothing to something
+    assert _percent_change(0, 0) is None  # no baseline either period — not "0% change"
+
+
+def test_total_customers_change_percent_reflects_growth_since_period_start(db_session):
+    for i in range(2):
+        c = _make_customer(db_session, f"+91966670010{i}")
+        c.created_at = _yesterday_ist(db_session)
+        db_session.commit()
+    _make_customer(db_session, "+919666700103")  # created "now" — inside today's period
+
+    overview = analytics_service.get_customer_overview(db_session, days=1)
+    assert overview.total_customers == 3
+    assert overview.total_customers_change_percent == 50.0  # (3 - 2) / 2 * 100
+
+
+def test_new_customers_change_percent_compares_adjacent_periods(db_session):
+    prev = _make_customer(db_session, "+919666700110")
+    prev.created_at = _yesterday_ist(db_session)
+    db_session.commit()
+
+    for i in range(2):
+        _make_customer(db_session, f"+91966670012{i}")  # created "now" — 2 new this period
+
+    overview = analytics_service.get_customer_overview(db_session, days=1)
+    assert overview.new_customers_change_percent == 100.0  # 2 vs 1 previous
+
+
+def test_unique_visitors_change_percent_compares_adjacent_periods(db_session):
+    yesterday = _yesterday_ist(db_session)
+    db_session.add(AnalyticsEvent(visitor_id="prev-visitor", event_type=AnalyticsEventType.VISIT, created_at=yesterday))
+    db_session.commit()
+
+    analytics_service.record_event(db_session, visitor_id="today-visitor-1", event_type=AnalyticsEventType.VISIT)
+    analytics_service.record_event(db_session, visitor_id="today-visitor-2", event_type=AnalyticsEventType.VISIT)
+
+    overview = analytics_service.get_customer_overview(db_session, days=1)
+    assert overview.unique_visitors_change_percent == 100.0  # 2 vs 1 previous
+
+
+def test_change_percent_is_none_with_no_data_in_either_period(db_session):
+    overview = analytics_service.get_customer_overview(db_session, days=1)
+    assert overview.new_customers_change_percent is None
+    assert overview.unique_visitors_change_percent is None
+
+
+def test_customer_overview_http_includes_change_percent_fields(client, db_session):
+    token = _staff_token(db_session)
+    resp = client.get("/api/v1/analytics/customer-overview", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    for field in ("total_customers_change_percent", "new_customers_change_percent", "unique_visitors_change_percent"):
+        assert field in body

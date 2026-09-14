@@ -19,6 +19,16 @@ _RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
 _NON_CANCELLED = Order.status != OrderStatus.CANCELLED
 
 
+def _percent_change(current: int, previous: int) -> float | None:
+    """The KPI cards' own "↑14.4%" — real period-over-period change, not
+    a fabricated number. `None` (not 0%/100%) when there's no real
+    baseline to compare against, since both would misrepresent "no
+    data" as "no change" or "infinite growth"."""
+    if previous == 0:
+        return None if current == 0 else 100.0
+    return round(100 * (current - previous) / previous, 1)
+
+
 def _check_and_bump_rate_limit(visitor_id: str) -> None:
     """The frontend already pings at most once per browser session (see
     lib/analytics/track.ts) — this is just a defense-in-depth abuse guard
@@ -112,10 +122,43 @@ def get_customer_overview(db: Session, *, days: int = 7) -> CustomerOverviewOut:
         round(100 * converted_visitors_period / unique_visitors_period, 1) if unique_visitors_period > 0 else 0.0
     )
 
+    # The immediately-preceding period of the same length, for the KPI
+    # cards' own real "↑14.4% Last 7 days" — never a made-up percentage.
+    period_length = period_end - period_start
+    prev_period_start = period_start - period_length
+    prev_period_end = period_start
+
+    total_customers_before_period = db.execute(
+        select(func.count()).select_from(Customer).where(Customer.created_at < period_start)
+    ).scalar_one()
+
+    new_customers_prev_period = db.execute(
+        select(func.count())
+        .select_from(Customer)
+        .where(
+            Customer.created_at >= prev_period_start,
+            Customer.created_at < prev_period_end,
+            Customer.is_guest.is_(False),
+        )
+    ).scalar_one()
+
+    unique_visitors_prev_period = db.execute(
+        select(func.count(func.distinct(AnalyticsEvent.visitor_id))).where(
+            AnalyticsEvent.event_type == AnalyticsEventType.VISIT,
+            AnalyticsEvent.created_at >= prev_period_start,
+            AnalyticsEvent.created_at < prev_period_end,
+        )
+    ).scalar_one()
+
     return CustomerOverviewOut(
         total_customers=total_customers,
         new_customers_period=new_customers_period,
         unique_visitors_period=unique_visitors_period,
         conversion_rate_period=conversion_rate_period,
         daily=daily,
+        # "Growth since the period started" — the running total compared
+        # to what it was before this window, not two independent totals.
+        total_customers_change_percent=_percent_change(total_customers, total_customers_before_period),
+        new_customers_change_percent=_percent_change(new_customers_period, new_customers_prev_period),
+        unique_visitors_change_percent=_percent_change(unique_visitors_period, unique_visitors_prev_period),
     )

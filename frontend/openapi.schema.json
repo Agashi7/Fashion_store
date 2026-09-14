@@ -9098,6 +9098,39 @@
             },
             "type": "array",
             "title": "Daily"
+          },
+          "total_customers_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Customers Change Percent"
+          },
+          "new_customers_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Customers Change Percent"
+          },
+          "unique_visitors_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unique Visitors Change Percent"
           }
         },
         "type": "object",

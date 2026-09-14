@@ -25,3 +25,10 @@ class CustomerOverviewOut(BaseModel):
     unique_visitors_period: int
     conversion_rate_period: float  # percent, 0-100
     daily: list[DailyCustomerStatsOut]
+
+    # F20c — real period-over-period change, the KPI cards' own "↑14.4%"
+    # in the reference design. `None` means no baseline to compare
+    # against (both periods were 0) rather than a misleading 0%/100%.
+    total_customers_change_percent: float | None = None
+    new_customers_change_percent: float | None = None
+    unique_visitors_change_percent: float | None = None

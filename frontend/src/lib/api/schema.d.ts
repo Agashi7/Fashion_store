@@ -2796,6 +2796,12 @@ export interface components {
             conversion_rate_period: number;
             /** Daily */
             daily: components["schemas"]["DailyCustomerStatsOut"][];
+            /** Total Customers Change Percent */
+            total_customers_change_percent?: number | null;
+            /** New Customers Change Percent */
+            new_customers_change_percent?: number | null;
+            /** Unique Visitors Change Percent */
+            unique_visitors_change_percent?: number | null;
         };
         /** CustomerRefreshIn */
         CustomerRefreshIn: {

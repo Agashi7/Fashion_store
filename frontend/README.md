@@ -1324,6 +1324,40 @@ npm run generate:api-types
   production build all pass; the full backend suite (332 tests, no
   backend changes this phase) still passes.
 
+## Architecture notes (Phase F20c — KPI Card Trend Indicators)
+
+- **Follow-up to F20**: the reference design's stat cards each carry a
+  real-looking "↑14.4% Last 7 days" — the redesigned cards had dropped
+  it since there was nothing behind it yet. Asked to add it back for
+  real, same call as F19b's map/banner follow-up: build it, don't fake
+  a number.
+- **A genuine period-over-period comparison, not a decoration.**
+  `CustomerOverviewOut` gained three `*_change_percent` fields, each
+  comparing the current window to the immediately-preceding window of
+  the same length: `total_customers_change_percent` compares the
+  running total to what it was *before* the period started (real
+  growth, not two unrelated totals); `new_customers_change_percent` and
+  `unique_visitors_change_percent` compare this period's real count to
+  the previous period's. A shared `_percent_change(current, previous)`
+  helper returns `None` — not a misleading 0% or 100% — when neither
+  period has any real data to compare, so a fresh install's KPI cards
+  show a plain number with no trend arrow rather than a fabricated one.
+  6 new backend tests (338 total).
+- **Frontend**: `StatCard` gained an optional `changePercent` prop and a
+  small `TrendBadge` (an up/down chevron, green for growth and red for
+  decline — real color, not always-green) that renders nothing when the
+  backend sends `null`. Reuses the same inline-SVG-icon approach as
+  every other small UI piece this phase (`WeeklyLineChart`,
+  `AdminSidebar`'s icons) rather than pulling in an icon library for
+  one chevron.
+- **Verified against a live backend**: seeded real customers/visit
+  events into the previous 7-day window, confirmed the Total Customers,
+  New Customers, and Shop Visitors cards each showed the correct real
+  percentage and direction — including a genuine red ↓100% on Shop
+  Visitors when this period had fewer visits than the seeded baseline,
+  not a hard-coded-green look. `tsc --noEmit`, `eslint`, a clean
+  production build, and the full 338-test backend suite all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1777,3 +1811,17 @@ npm run generate:api-types
       on phone width with the drawer both open and closed. `tsc
       --noEmit`, `eslint`, a clean production build, and the full
       332-test backend suite (unchanged this phase) all pass.
+- [x] **F20c — KPI Card Trend Indicators**: the reference design's
+      "↑14.4%" on each stat card, dropped from the F20 redesign since
+      nothing backed it — asked to build it for real rather than leave
+      it out. `CustomerOverviewOut` gained three real period-over-period
+      `*_change_percent` fields (current window vs. the immediately
+      preceding one of the same length), via a shared `_percent_change`
+      helper that returns `None` — not a fabricated 0%/100% — when
+      neither period has real data to compare. `StatCard` gained a small
+      `TrendBadge` (up/down chevron, real color — green for growth, red
+      for decline, not always-green) that renders nothing for a `null`.
+      6 new backend tests (338 total); verified live with real seeded
+      previous-period data, including a genuine red ↓100% on Shop
+      Visitors. `tsc --noEmit`, `eslint`, and a clean production build
+      all pass.
