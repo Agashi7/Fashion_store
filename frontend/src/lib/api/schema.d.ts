@@ -1895,6 +1895,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Visit */
+        post: operations["record_visit_api_v1_analytics_visit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/order-placed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Order Placed */
+        post: operations["record_order_placed_api_v1_analytics_order_placed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/customer-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Customer Overview */
+        get: operations["customer_overview_api_v1_analytics_customer_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2733,6 +2784,19 @@ export interface components {
              */
             created_at: string;
         };
+        /** CustomerOverviewOut */
+        CustomerOverviewOut: {
+            /** Total Customers */
+            total_customers: number;
+            /** New Customers Period */
+            new_customers_period: number;
+            /** Unique Visitors Period */
+            unique_visitors_period: number;
+            /** Conversion Rate Period */
+            conversion_rate_period: number;
+            /** Daily */
+            daily: components["schemas"]["DailyCustomerStatsOut"][];
+        };
         /** CustomerRefreshIn */
         CustomerRefreshIn: {
             /** Refresh Token */
@@ -2749,6 +2813,22 @@ export interface components {
              * @default bearer
              */
             token_type: string;
+        };
+        /** DailyCustomerStatsOut */
+        DailyCustomerStatsOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** New Customers */
+            new_customers: number;
+            /** Active Customers */
+            active_customers: number;
+            /** Repeat Customers */
+            repeat_customers: number;
+            /** Visitors */
+            visitors: number;
         };
         /** DashboardSummaryOut */
         DashboardSummaryOut: {
@@ -3022,6 +3102,11 @@ export interface components {
             otp: string;
             /** Guest Session Token */
             guest_session_token?: string | null;
+        };
+        /** OrderEventIn */
+        OrderEventIn: {
+            /** Visitor Id */
+            visitor_id: string;
         };
         /** OrderItemOut */
         OrderItemOut: {
@@ -3871,6 +3956,11 @@ export interface components {
             out_of_stock_behavior?: components["schemas"]["OutOfStockBehavior"] | null;
             /** Is Active */
             is_active?: boolean | null;
+        };
+        /** VisitEventIn */
+        VisitEventIn: {
+            /** Visitor Id */
+            visitor_id: string;
         };
         /** WalletAdjustIn */
         WalletAdjustIn: {
@@ -7771,6 +7861,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BroadcastOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_visit_api_v1_analytics_visit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitEventIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_order_placed_api_v1_analytics_order_placed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderEventIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    customer_overview_api_v1_analytics_customer_overview_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOverviewOut"];
                 };
             };
             /** @description Validation Error */

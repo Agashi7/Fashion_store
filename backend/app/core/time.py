@@ -9,7 +9,7 @@ value here would work fine against a live Postgres and then raise
 read it back from SQLite. Every value passed through this helper is UTC by
 convention; never mix in local time.
 """
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -36,3 +36,17 @@ def ist_today_utc_bounds() -> tuple[datetime, datetime]:
         start_ist.astimezone(UTC).replace(tzinfo=None),
         end_ist.astimezone(UTC).replace(tzinfo=None),
     )
+
+
+def ist_last_n_days_utc_bounds(n: int) -> list[tuple[date, datetime, datetime]]:
+    """F20 — the admin customer-overview daily series needs the same
+    IST-calendar-day boundaries `ist_today_utc_bounds` uses for "today",
+    just for each of the last `n` days. Oldest day first, today last."""
+    today_start, _ = ist_today_utc_bounds()
+    out = []
+    for i in range(n - 1, -1, -1):
+        day_start = today_start - timedelta(days=i)
+        day_end = day_start + timedelta(days=1)
+        ist_date = (day_start + timedelta(hours=5, minutes=30)).date()
+        out.append((ist_date, day_start, day_end))
+    return out

@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CartLink } from "@/components/cart/CartLink";
 import { AccountLink } from "@/components/shop/AccountLink";
+import { VisitTracker } from "@/components/shop/VisitTracker";
 import { getCategoryTree } from "@/lib/api/catalog";
 
 const MAX_NAV_CATEGORIES = 5;
@@ -36,6 +37,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
 
   return (
     <>
+      <VisitTracker />
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
           <Link href="/" className="font-serif text-xl font-semibold tracking-[0.01em] text-ink">

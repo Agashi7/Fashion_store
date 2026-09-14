@@ -1176,6 +1176,90 @@ npm run generate:api-types
     address" field loads, saves, and round-trips through the public
     endpoint. Desktop and phone, zero horizontal overflow.
 
+## Architecture notes (Phase F20 — Admin Customers Redesign + Real Analytics)
+
+- **Design source**: not the E-Shop file — the admin side has never had
+  a design pass. User asked me to find a Figma admin-dashboard template;
+  Figma Community search results aren't directly API-readable (same
+  Cloudflare-gated situation as every other Community file this
+  session), and the first link they opened only duplicated its cover/
+  marketing page, not the real screens — flagged rather than built from
+  a compressed thumbnail. Also hit the Figma MCP integration's own call-
+  rate ceiling mid-session. From there the user sent real screenshots of
+  the kit's Customers screen directly, which this phase is built from.
+- **Scope**: one admin screen (`/admin/customers`), same per-page phase
+  rhythm as the storefront (F14–F19), not a full admin redesign in one
+  pass. The reference kit's sidebar (Dashboard, Order Management,
+  Customers, Coupon Code, Categories, Transaction, Brand, Admin role,
+  Control Authority) mapped closely to this app's real admin nav except
+  **Brand** — confirmed back in F15 that this catalog has no brand field
+  or concept anywhere — which is why this phase doesn't touch nav
+  structure at all, just the Customers page's own content.
+- **The user explicitly asked for the two things I'd proposed dropping,
+  built for real rather than left out**: real visitor tracking and a
+  real weekly customer-activity chart. Neither existed in any form
+  before this phase.
+  - **New `analytics` module** (`app/modules/analytics/` — absent from
+    the original architecture, same as CMS's banners/pages): a single
+    append-only `AnalyticsEvent` table (migration `a019bd565ee3`),
+    `visitor_id` + `event_type` (`visit` / `order_placed`) only — no
+    page content, referrer, or IP ever stored. `visitor_id` is a random
+    token the frontend generates once (`lib/analytics/visitor-id.ts`)
+    and keeps in `localStorage`, never tied to a customer account,
+    mirroring the guest-cart-token pattern's shape without reusing it
+    (nothing to reconcile server-side). `POST /analytics/visit` fires at
+    most once per browser session (`lib/analytics/track.ts`'s
+    `sessionStorage` guard), mounted globally via a real client
+    component (`VisitTracker`) in `(shop)/layout.tsx`. `POST
+    /analytics/order-placed` fires at the real conversion moment —
+    right after a COD order is placed (immediately CONFIRMED, no
+    payment step) or right after a prepaid order's Razorpay payment
+    actually succeeds (`checkout/page.tsx`'s `onSuccess`), not merely
+    when an unpaid prepaid order is created. Both public endpoints are
+    rate-limited per visitor (same Redis `incr`+`expire` primitive OTP's
+    own rate limit uses) as an abuse guard on public writes.
+  - **`GET /analytics/customer-overview`** (staff-only): a real 7-day
+    (configurable) daily series — new signups (real accounts only, not
+    unclaimed guest rows), active customers (distinct customers who
+    ordered that day), repeat customers (active that day AND 2+ orders
+    ever — computed once, not per day, then intersected), and unique
+    visitors — plus period totals and a real conversion rate (order-
+    placed visitors ÷ unique visitors). All read zero on a fresh
+    install rather than a fabricated starting number. 10 new tests.
+  - **`WeeklyLineChart`** (`components/admin/`): a small dependency-free
+    inline-SVG line/area chart with a hover tooltip — this project has
+    never pulled in a charting library, and one real weekly series
+    didn't seem worth becoming the first.
+- **What still doesn't map to anything real, adapted rather than
+  copied**: the design's **"VIP" status tag** — no loyalty-tier concept
+  exists anywhere in this backend, so `Status` instead derives honestly
+  from real order activity (Guest / Inactive / Active). The design's
+  **sequential `#CUST001` IDs** — this backend has never assigned
+  customers a sequential number, so the table shows a real (shortened)
+  customer UUID instead. The reference's per-row message/delete action
+  icons aren't real actions this app has (no "delete a customer" or
+  in-admin messaging exists) — replaced with a "View →" link to the
+  real, already-existing customer detail page.
+- **Real pagination, not new backend work.** `GET /customers/admin`
+  already took `limit`/`offset`; the old page just never wired page
+  controls to it (a flat 50-row fetch, no way to reach row 51). This
+  phase adds real Previous/Next + numbered pages.
+- **A pre-existing issue found, not introduced or fixed here**: the
+  entire admin layout's top nav overflows horizontally below its
+  intended (desktop) width — confirmed on `/admin/content` too, nothing
+  to do with this phase's changes. Flagged rather than silently fixed
+  (out of scope) or silently ignored.
+- **Verified against a live backend, not just typechecked**: a real
+  visit fires once per browser session and never again on a second page
+  in the same session, with a real persisted `visitor_id`; a real guest
+  COD checkout (product → cart → address → real delivery quote → COD
+  order) fired a real `order-placed` event carrying that same
+  `visitor_id`; the Customers page's stat cards, chart (with working
+  tab-switching and hover tooltip), table, and real pagination all
+  render real numbers from a live backend with zero console errors.
+  10 new backend tests (332 total); `tsc --noEmit`, `eslint`, and a
+  clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1565,3 +1649,38 @@ npm run generate:api-types
       iframe's URL carries the correct key/address, the banner strip
       shows the real seeded promotion and its real link, and the admin
       settings field round-trips through the public endpoint.
+- [x] **F20 — Admin Customers Redesign + Real Analytics**: the first
+      pass on the admin side, which had never had a design pass — user
+      asked for a Figma admin dashboard template; the first link only
+      duplicated its cover page (real screens gated), so they sent real
+      screenshots of the kit's Customers screen instead. Scoped to one
+      screen (`/admin/customers`), same per-page rhythm as the
+      storefront phases. Real table (name/phone/order-count/spend
+      already existed in the API, just never got real pagination
+      controls — added Previous/Next + numbered pages) with an honest
+      `Status` column (Guest/Inactive/Active, derived from real order
+      activity — never the design's fabricated "VIP" tier) and real
+      shortened customer IDs (never the design's fabricated sequential
+      `#CUST001`s). User explicitly asked for the two things proposed as
+      drops to be built for real instead: a brand-new `analytics` module
+      (`AnalyticsEvent` — visit / order-placed events only, an anonymous
+      client-generated `visitor_id`, never tied to a customer account,
+      no page content or referrer stored) backing real "Shop Visitors"
+      and "Conversion Rate" numbers, and a real 7-day customer-activity
+      series (new signups, active customers, repeat customers, unique
+      visitors) rendered in a small dependency-free inline-SVG line
+      chart with tab-switching and a hover tooltip — this project has
+      never needed a charting library before. A visit pings once per
+      browser session; a conversion pings at the real moment (COD
+      confirms immediately; prepaid pings on actual Razorpay payment
+      success, not merely order creation). Both public write endpoints
+      are rate-limited per visitor, same Redis primitive as OTP's own
+      limit. 10 new backend tests (332 total); verified live end-to-end
+      — one visit per session with a persisted visitor ID, a real guest
+      COD checkout firing a real conversion event with that same ID, and
+      the Customers page's cards/chart/table/pagination all rendering
+      real numbers with zero console errors. Found (not introduced) a
+      pre-existing horizontal-overflow issue in the admin layout's own
+      top nav, confirmed on other admin pages too — flagged, out of
+      scope for this phase. `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.

@@ -7,6 +7,7 @@ the Reconciled Spec's Technical Architecture section.
 """
 from fastapi import APIRouter
 
+from app.modules.analytics.router import router as analytics_router
 from app.modules.audit.router import router as audit_router
 from app.modules.cart.router import router as cart_router
 from app.modules.cms.router import router as cms_router
@@ -46,3 +47,4 @@ api_router.include_router(wishlist_router)
 api_router.include_router(cms_router)
 api_router.include_router(compliance_router)
 api_router.include_router(marketing_router)
+api_router.include_router(analytics_router)

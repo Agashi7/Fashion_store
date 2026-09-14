@@ -8,6 +8,7 @@ that ordering carries no meaning, check each module's own models.py for
 which WP introduced it.
 """
 from app.db.base import Base  # noqa: F401
+from app.modules.analytics import models as analytics_models  # noqa: F401,E402
 from app.modules.audit import models as audit_models  # noqa: F401,E402
 from app.modules.cart import models as cart_models  # noqa: F401,E402
 from app.modules.cms import models as cms_models  # noqa: F401,E402

@@ -6397,6 +6397,124 @@
         }
       }
     },
+    "/api/v1/analytics/visit": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Record Visit",
+        "operationId": "record_visit_api_v1_analytics_visit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitEventIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/order-placed": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Record Order Placed",
+        "operationId": "record_order_placed_api_v1_analytics_order_placed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderEventIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/customer-overview": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Customer Overview",
+        "operationId": "customer_overview_api_v1_analytics_customer_overview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerOverviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -8956,6 +9074,42 @@
         ],
         "title": "CustomerOut"
       },
+      "CustomerOverviewOut": {
+        "properties": {
+          "total_customers": {
+            "type": "integer",
+            "title": "Total Customers"
+          },
+          "new_customers_period": {
+            "type": "integer",
+            "title": "New Customers Period"
+          },
+          "unique_visitors_period": {
+            "type": "integer",
+            "title": "Unique Visitors Period"
+          },
+          "conversion_rate_period": {
+            "type": "number",
+            "title": "Conversion Rate Period"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DailyCustomerStatsOut"
+            },
+            "type": "array",
+            "title": "Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_customers",
+          "new_customers_period",
+          "unique_visitors_period",
+          "conversion_rate_period",
+          "daily"
+        ],
+        "title": "CustomerOverviewOut"
+      },
       "CustomerRefreshIn": {
         "properties": {
           "refresh_token": {
@@ -8991,6 +9145,40 @@
           "refresh_token"
         ],
         "title": "CustomerTokenResponse"
+      },
+      "DailyCustomerStatsOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "new_customers": {
+            "type": "integer",
+            "title": "New Customers"
+          },
+          "active_customers": {
+            "type": "integer",
+            "title": "Active Customers"
+          },
+          "repeat_customers": {
+            "type": "integer",
+            "title": "Repeat Customers"
+          },
+          "visitors": {
+            "type": "integer",
+            "title": "Visitors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "new_customers",
+          "active_customers",
+          "repeat_customers",
+          "visitors"
+        ],
+        "title": "DailyCustomerStatsOut"
       },
       "DashboardSummaryOut": {
         "properties": {
@@ -9701,6 +9889,21 @@
           "otp"
         ],
         "title": "OTPVerifyIn"
+      },
+      "OrderEventIn": {
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Visitor Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "visitor_id"
+        ],
+        "title": "OrderEventIn"
       },
       "OrderItemOut": {
         "properties": {
@@ -12485,6 +12688,21 @@
         },
         "type": "object",
         "title": "VariantUpdateIn"
+      },
+      "VisitEventIn": {
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Visitor Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "visitor_id"
+        ],
+        "title": "VisitEventIn"
       },
       "WalletAdjustIn": {
         "properties": {

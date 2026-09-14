@@ -8,6 +8,7 @@ import * as cartApi from "@/lib/api/cart";
 import type { CheckoutQuote, InlineAddress, Order } from "@/lib/api/cart";
 import { errorMessage } from "@/lib/api/error-message";
 import { createPaymentOrder } from "@/lib/api/payments";
+import { pingOrderPlaced } from "@/lib/analytics/track";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 import { formatInr } from "@/lib/format";
 import { openRazorpayCheckout, type RazorpayFailureResponse } from "@/lib/payments/razorpay";
@@ -126,6 +127,11 @@ export default function CheckoutPage() {
       fetchCart(); // reflects the now-cleared (COD) or unchanged (prepaid) cart
       if (order.payment_type === "prepaid_full") {
         await initiatePayment(order);
+      } else {
+        // A COD order is CONFIRMED the moment it's placed (no payment
+        // step) — that's the real conversion. A prepaid order isn't one
+        // yet; see initiatePayment's onSuccess for that case instead.
+        pingOrderPlaced();
       }
     } catch (err) {
       setPlaceError(errorMessage(err, "Could not place the order."));
@@ -151,7 +157,10 @@ export default function CheckoutPage() {
         currency: paymentOrder.currency,
         orderReference: order.id,
         contactPhone: loggedIn ? undefined : guestPhone,
-        onSuccess: () => setPaymentStatus("success"),
+        onSuccess: () => {
+          setPaymentStatus("success");
+          pingOrderPlaced(); // the real conversion moment for a prepaid order
+        },
         onFailure: (response: RazorpayFailureResponse) => {
           setPaymentStatus("failed");
           setPaymentError(response.error?.description || "Payment failed.");
