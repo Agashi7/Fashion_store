@@ -1,14 +1,18 @@
-"""Customer identity: OTP login, guest identity, email+password alt login.
+"""Customer identity: OTP login, guest identity, email+password alt login,
+Google Sign-In (F18).
 
 Ref: Master Plan WP03-T12/T13/T14 — OTP-4-min-3-per-10-min rate limiting,
 equivalent tokens from either login path, and guest-phone reuse (IDN-1,
 IDN-3).
 """
 import hashlib
+import json
 import secrets
 from datetime import timedelta
 
 from fastapi import HTTPException, status
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -24,6 +28,8 @@ settings = get_settings()
 
 _OTP_RATE_PREFIX = "otp_rate:"
 _MAX_VERIFY_ATTEMPTS = 5
+_GOOGLE_SIGNUP_PREFIX = "google_signup:"
+_GOOGLE_SIGNUP_TTL_SECONDS = 600  # 10 minutes to type in a phone number
 
 
 def _hash_otp(otp: str, phone: str) -> str:
@@ -149,6 +155,94 @@ def issue_customer_tokens(customer: Customer) -> tuple[str, str]:
     access = create_token(subject=customer.id, audience=TokenAudience.CUSTOMER, token_type=TokenType.ACCESS)
     refresh = create_token(subject=customer.id, audience=TokenAudience.CUSTOMER, token_type=TokenType.REFRESH)
     return access, refresh
+
+
+# --- Google Sign-In (F18) ---------------------------------------------------
+
+
+def _verify_google_id_token(id_token_str: str) -> dict:
+    """Verifies the token's signature, audience and expiry against
+    Google's own published certs (a real network call — no local secret
+    to fake this with, same trust model as Razorpay's payment signature
+    verification)."""
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Google Sign-In is not configured")
+    try:
+        payload = google_id_token.verify_oauth2_token(
+            id_token_str, google_requests.Request(), settings.GOOGLE_CLIENT_ID
+        )
+    except ValueError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired Google sign-in token") from None
+    if not payload.get("email") or not payload.get("email_verified", False):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account has no verified email")
+    return payload
+
+
+def google_login(db: Session, *, id_token_str: str) -> Customer | dict:
+    """An email Google has already verified and that matches an existing
+    customer logs straight in. Otherwise returns a signup-required dict
+    (not a Customer) — `customers.phone` is real, NOT NULL and unique
+    (WhatsApp notifications depend on it), and Google never hands back a
+    phone number, so a brand-new account can't be created from the ID
+    token alone; see `complete_google_signup`."""
+    payload = _verify_google_id_token(id_token_str)
+    email = payload["email"]
+    customer = db.execute(select(Customer).where(Customer.email == email)).scalar_one_or_none()
+    if customer is not None:
+        return customer
+
+    signup_token = secrets.token_urlsafe(32)
+    get_redis().setex(
+        f"{_GOOGLE_SIGNUP_PREFIX}{signup_token}",
+        _GOOGLE_SIGNUP_TTL_SECONDS,
+        json.dumps({"email": email, "name": payload.get("name")}),
+    )
+    return {"signup_token": signup_token, "email": email, "name": payload.get("name")}
+
+
+def complete_google_signup(db: Session, *, signup_token: str, phone: str) -> Customer:
+    """The email/name came from a Google-verified token, not this request,
+    so they're read back from what `google_login` stashed under the
+    (single-use) signup_token rather than trusted from the client here."""
+    r = get_redis()
+    key = f"{_GOOGLE_SIGNUP_PREFIX}{signup_token}"
+    raw = r.get(key)
+    if raw is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "This sign-up has expired. Please try Google Sign-In again."
+        )
+    r.delete(key)
+    data = json.loads(raw)
+    email, name = data["email"], data.get("name")
+
+    # A guest row may already exist for this phone (checkout, WhatsApp
+    # signup) — claim it, same principle as `_get_or_create_customer` for
+    # OTP, rather than fail on the unique constraint or fork a second
+    # identity for the same person.
+    existing_by_phone = db.execute(select(Customer).where(Customer.phone == phone)).scalar_one_or_none()
+    if existing_by_phone is not None:
+        if existing_by_phone.email and existing_by_phone.email != email:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This phone number is already linked to a different account"
+            )
+        existing_by_phone.email = existing_by_phone.email or email
+        existing_by_phone.name = existing_by_phone.name or name
+        existing_by_phone.is_verified = True
+        existing_by_phone.is_guest = False
+        db.commit()
+        db.refresh(existing_by_phone)
+        return existing_by_phone
+
+    if db.execute(select(Customer).where(Customer.email == email)).scalar_one_or_none() is not None:
+        # Raced with another registration for this email between the
+        # /oauth/google call and this one.
+        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+
+    customer = Customer(name=name, email=email, phone=phone, is_guest=False, is_verified=True)
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
 
 
 # --- Address book (Module 2.5) ---------------------------------------------

@@ -787,6 +787,96 @@
         }
       }
     },
+    "/api/v1/customers/oauth/google": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Oauth Google",
+        "operationId": "oauth_google_api_v1_customers_oauth_google_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in, or a signup_token if no account matched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CustomerTokenResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GoogleSignupRequiredOut"
+                    }
+                  ],
+                  "title": "Response Oauth Google Api V1 Customers Oauth Google Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/customers/oauth/google/complete": {
+      "post": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "Oauth Google Complete",
+        "operationId": "oauth_google_complete_api_v1_customers_oauth_google_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleCompleteSignupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTokenResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customers/token/refresh": {
       "post": {
         "tags": [
@@ -8880,6 +8970,91 @@
           "total_responses"
         ],
         "title": "FitFeedbackAggregateOut"
+      },
+      "GoogleCompleteSignupIn": {
+        "properties": {
+          "signup_token": {
+            "type": "string",
+            "title": "Signup Token"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 10,
+            "title": "Phone"
+          },
+          "guest_session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Session Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "signup_token",
+          "phone"
+        ],
+        "title": "GoogleCompleteSignupIn"
+      },
+      "GoogleLoginIn": {
+        "properties": {
+          "id_token": {
+            "type": "string",
+            "title": "Id Token"
+          },
+          "guest_session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Session Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id_token"
+        ],
+        "title": "GoogleLoginIn"
+      },
+      "GoogleSignupRequiredOut": {
+        "properties": {
+          "signup_token": {
+            "type": "string",
+            "title": "Signup Token"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "signup_token",
+          "email"
+        ],
+        "title": "GoogleSignupRequiredOut",
+        "description": "No existing account matches this Google account's email \u2014 the\nfrontend collects a phone number and calls the /complete endpoint with\nthis token rather than resubmitting the ID token (already consumed)."
       },
       "HTTPValidationError": {
         "properties": {

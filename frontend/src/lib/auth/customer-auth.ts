@@ -9,6 +9,7 @@ import { clearTokens, setTokens } from "@/lib/auth/tokens";
 import type { ApiComponents } from "@/lib/api";
 
 type TokenResponse = ApiComponents["schemas"]["CustomerTokenResponse"];
+type GoogleSignupRequired = ApiComponents["schemas"]["GoogleSignupRequiredOut"];
 
 export async function requestOtp(phone: string): Promise<void> {
   await customerApi.post("/customers/otp/request", { phone });
@@ -55,6 +56,46 @@ export async function loginWithEmail(
   });
   setTokens("customer", data.access_token, data.refresh_token);
   return data;
+}
+
+/** F18 — Google Sign-In. The backend can't tell in advance whether the
+ * Google account matches an existing shopper, so this returns a tagged
+ * union: `{ status: "logged_in" }` needs nothing further, while
+ * `{ status: "signup_required" }` means a brand-new customer — Google
+ * never hands back a phone number, and `customers.phone` is a real
+ * NOT NULL/unique column the rest of the app depends on (WhatsApp
+ * notifications), so the caller has to collect one and call
+ * `completeGoogleSignup`. */
+export type GoogleLoginResult =
+  | { status: "logged_in" }
+  | { status: "signup_required"; signupToken: string; email: string; name: string | null };
+
+export async function loginWithGoogle(
+  idToken: string,
+  guestSessionToken?: string | null,
+): Promise<GoogleLoginResult> {
+  const { data } = await customerApi.post<TokenResponse | GoogleSignupRequired>("/customers/oauth/google", {
+    id_token: idToken,
+    guest_session_token: guestSessionToken ?? null,
+  });
+  if ("access_token" in data) {
+    setTokens("customer", data.access_token, data.refresh_token);
+    return { status: "logged_in" };
+  }
+  return { status: "signup_required", signupToken: data.signup_token, email: data.email, name: data.name ?? null };
+}
+
+export async function completeGoogleSignup(
+  signupToken: string,
+  phone: string,
+  guestSessionToken?: string | null,
+): Promise<void> {
+  const { data } = await customerApi.post<TokenResponse>("/customers/oauth/google/complete", {
+    signup_token: signupToken,
+    phone,
+    guest_session_token: guestSessionToken ?? null,
+  });
+  setTokens("customer", data.access_token, data.refresh_token);
 }
 
 export function logoutCustomer(): void {

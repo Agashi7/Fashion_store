@@ -27,6 +27,9 @@ from app.modules.customers.schemas import (
     CustomerTokenResponse,
     EmailLoginIn,
     EmailRegisterIn,
+    GoogleCompleteSignupIn,
+    GoogleLoginIn,
+    GoogleSignupRequiredOut,
     MarketingConsentIn,
     OTPRequestIn,
     OTPVerifyIn,
@@ -65,6 +68,30 @@ def register(payload: EmailRegisterIn, db: Session = Depends(get_db)) -> Custome
 @router.post("/login", response_model=CustomerTokenResponse)
 def login(payload: EmailLoginIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
     customer = service.authenticate_email_password(db, email=payload.email, password=payload.password)
+    cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
+    access, refresh = service.issue_customer_tokens(customer)
+    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+
+
+@router.post(
+    "/oauth/google",
+    response_model=CustomerTokenResponse | GoogleSignupRequiredOut,
+    responses={200: {"description": "Logged in, or a signup_token if no account matched"}},
+)
+def oauth_google(payload: GoogleLoginIn, db: Session = Depends(get_db)) -> CustomerTokenResponse | GoogleSignupRequiredOut:
+    result = service.google_login(db, id_token_str=payload.id_token)
+    if isinstance(result, Customer):
+        cart_service.merge_guest_cart_into_account(
+            db, customer=result, guest_session_token=payload.guest_session_token
+        )
+        access, refresh = service.issue_customer_tokens(result)
+        return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+    return GoogleSignupRequiredOut(**result)
+
+
+@router.post("/oauth/google/complete", response_model=CustomerTokenResponse, status_code=status.HTTP_201_CREATED)
+def oauth_google_complete(payload: GoogleCompleteSignupIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
+    customer = service.complete_google_signup(db, signup_token=payload.signup_token, phone=payload.phone)
     cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
     return CustomerTokenResponse(access_token=access, refresh_token=refresh)

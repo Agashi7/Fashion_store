@@ -32,6 +32,38 @@ class CustomerTokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+# --- Google Sign-In (F18) ---------------------------------------------------
+#
+# Two-step because `customers.phone` is a real NOT NULL/unique column that
+# the rest of the app depends on (WhatsApp order/OTP notifications) — Google
+# never hands back a phone number, so a brand-new signup can't be completed
+# from the ID token alone. An email Google has already verified that
+# matches an existing customer logs straight in; a genuinely new shopper is
+# asked for their phone number first, same as they'd need to give it at
+# checkout anyway.
+
+
+class GoogleLoginIn(BaseModel):
+    id_token: str
+    guest_session_token: str | None = None
+
+
+class GoogleSignupRequiredOut(BaseModel):
+    """No existing account matches this Google account's email — the
+    frontend collects a phone number and calls the /complete endpoint with
+    this token rather than resubmitting the ID token (already consumed)."""
+
+    signup_token: str
+    email: str
+    name: str | None = None
+
+
+class GoogleCompleteSignupIn(BaseModel):
+    signup_token: str
+    phone: str = Field(..., min_length=10, max_length=20)
+    guest_session_token: str | None = None
+
+
 class CustomerRefreshIn(BaseModel):
     refresh_token: str
 

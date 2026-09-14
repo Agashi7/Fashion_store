@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     SMTP_FROM_ADDRESS: str = "orders@example.com"
     SMTP_USE_TLS: bool = True
 
+    # --- OAuth (F18 — Google Sign-In) ---
+    # The OAuth "audience" a Google ID token must have been issued for.
+    # https://console.cloud.google.com/apis/credentials — a Web
+    # application OAuth client ID, not a secret (it's sent to the
+    # browser and embedded in the Google Identity Services widget).
+    GOOGLE_CLIENT_ID: str = ""
+
     # --- Media ---
     CLOUDINARY_CLOUD_NAME: str = ""
     CLOUDINARY_API_KEY: str = ""

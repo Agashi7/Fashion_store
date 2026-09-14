@@ -266,6 +266,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/customers/oauth/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Oauth Google */
+        post: operations["oauth_google_api_v1_customers_oauth_google_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customers/oauth/google/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Oauth Google Complete */
+        post: operations["oauth_google_complete_api_v1_customers_oauth_google_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers/token/refresh": {
         parameters: {
             query?: never;
@@ -2711,6 +2745,36 @@ export interface components {
             /** Total Responses */
             total_responses: number;
         };
+        /** GoogleCompleteSignupIn */
+        GoogleCompleteSignupIn: {
+            /** Signup Token */
+            signup_token: string;
+            /** Phone */
+            phone: string;
+            /** Guest Session Token */
+            guest_session_token?: string | null;
+        };
+        /** GoogleLoginIn */
+        GoogleLoginIn: {
+            /** Id Token */
+            id_token: string;
+            /** Guest Session Token */
+            guest_session_token?: string | null;
+        };
+        /**
+         * GoogleSignupRequiredOut
+         * @description No existing account matches this Google account's email — the
+         *     frontend collects a phone number and calls the /complete endpoint with
+         *     this token rather than resubmitting the ID token (already consumed).
+         */
+        GoogleSignupRequiredOut: {
+            /** Signup Token */
+            signup_token: string;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -4298,6 +4362,72 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_google_api_v1_customers_oauth_google_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleLoginIn"];
+            };
+        };
+        responses: {
+            /** @description Logged in, or a signup_token if no account matched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTokenResponse"] | components["schemas"]["GoogleSignupRequiredOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_google_complete_api_v1_customers_oauth_google_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleCompleteSignupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

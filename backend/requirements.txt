@@ -16,6 +16,12 @@ cryptography==43.0.1
 python-multipart==0.0.12
 httpx==0.27.2
 cloudinary==1.41.0
+# F18 — verifies Google Sign-In ID tokens server-side (google.oauth2.id_token).
+# google-auth's default HTTP transport is built on `requests`, not the
+# `httpx` already used elsewhere in this app — a separate small dependency
+# rather than a custom transport just to avoid one extra package.
+google-auth==2.58.0
+requests==2.32.3
 sentry-sdk[fastapi]==2.15.0
 python-json-logger==2.0.7
 weasyprint==62.3

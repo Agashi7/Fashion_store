@@ -1012,6 +1012,76 @@ npm run generate:api-types
   production build, and the full backend test suite (302 tests) all
   pass.
 
+## Architecture notes (Phase F18 — Login Page Redesign + Google Sign-In)
+
+- **Design source**: not a Figma file — the user pasted a screenshot of a
+  two-panel "fash.co"-style login page (serif heading, bordered inputs,
+  a full-bleed photography panel on the right with a headline) and asked
+  for the same layout adapted to this app's real auth. The visual
+  structure carried over; the form itself didn't — see below.
+- **OTP-first, not email+password.** The user explicitly asked to trim
+  this redesign to OTP only, dropping the existing email/password
+  login/register UI from this page (the backend endpoints
+  (`/customers/register`, `/customers/login`) and their
+  `lib/auth/customer-auth.ts` wrappers are untouched and still real — just
+  not surfaced here). `LoginForm.tsx` now has three modes:
+  `otp-phone` → `otp-verify`, plus `google-phone` for finishing a new
+  Google signup (below).
+- **The right-hand photo panel is real store content, never a stock
+  photo.** `login/page.tsx` is a Server Component that fetches the
+  active promotional banner the home page hero itself uses
+  (`listActiveBanners()`) for the image and headline; with no active
+  banner it falls back to the newest product's own photo, and with
+  neither, a plain colour panel — no fabricated "brand" photography.
+  `.full-bleed` (globals.css) is reused so the panel reaches the
+  viewport edge inside the shop layout's normally-centered `main`, and
+  the panel is hidden below `lg` rather than squeezed onto phone widths.
+- **Google Sign-In — added for real, not faked.** The user asked for
+  this explicitly. `google-auth`'s `id_token.verify_oauth2_token`
+  verifies the ID token's signature/audience/expiry against Google's own
+  certs server-side (`customers/service.py::_verify_google_id_token`) —
+  the same trust model as Razorpay's payment-signature verification, not
+  a client-trusted claim. `GOOGLE_CLIENT_ID` (backend) /
+  `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (frontend) are new, blank-by-default env
+  vars (see both `.env.example` files); with no real OAuth client
+  configured, `GoogleSignInButton` renders nothing and the login page's
+  "or" divider is hidden with it, rather than showing a button that can
+  only fail.
+- **Why Google login is two steps, not one.** `customers.phone` is a
+  real `NOT NULL UNIQUE` column the rest of the app depends on (WhatsApp
+  order/OTP notifications) and Google never hands back a phone number.
+  `POST /customers/oauth/google` logs straight in when the verified
+  email matches an existing customer; otherwise it returns a
+  short-lived `signup_token` (stashed server-side in Redis, 10 min TTL,
+  single-use) instead of trusting a client-resubmitted email, and
+  `POST /customers/oauth/google/complete` takes that token plus a phone
+  number to actually create the account — claiming an existing guest row
+  for that phone (checkout, WhatsApp signup) the same way OTP
+  verification already does, rather than forking a second identity for
+  the same person. Both endpoints run the existing guest-cart-merge step
+  on success, same as the OTP and email paths.
+- **Honestly dropped, not faked**: the original screenshot's Apple
+  Sign-In button and "Forgot Password?" link — no Apple OAuth and no
+  password-reset flow exist anywhere in this backend, and neither was
+  built this phase (out of scope of what was asked).
+- **Verified against a live backend, not just typechecked**: real OTP
+  login end-to-end (phone → WhatsApp-queued code, read back from the
+  Celery broker in this credential-less environment, same technique
+  prior phases used → verified → redirected to `/account` with a real
+  token in `localStorage`); Google login for an existing account,
+  intercepting only the unreachable-from-this-sandbox
+  `accounts.google.com` script and the two oauth endpoints (the backend
+  side of the exact same code path is covered for real by 10 new pytest
+  tests that mock only Google's own verification call, same principle
+  as the avatar tests mocking Cloudinary) — confirmed it logs straight
+  in with no phone step; Google login for a brand-new email, confirmed
+  the phone-completion screen appears with the verified email shown, and
+  that submitting it calls `/oauth/google/complete` with the right
+  `signup_token`/phone and lands on `/account`. `tsc --noEmit`,
+  `eslint`, a clean production build (`/login` still correctly dynamic,
+  not prerendered), and the full backend test suite (312 tests, 10 new)
+  all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1328,3 +1398,32 @@ npm run generate:api-types
       session. Desktop and phone, zero horizontal overflow. `tsc
       --noEmit`, `eslint`, a clean production build, and the full
       302-test backend suite all pass.
+- [x] **F18 — Login Page Redesign + Google Sign-In**: a pasted
+      screenshot of a two-panel design (form on the left, full-bleed
+      photography on the right), adapted to this app's real auth rather
+      than copied as-is. Trimmed to OTP-only at the user's request (the
+      existing email/password endpoints are untouched, just not shown
+      on this page), and real Google Sign-In added at the user's
+      request — `google-auth` verifies the ID token against Google's own
+      certs server-side, the same trust model as Razorpay's payment
+      signatures. Since `customers.phone` is real `NOT NULL UNIQUE` and
+      Google never returns one, sign-in for an existing (email-matched)
+      account is one step; a brand-new Google account is two — a
+      single-use, 10-minute `signup_token` (Redis) carries the
+      Google-verified email/name to a phone-completion step, which
+      claims a matching existing guest row instead of forking a second
+      identity, same principle as OTP's own guest-claiming. The photo
+      panel is real store content (the home page's own active banner,
+      or a real new-arrival photo, never a stock photo), and the
+      design's Apple button and "Forgot Password?" link were dropped
+      honestly — no Apple OAuth or password-reset flow exists in this
+      backend, and neither was built this phase. With no real Google
+      OAuth client configured, the button and its divider render
+      nothing rather than something that can only fail. Covered by 10
+      new backend tests (312 total); verified live end-to-end against a
+      real running backend — OTP login (code read back from the Celery
+      broker queue), Google login for an existing account (no phone
+      step), and Google signup for a new one (phone-completion screen,
+      correct `signup_token`, redirect to `/account` with a real
+      token). `tsc --noEmit`, `eslint`, and a clean production build
+      (`/login` still correctly dynamic) all pass.
