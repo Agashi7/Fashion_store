@@ -1140,6 +1140,41 @@ npm run generate:api-types
   live; the 6th submission from the same email in an hour got a real
   429. Desktop and phone widths, zero horizontal overflow. `tsc
   --noEmit`, `eslint`, and a clean production build all pass.
+- **Follow-up — the map and banner, added for real.** Asked where they
+  went; the user chose to build both rather than leave them dropped.
+  - **Map**: a genuine Google Maps Embed API iframe (`place` mode —
+    Google geocodes the address live server-side on Google's end, no
+    lat/lng to store or keep in sync). Needed a real address to point
+    it at, which `StoreSettings` didn't have a structured field for
+    (only free CMS text) — added `store_address` (migration
+    `2fa5b236d5f9`), settable from the existing admin Store Settings
+    screen. The full `/settings` row is Owner-only (it also carries GST
+    and masked bank details), so the map/Contact page instead read a
+    new narrow public endpoint, `GET /settings/public`
+    (`StoreContactPublicOut`: just `business_name` + `store_address`) —
+    same "public subset vs admin-only full row" split this app already
+    uses for `CmsPagePublicOut`/`CmsPageAdminOut`. `StoreMapEmbed`
+    renders nothing without both a real address on file and
+    `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY` configured (Maps Embed keys
+    are designed to be public, restricted by HTTP referrer in Google
+    Cloud Console — same trust model as F18's OAuth client ID).
+  - **Banner**: not the reference design's generic "gadget technology"
+    upsell copy — that's still dropped, nothing real behind it. Instead
+    the page's bottom strip reuses this store's own real active
+    promotion (`listActiveBanners()`, the exact same data the home page
+    hero and F18's login photo panel already show), linking to the
+    banner's real `link_url`. No active banner means no strip, same
+    honest-fallback pattern as everything else on this page.
+  - 4 new backend tests (322 total): `store_address` defaults to
+    `None`, round-trips through `update_settings`, and the public
+    endpoint both omits every sensitive field and reflects a saved
+    address.
+  - Verified live: with a real key + a real saved address, the map
+    iframe's `src` carries the correct key and correctly URL-encoded
+    address; the promo strip shows the real seeded banner's title and
+    links to its real `link_url`; the admin Settings page's new "Store
+    address" field loads, saves, and round-trips through the public
+    endpoint. Desktop and phone, zero horizontal overflow.
 
 ## Phase status
 
@@ -1514,4 +1549,19 @@ npm run generate:api-types
       landing in the staff inbox with an unread badge, mark-read clearing
       it, and the 6th same-email submission in an hour getting a real
       429. Desktop and phone, zero horizontal overflow. `tsc --noEmit`,
-      `eslint`, and a clean production build all pass.
+      `eslint`, and a clean production build all pass. **Follow-up**:
+      asked to build the map and banner for real instead of leaving them
+      dropped. Map: a real Google Maps Embed API iframe against a new
+      `store_address` setting (migration `2fa5b236d5f9`, editable from
+      admin Store Settings), read through a new narrow public endpoint
+      (`GET /settings/public` — the full row is Owner-only) so the
+      sensitive fields on `StoreSettings` never reach the storefront;
+      renders nothing without both a real address on file and a
+      configured `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY`. Banner: the
+      generic upsell copy stayed dropped, but the page now shows this
+      store's own real active promotion (the same `listActiveBanners()`
+      data the home page hero and login page already use), not fake
+      content. 4 new backend tests (322 total); verified live — the map
+      iframe's URL carries the correct key/address, the banner strip
+      shows the real seeded promotion and its real link, and the admin
+      settings field round-trips through the public endpoint.

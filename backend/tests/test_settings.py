@@ -41,3 +41,28 @@ def test_seeded_pincode_is_serviceable(db_session):
     result = service.check_serviceability(db_session, "628501")
     assert result.serviceable is True
     assert result.cod_enabled is True
+
+
+def test_store_address_defaults_to_none(db_session):
+    row = service.get_or_create_settings(db_session)
+    assert row.store_address is None
+
+
+def test_store_address_roundtrips_via_update(db_session):
+    row = service.update_settings(
+        db_session, StoreSettingsUpdateIn(store_address="12 Weavers Street, Kovilpatti, Tamil Nadu 628501")
+    )
+    assert row.store_address == "12 Weavers Street, Kovilpatti, Tamil Nadu 628501"
+
+
+def test_public_settings_endpoint_omits_sensitive_fields(client):
+    resp = client.get("/api/v1/settings/public")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body.keys()) == {"business_name", "store_address"}
+
+
+def test_public_settings_endpoint_reflects_saved_address(client, db_session):
+    service.update_settings(db_session, StoreSettingsUpdateIn(store_address="123 Test Street"))
+    resp = client.get("/api/v1/settings/public")
+    assert resp.json()["store_address"] == "123 Test Street"

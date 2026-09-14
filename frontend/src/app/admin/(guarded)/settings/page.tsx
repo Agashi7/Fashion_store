@@ -44,6 +44,7 @@ export default function StoreSettingsPage() {
         business_name: form.business_name,
         gst_number: form.gst_number,
         home_state: form.home_state,
+        store_address: form.store_address,
         cancellation_cutoff_status: form.cancellation_cutoff_status,
         cod_max_order_value: form.cod_max_order_value,
         cod_token_advance_enabled: form.cod_token_advance_enabled,
@@ -82,6 +83,17 @@ export default function StoreSettingsPage() {
           <label className="flex flex-col gap-1.5 text-sm text-ink">
             Home state
             <input value={form.home_state} onChange={(e) => setForm({ ...form, home_state: e.target.value })} className="rounded-md border border-line bg-surface px-3 py-2" />
+          </label>
+          {/* F19 — the storefront Contact page's address text and the
+              query for its real Google Maps embed both read this. */}
+          <label className="col-span-2 flex flex-col gap-1.5 text-sm text-ink">
+            Store address (shown on the Contact page + its map)
+            <input
+              value={form.store_address ?? ""}
+              onChange={(e) => setForm({ ...form, store_address: e.target.value || null })}
+              placeholder="e.g. 12 Weavers Street, Kovilpatti, Tamil Nadu 628501"
+              className="rounded-md border border-line bg-surface px-3 py-2"
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-ink">
             Default GST rate (%)

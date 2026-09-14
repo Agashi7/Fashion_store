@@ -21,6 +21,7 @@ class StoreSettingsUpdateIn(BaseModel):
     business_name: str | None = None
     gst_number: str | None = None
     home_state: str | None = None
+    store_address: str | None = None
     bank_details: BankDetailsIn | None = None
     cancellation_cutoff_status: str | None = None
     cod_max_order_value: float | None = None
@@ -37,6 +38,7 @@ class StoreSettingsOut(BaseModel):
     business_name: str
     gst_number: str | None
     home_state: str
+    store_address: str | None
     bank_details: BankDetailsMaskedOut | None = None
     cancellation_cutoff_status: str
     cod_max_order_value: float | None
@@ -46,6 +48,16 @@ class StoreSettingsOut(BaseModel):
     return_window_days: int
     default_tax_rate_percent: float
     updated_at: datetime
+
+
+class StoreContactPublicOut(BaseModel):
+    """The safe-to-publish subset of StoreSettings (F19) — the full row
+    (`StoreSettingsOut`) stays Owner-only because it also carries GST and
+    masked bank details; this is everything the storefront's own Contact
+    page and its Google Maps embed need, nothing more."""
+
+    business_name: str
+    store_address: str | None
 
 
 class ServiceablePincodeIn(BaseModel):

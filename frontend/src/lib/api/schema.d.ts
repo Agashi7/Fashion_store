@@ -22,6 +22,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/public": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Public Store Contact
+         * @description F19 — the Contact page's address text and its Google Maps embed
+         *     both read this rather than the Owner-only `/settings` (which also
+         *     carries GST and masked bank details).
+         */
+        get: operations["get_public_store_contact_api_v1_settings_public_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/pincodes": {
         parameters: {
             query?: never;
@@ -3692,6 +3714,19 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * StoreContactPublicOut
+         * @description The safe-to-publish subset of StoreSettings (F19) — the full row
+         *     (`StoreSettingsOut`) stays Owner-only because it also carries GST and
+         *     masked bank details; this is everything the storefront's own Contact
+         *     page and its Google Maps embed need, nothing more.
+         */
+        StoreContactPublicOut: {
+            /** Business Name */
+            business_name: string;
+            /** Store Address */
+            store_address: string | null;
+        };
         /** StoreSettingsOut */
         StoreSettingsOut: {
             /** Business Name */
@@ -3700,6 +3735,8 @@ export interface components {
             gst_number: string | null;
             /** Home State */
             home_state: string;
+            /** Store Address */
+            store_address: string | null;
             bank_details?: components["schemas"]["BankDetailsMaskedOut"] | null;
             /** Cancellation Cutoff Status */
             cancellation_cutoff_status: string;
@@ -3729,6 +3766,8 @@ export interface components {
             gst_number?: string | null;
             /** Home State */
             home_state?: string | null;
+            /** Store Address */
+            store_address?: string | null;
             bank_details?: components["schemas"]["BankDetailsIn"] | null;
             /** Cancellation Cutoff Status */
             cancellation_cutoff_status?: string | null;
@@ -3979,6 +4018,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_store_contact_api_v1_settings_public_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreContactPublicOut"];
                 };
             };
         };

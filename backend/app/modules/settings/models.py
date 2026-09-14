@@ -21,6 +21,10 @@ class StoreSettings(UpdatedAtMixin, Base):
     business_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     gst_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     home_state: Mapped[str] = mapped_column(String(100), nullable=False, default="Tamil Nadu")
+    # F19 — the storefront Contact page's real address, both displayed
+    # there and used as the query for a real Google Maps embed. Optional:
+    # None means neither renders, rather than a placeholder address.
+    store_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # Encrypted JSON blob (account_holder_name, account_number, ifsc_code,
     # bank_name) — see app.core.encryption and Open Question #4. Never

@@ -13,6 +13,7 @@ from app.modules.settings.schemas import (
     ServiceablePincodeIn,
     ServiceablePincodeOut,
     ServiceablePincodeUpdateIn,
+    StoreContactPublicOut,
     StoreSettingsOut,
     StoreSettingsUpdateIn,
 )
@@ -26,6 +27,7 @@ def _to_out(settings_row) -> StoreSettingsOut:
         business_name=settings_row.business_name,
         gst_number=settings_row.gst_number,
         home_state=settings_row.home_state,
+        store_address=settings_row.store_address,
         bank_details=service.masked_bank_details(settings_row),
         cancellation_cutoff_status=settings_row.cancellation_cutoff_status,
         cod_max_order_value=settings_row.cod_max_order_value,
@@ -41,6 +43,15 @@ def _to_out(settings_row) -> StoreSettingsOut:
 @router.get("/settings", response_model=StoreSettingsOut, dependencies=[Depends(require_owner)])
 def get_settings(db=Depends(get_db)) -> StoreSettingsOut:
     return _to_out(service.get_or_create_settings(db))
+
+
+@router.get("/settings/public", response_model=StoreContactPublicOut)
+def get_public_store_contact(db=Depends(get_db)) -> StoreContactPublicOut:
+    """F19 — the Contact page's address text and its Google Maps embed
+    both read this rather than the Owner-only `/settings` (which also
+    carries GST and masked bank details)."""
+    settings_row = service.get_or_create_settings(db)
+    return StoreContactPublicOut(business_name=settings_row.business_name, store_address=settings_row.store_address)
 
 
 @router.put("/settings", response_model=StoreSettingsOut)

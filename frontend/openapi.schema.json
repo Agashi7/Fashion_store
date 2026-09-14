@@ -75,6 +75,28 @@
         ]
       }
     },
+    "/api/v1/settings/public": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Public Store Contact",
+        "description": "F19 \u2014 the Contact page's address text and its Google Maps embed\nboth read this rather than the Owner-only `/settings` (which also\ncarries GST and masked bank details).",
+        "operationId": "get_public_store_contact_api_v1_settings_public_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreContactPublicOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/pincodes": {
       "get": {
         "tags": [
@@ -11927,6 +11949,32 @@
         ],
         "title": "StockValidationOut"
       },
+      "StoreContactPublicOut": {
+        "properties": {
+          "business_name": {
+            "type": "string",
+            "title": "Business Name"
+          },
+          "store_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "business_name",
+          "store_address"
+        ],
+        "title": "StoreContactPublicOut",
+        "description": "The safe-to-publish subset of StoreSettings (F19) \u2014 the full row\n(`StoreSettingsOut`) stays Owner-only because it also carries GST and\nmasked bank details; this is everything the storefront's own Contact\npage and its Google Maps embed need, nothing more."
+      },
       "StoreSettingsOut": {
         "properties": {
           "business_name": {
@@ -11947,6 +11995,17 @@
           "home_state": {
             "type": "string",
             "title": "Home State"
+          },
+          "store_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Address"
           },
           "bank_details": {
             "anyOf": [
@@ -12004,6 +12063,7 @@
           "business_name",
           "gst_number",
           "home_state",
+          "store_address",
           "cancellation_cutoff_status",
           "cod_max_order_value",
           "cod_token_advance_enabled",
@@ -12049,6 +12109,17 @@
               }
             ],
             "title": "Home State"
+          },
+          "store_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Address"
           },
           "bank_details": {
             "anyOf": [
