@@ -89,9 +89,14 @@ export default function ContentPage() {
     <div className="flex max-w-2xl flex-col gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold text-ink">Banners</h1>
-        <Link href="/admin/content/pages" className="text-sm text-accent underline">
-          Policy pages →
-        </Link>
+        <div className="flex items-center gap-4">
+          <Link href="/admin/content/pages" className="text-sm text-accent underline">
+            Policy pages →
+          </Link>
+          <Link href="/admin/content/messages" className="text-sm text-accent underline">
+            Contact messages →
+          </Link>
+        </div>
       </div>
 
       {error && <p className="text-sm text-danger">{error}</p>}

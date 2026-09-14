@@ -26,6 +26,9 @@ from app.modules.cms.schemas import (
     CmsPageCreateIn,
     CmsPagePublicOut,
     CmsPageUpdateIn,
+    ContactMessageIn,
+    ContactMessageOut,
+    ContactMessageUpdateIn,
 )
 from app.modules.staff.models import Staff
 
@@ -124,3 +127,42 @@ def admin_update_page(
 @router.get("/pages/{slug}", response_model=CmsPagePublicOut)
 def get_page(slug: str, db: Session = Depends(get_db), lang: Language = Query(default="en")) -> CmsPagePublicOut:
     return service.get_public_page(db, slug, lang)
+
+
+# --- Contact Us submissions (F19) -------------------------------------------
+
+
+@router.post("/contact", response_model=ContactMessageOut, status_code=status.HTTP_201_CREATED)
+def submit_contact_message(payload: ContactMessageIn, db: Session = Depends(get_db)) -> ContactMessageOut:
+    return service.submit_contact_message(db, payload)
+
+
+@router.get("/contact/admin", response_model=list[ContactMessageOut], dependencies=[Depends(require_any_staff)])
+def admin_list_contact_messages(db: Session = Depends(get_db)) -> list[ContactMessageOut]:
+    return service.list_contact_messages_admin(db)
+
+
+@router.patch("/contact/admin/{message_id}", response_model=ContactMessageOut)
+def admin_update_contact_message(
+    message_id: str,
+    payload: ContactMessageUpdateIn,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> ContactMessageOut:
+    contact_message = service.set_contact_message_read(db, message_id, payload.is_read)
+    record_audit(
+        db, staff=acting_staff, action="contact_message.mark_read", entity_type="contact_message",
+        entity_id=contact_message.id, after={"is_read": contact_message.is_read},
+    )
+    db.commit()
+    return contact_message
+
+
+@router.delete("/contact/admin/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+def admin_delete_contact_message(
+    message_id: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
+) -> None:
+    service.get_contact_message_or_404(db, message_id)  # 404 before the audit row would reference a deleted id
+    record_audit(db, staff=acting_staff, action="contact_message.delete", entity_type="contact_message", entity_id=message_id)
+    service.delete_contact_message(db, message_id)
+    db.commit()

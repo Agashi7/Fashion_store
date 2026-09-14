@@ -14,7 +14,7 @@ from sqlalchemy import Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.db.mixins import UpdatedAtMixin, UUIDPKMixin
+from app.db.mixins import TimestampMixin, UpdatedAtMixin, UUIDPKMixin
 
 
 class Banner(UUIDPKMixin, Base):
@@ -45,3 +45,19 @@ class CmsPage(UUIDPKMixin, UpdatedAtMixin, Base):
     title_ta: Mapped[str | None] = mapped_column(String(200), nullable=True)
     content_en: Mapped[str] = mapped_column(Text, nullable=False)
     content_ta: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ContactMessage(UUIDPKMixin, TimestampMixin, Base):
+    """F19 — the storefront's real Contact Us submission form. A plain
+    inbox row, not routed anywhere automatically (no email/WhatsApp
+    provider is wired to it) — staff read these from the admin Content
+    section (`GET/PATCH/DELETE /contact/admin`), same "day-to-day content
+    upkeep" access level as banners and policy pages."""
+
+    __tablename__ = "contact_messages"
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

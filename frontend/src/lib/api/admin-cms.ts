@@ -10,6 +10,7 @@ export type BannerUpdateInput = ApiComponents["schemas"]["BannerUpdateIn"];
 export type CmsPage = ApiComponents["schemas"]["CmsPageAdminOut"];
 export type CmsPageCreateInput = ApiComponents["schemas"]["CmsPageCreateIn"];
 export type CmsPageUpdateInput = ApiComponents["schemas"]["CmsPageUpdateIn"];
+export type ContactMessage = ApiComponents["schemas"]["ContactMessageOut"];
 
 // --- Banners ---
 
@@ -50,4 +51,22 @@ export async function createPage(input: CmsPageCreateInput): Promise<CmsPage> {
 export async function updatePage(slug: string, input: CmsPageUpdateInput): Promise<CmsPage> {
   const { data } = await staffApi.patch<CmsPage>(`/pages/admin/${slug}`, input);
   return data;
+}
+
+// --- Contact Us submissions (F19) ---
+// Same access level as banners/pages above — day-to-day content upkeep,
+// not a financial action, so `require_any_staff` rather than Owner-only.
+
+export async function listContactMessagesAdmin(): Promise<ContactMessage[]> {
+  const { data } = await staffApi.get<ContactMessage[]>("/contact/admin");
+  return data;
+}
+
+export async function setContactMessageRead(messageId: string, isRead: boolean): Promise<ContactMessage> {
+  const { data } = await staffApi.patch<ContactMessage>(`/contact/admin/${messageId}`, { is_read: isRead });
+  return data;
+}
+
+export async function deleteContactMessage(messageId: string): Promise<void> {
+  await staffApi.delete(`/contact/admin/${messageId}`);
 }

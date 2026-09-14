@@ -123,7 +123,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
             <FooterLink href="/account/orders">Track Your Order</FooterLink>
             <FooterLink href="/pages/return-policy">Returns &amp; Exchanges</FooterLink>
             <FooterLink href="/pages/shipping-policy">Shipping Policy</FooterLink>
-            <FooterLink href="/pages/contact-us">Contact Us</FooterLink>
+            <FooterLink href="/contact">Contact Us</FooterLink>
           </FooterColumn>
           <FooterColumn title="Company">
             <FooterLink href="/pages/about-us">Our Story</FooterLink>

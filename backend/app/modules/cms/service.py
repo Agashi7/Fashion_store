@@ -1,4 +1,5 @@
-"""Content & Marketing (Storefront) — Reconciled Spec Module 7.1/7.2.
+"""Content & Marketing (Storefront) — Reconciled Spec Module 7.1/7.2,
+plus the Contact Us submission form (F19).
 
 Ref: Master Plan WP17.
 """
@@ -7,14 +8,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.i18n import Language
+from app.core.redis import get_redis
 from app.core.time import utcnow
-from app.modules.cms.models import Banner, CmsPage
+from app.modules.cms.models import Banner, CmsPage, ContactMessage
 from app.modules.cms.schemas import (
     BannerCreateIn,
     BannerUpdateIn,
     CmsPageCreateIn,
     CmsPagePublicOut,
     CmsPageUpdateIn,
+    ContactMessageIn,
 )
 
 # --- Banners (Module 7.1 / 12.2) --------------------------------------------
@@ -119,3 +122,60 @@ def update_page(db: Session, slug: str, payload: CmsPageUpdateIn) -> CmsPage:
     db.commit()
     db.refresh(page)
     return page
+
+
+# --- Contact Us submissions (F19) -------------------------------------------
+
+_CONTACT_RATE_PREFIX = "contact_rate:"
+_CONTACT_MAX_PER_EMAIL_PER_WINDOW = 5
+_CONTACT_RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
+
+
+def _check_and_bump_contact_rate_limit(email: str) -> None:
+    """Same shape as OTP's own per-phone rate limit (customers/service.py)
+    — a public, unauthenticated write endpoint needs *some* abuse guard,
+    and this app already has the Redis primitive for exactly this."""
+    r = get_redis()
+    key = f"{_CONTACT_RATE_PREFIX}{email.lower()}"
+    count = r.incr(key)
+    if count == 1:
+        r.expire(key, _CONTACT_RATE_LIMIT_WINDOW_SECONDS)
+    if count > _CONTACT_MAX_PER_EMAIL_PER_WINDOW:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "Too many messages sent. Please try again later."
+        )
+
+
+def submit_contact_message(db: Session, payload: ContactMessageIn) -> ContactMessage:
+    _check_and_bump_contact_rate_limit(payload.email)
+    contact_message = ContactMessage(**payload.model_dump())
+    db.add(contact_message)
+    db.commit()
+    db.refresh(contact_message)
+    return contact_message
+
+
+def list_contact_messages_admin(db: Session) -> list[ContactMessage]:
+    stmt = select(ContactMessage).order_by(ContactMessage.created_at.desc())
+    return list(db.execute(stmt).scalars().all())
+
+
+def get_contact_message_or_404(db: Session, message_id: str) -> ContactMessage:
+    contact_message = db.get(ContactMessage, message_id)
+    if contact_message is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
+    return contact_message
+
+
+def set_contact_message_read(db: Session, message_id: str, is_read: bool) -> ContactMessage:
+    contact_message = get_contact_message_or_404(db, message_id)
+    contact_message.is_read = is_read
+    db.commit()
+    db.refresh(contact_message)
+    return contact_message
+
+
+def delete_contact_message(db: Session, message_id: str) -> None:
+    contact_message = get_contact_message_or_404(db, message_id)
+    db.delete(contact_message)
+    db.commit()

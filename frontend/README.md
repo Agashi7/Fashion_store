@@ -1095,6 +1095,52 @@ npm run generate:api-types
   not prerendered), and the full backend test suite (312 tests, 10 new)
   all pass.
 
+## Architecture notes (Phase F19 — Contact Us Page)
+
+- **Design source**: the E-Shop Figma file's own "Contact" page (same
+  file reused since F15), the last of its "Preview" canvas pages this
+  project hadn't touched — checked against real backend capability
+  before building rather than copied wholesale.
+- **What the design had that this backend has nothing behind, dropped
+  rather than faked**: an embedded Google Map (no Maps API integration
+  or geocoded store address exists anywhere in this app) and a generic
+  marketing upsell banner (stock e-shop copy, nothing real behind it).
+- **The message form is a real, working feature, not decoration.** The
+  page always had a "Contact Us" CMS entry, but — like every other
+  policy page — it was static text with no way to actually send
+  anything. New this phase: `ContactMessage` (migration `bfa7d8ccceda`),
+  `POST /contact` (public, rate-limited 5/email/hour via the same Redis
+  primitive OTP's own rate limit uses — a public unauthenticated write
+  needs *some* abuse guard), and a staff inbox
+  (`GET/PATCH/DELETE /contact/admin`, `require_any_staff` — day-to-day
+  content upkeep, same access level as banners and policy pages) at
+  `/admin/content/messages`, cross-linked from the existing Banners/
+  Policy pages admin screens. Mark-read is audit-logged like every other
+  admin mutation in this module. Covered by 6 new backend tests (318
+  total).
+- **The sidebar's address/phone/hours are real admin-authored content,
+  never invented.** `StoreSettings` has no structured public-contact
+  fields (no `support_email`/`support_phone` columns), so rather than
+  add several new settings just for this, the page renders whatever the
+  store has actually published on the `contact-us` CMS page (exactly
+  the free text `/pages/contact-us` has always shown) — when nothing's
+  been published yet, the card shows only the generic invitation to
+  reach out, not a placeholder address.
+- **Dedicated route, not the generic policy-page viewer.** Moved from
+  being reachable only via `/pages/contact-us` to a real `/contact`
+  page (Server Component `getPublicPage("contact-us")` for the sidebar
+  + client `ContactForm`); the footer's "Contact Us" link now points
+  there. `/pages/contact-us` still resolves (nothing deleted, `CmsPage`
+  itself is untouched), just no longer linked from anywhere.
+- **Verified against a live backend**: the sidebar correctly shows
+  nothing extra with no `contact-us` page seeded, then the real
+  seeded address/phone/hours text once one exists; a real submission
+  went through, got a real DB row, and appeared in the staff inbox
+  with an unread badge and highlight; marking it read cleared both
+  live; the 6th submission from the same email in an hour got a real
+  429. Desktop and phone widths, zero horizontal overflow. `tsc
+  --noEmit`, `eslint`, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1447,3 +1493,25 @@ npm run generate:api-types
       closely, with a small "Kovilpatti Silks" wordmark linking home as
       the one way back. Verified live: zero header/footer on `/login` at
       desktop and phone widths, unchanged elsewhere.
+- [x] **F19 — Contact Us Page**: the E-Shop Figma file's "Contact" page
+      (last untouched page on its Preview canvas), checked against real
+      backend capability first. The form is a real, working feature —
+      `ContactMessage` + `POST /contact` (public, rate-limited 5/email/
+      hour, same Redis primitive as OTP's own rate limit) + a staff
+      inbox at `/admin/content/messages` (`require_any_staff`, mark-read
+      audit-logged, same access level as banners/pages) — not decoration
+      on a page that used to be static text with no way to actually send
+      anything. Dropped honestly: the design's embedded Google Map (no
+      Maps integration or geocoded address exists in this app) and its
+      generic marketing upsell banner. The sidebar's address/phone/hours
+      are whatever the store has actually published on the `contact-us`
+      CMS page — no new structured settings fields invented for it, and
+      no placeholder shown when nothing's been published yet. Moved from
+      being reachable only via the generic `/pages/contact-us` viewer to
+      a dedicated `/contact` route; footer link updated. Covered by 6 new
+      backend tests (318 total); verified live — sidebar correctly empty
+      then correctly showing real seeded content, a real submission
+      landing in the staff inbox with an unread badge, mark-read clearing
+      it, and the 6th same-email submission in an hour getting a real
+      429. Desktop and phone, zero horizontal overflow. `tsc --noEmit`,
+      `eslint`, and a clean production build all pass.

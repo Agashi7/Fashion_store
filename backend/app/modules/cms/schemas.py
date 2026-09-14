@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class BannerCreateIn(BaseModel):
@@ -72,3 +72,29 @@ class CmsPagePublicOut(BaseModel):
     title: str
     content: str
     updated_at: datetime
+
+
+# --- Contact Us submissions (F19) -------------------------------------------
+
+
+class ContactMessageIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    email: EmailStr
+    phone: str | None = Field(default=None, max_length=20)
+    message: str = Field(..., min_length=1, max_length=5000)
+
+
+class ContactMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    email: str
+    phone: str | None
+    message: str
+    is_read: bool
+    created_at: datetime
+
+
+class ContactMessageUpdateIn(BaseModel):
+    is_read: bool
