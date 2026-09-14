@@ -143,6 +143,13 @@ def merge_guest_cart_into_account(db: Session, *, customer: Customer, guest_sess
     db.commit()
 
 
+def _primary_image_url(product: Product) -> str | None:
+    for image in product.images:
+        if image.is_primary:
+            return image.url
+    return None
+
+
 def _item_out(item: CartItem, variant: ProductVariant, product: Product) -> CartItemOut:
     in_stock_qty = max(variant.stock_qty, 0)
     warning = None
@@ -165,6 +172,7 @@ def _item_out(item: CartItem, variant: ProductVariant, product: Product) -> Cart
         line_total=float(variant.price) * item.quantity,
         available_stock=in_stock_qty,
         stock_warning=warning,
+        image_url=_primary_image_url(product),
     )
 
 

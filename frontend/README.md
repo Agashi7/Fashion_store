@@ -899,6 +899,75 @@ npm run generate:api-types
   zero console errors. `tsc --noEmit`, `eslint`, a clean production
   build, and the full backend test suite (298 tests) all pass.
 
+## Architecture notes (Phase F16 — Cart & Checkout Design Implementation)
+
+- **The approved E-Shop cart/checkout pages** — same file as F15's PLP,
+  so the same visual system — restyled onto the real cart and checkout
+  contracts (`GET /cart`, `/cart/checkout/quote`, `POST /orders`)
+  rather than the design's fields and flow being adopted wholesale.
+- **Cart**: table layout, real per-line thumbnail, coupon box, subtotal,
+  stock warnings. `CartItemOut` had no image field at all — this phase
+  adds `image_url` (small, honest backend addition, same shape as F15's
+  `default_variant_id`), computed the same way `products/service.py`
+  already picks a primary image. Dropped: the design's "share" icon (no
+  such feature exists), the "Update Cart" button (the quantity steppers
+  already save on every click — a submit button beside always-live state
+  is a dead affordance), and trust-badge copy that isn't a fact about
+  this store.
+- **Checkout: the design's 3-step wizard (Information → Shipping →
+  Payment) does not exist here** — there is no backend concept of
+  separate steps, no email collected at checkout, no country field
+  (India-only), and no order-notes field anywhere in the schema.
+  Collapsed to the real single flow instead: address → quote → payment
+  method → place order, restyled into the design's card/sidebar
+  language rather than its stepper.
+- **A real functional gap, found while reading the code rather than
+  from the design**: `/account/addresses` already has a full saved
+  address book, and the checkout API already accepts `address_id` as an
+  alternative to an inline address (`CheckoutQuoteIn`/`PlaceOrderIn`
+  both had it) — the checkout page simply never surfaced either. Every
+  checkout, even a returning logged-in customer's, made them retype
+  their address from scratch. This phase adds the picker: saved
+  addresses render as selectable cards (default pre-selected and
+  auto-quoted), with "+ Use a new address" falling back to the inline
+  form — zero new backend work, since the API already supported it.
+- **A real, fixed Indian-states dropdown** (`lib/shop/indian-states.ts`)
+  replaces the free-text state input — the same class of "real
+  controlled vocabulary, not a guess at this catalog's data" as the
+  PDP's size chart and the PLP's size filter.
+- **Two real bugs found and fixed during live verification, inherited
+  from the pre-existing checkout code rather than introduced by the
+  redesign:**
+  - The tax-breakdown display compared `quote.tax_type === "igst"`, but
+    the backend's actual values (`settings/tax.py`) are `"intra_state"`
+    and `"inter_state"` — that string never matched either, so every
+    quote silently fell through to the CGST/SGST branch and mislabelled
+    interstate orders' IGST as a ₹0 CGST + ₹0 SGST split. Caught by
+    seeding a real non-Tamil-Nadu serviceable pincode and reading the
+    actual quote response.
+  - `handlePlaceOrder`'s address selection branched on `useInlineForm`,
+    a flag only ever set inside the logged-in saved-address effect —
+    which never runs for a guest. Every guest checkout sent neither an
+    `address_id` nor an inline `address` and failed with "Provide
+    either address_id or an inline address" on every attempt. Fixed
+    with one derived `isUsingInlineAddress = !loggedIn || useInlineForm`
+    used consistently everywhere the page previously read
+    `useInlineForm` directly (two other spots had the same guest blind
+    spot in their copy, not just the address payload).
+- **Verified against a live backend**: seeded a real customer with two
+  saved addresses (one default, in the serviceable Kovilpatti taluk;
+  one genuinely outside it, in Tirunelveli) and a real coupon. Confirmed
+  a guest could add to cart, apply the coupon, enter an interstate
+  address, see the correct IGST line, and complete a real COD order; a
+  logged-in customer saw the default address auto-quoted with correct
+  CGST/SGST, got a real "we don't deliver here" error switching to the
+  out-of-area address (not a crash), switched back, and completed a
+  real order. Desktop and phone widths, zero horizontal overflow, zero
+  unexpected console errors (the one 400 in the log is the genuine,
+  intentional "not serviceable" rejection from the out-of-area address
+  test, not a bug). `tsc --noEmit`, `eslint`, a clean production build,
+  and the full backend test suite (298 tests) all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1158,3 +1227,36 @@ npm run generate:api-types
       Desktop and phone, zero console errors. `tsc --noEmit`, `eslint`,
       a clean production build, and the full 298-test backend suite all
       pass.
+- [x] **F16 — Cart & Checkout Design Implementation**: the approved
+      E-Shop cart/checkout pages restyled onto the real cart and
+      checkout contracts. Cart: table layout with real thumbnails
+      (`CartItemOut` gained `image_url`), coupon box, subtotal; dropped
+      the design's share icon and "Update Cart" button (dead next to
+      already-live quantity steppers). Checkout: the design's 3-step
+      wizard doesn't exist here — no separate shipping step, no email
+      or country fields, no order-notes column anywhere in the
+      backend — so it's collapsed into the real single
+      address→quote→payment→place flow. Found a real functional gap
+      while reading the code: `/account/addresses`'s saved address book
+      and the checkout API's `address_id` support already existed but
+      were never connected — every checkout, even a returning
+      customer's, meant retyping the address from scratch. Added the
+      picker (default pre-selected and auto-quoted); zero new backend
+      work, since the API already took it. Added a real fixed
+      Indian-states dropdown in place of free text. Two real bugs found
+      live and fixed, both inherited from the pre-existing checkout
+      code: the tax-breakdown display checked `tax_type === "igst"`
+      against a backend that only ever sends `"intra_state"` /
+      `"inter_state"`, so every interstate order's IGST was silently
+      mislabelled as CGST/SGST; and `handlePlaceOrder`'s address
+      selection branched on a flag that's only ever set for a logged-in
+      shopper, so every guest checkout sent neither an address nor an
+      address_id and failed on every attempt. Verified live: a guest
+      completed a real interstate COD order with the coupon applied and
+      the correct IGST line; a logged-in customer's default saved
+      address auto-quoted with correct CGST/SGST, a genuinely
+      out-of-area saved address surfaced the real "we don't deliver
+      here" error rather than crashing, and switching back completed a
+      real order. Desktop and phone, zero horizontal overflow, zero
+      unexpected console errors. `tsc --noEmit`, `eslint`, a clean
+      production build, and the full 298-test backend suite all pass.

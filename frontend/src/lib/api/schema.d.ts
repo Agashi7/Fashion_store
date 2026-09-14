@@ -2131,6 +2131,8 @@ export interface components {
             available_stock: number;
             /** Stock Warning */
             stock_warning?: string | null;
+            /** Image Url */
+            image_url?: string | null;
         };
         /** CartOut */
         CartOut: {

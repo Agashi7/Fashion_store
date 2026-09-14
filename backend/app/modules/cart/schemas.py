@@ -27,6 +27,10 @@ class CartItemOut(BaseModel):
     line_total: float
     available_stock: int
     stock_warning: str | None = None
+    # F16 — the cart page's line-item thumbnail; None when the product
+    # has no images yet, same "no photos" degradation the PDP already
+    # handles rather than a broken image.
+    image_url: str | None = None
 
 
 class CartOut(BaseModel):

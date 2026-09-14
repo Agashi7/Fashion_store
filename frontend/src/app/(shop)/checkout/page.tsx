@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import * as accountApi from "@/lib/api/account";
+import type { Address } from "@/lib/api/account";
 import * as cartApi from "@/lib/api/cart";
 import type { CheckoutQuote, InlineAddress, Order } from "@/lib/api/cart";
 import { errorMessage } from "@/lib/api/error-message";
@@ -9,6 +11,7 @@ import { createPaymentOrder } from "@/lib/api/payments";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 import { formatInr } from "@/lib/format";
 import { openRazorpayCheckout, type RazorpayFailureResponse } from "@/lib/payments/razorpay";
+import { INDIAN_STATES } from "@/lib/shop/indian-states";
 import { useCartStore } from "@/store/cart-store";
 
 const EMPTY_ADDRESS: InlineAddress = { line1: "", line2: "", landmark: "", city: "", state: "Tamil Nadu", pincode: "" };
@@ -20,6 +23,15 @@ export default function CheckoutPage() {
   const fetchCart = useCartStore((state) => state.fetchCart);
 
   const loggedIn = useIsAuthenticated("customer");
+
+  // Module 2.3's saved address book already exists (`/account/addresses`)
+  // and the checkout API already accepts an `address_id` alongside the
+  // inline `address` it's always used — this page just never offered the
+  // picker. `undefined` = still loading, `[]` = loaded, none saved yet.
+  const [savedAddresses, setSavedAddresses] = useState<Address[] | undefined>(undefined);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [useInlineForm, setUseInlineForm] = useState(false);
+
   const [address, setAddress] = useState<InlineAddress>(EMPTY_ADDRESS);
   const [guestPhone, setGuestPhone] = useState("");
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
@@ -39,16 +51,57 @@ export default function CheckoutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Clears the stale address list the moment login state flips — a
+  // render-time adjustment (same pattern as PurchasePanel's own
+  // wishlist reset on the PDP) rather than a branch inside the fetch
+  // effect below, which the set-state-in-effect rule flags for any
+  // synchronous (non-callback) setState.
+  const [addressesLoadedFor, setAddressesLoadedFor] = useState(loggedIn);
+  if (addressesLoadedFor !== loggedIn) {
+    setAddressesLoadedFor(loggedIn);
+    setSavedAddresses(undefined);
+  }
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    accountApi
+      .listAddresses()
+      .then((addresses) => {
+        setSavedAddresses(addresses);
+        const defaultAddress = addresses.find((a) => a.is_default) ?? addresses[0];
+        if (defaultAddress) {
+          setSelectedAddressId(defaultAddress.id);
+        } else {
+          setUseInlineForm(true);
+        }
+      })
+      .catch(() => {
+        setSavedAddresses([]);
+        setUseInlineForm(true);
+      });
+  }, [loggedIn]);
+
+  // A saved address is already validated data — fetch its quote the
+  // moment it's selected rather than making the shopper click "Check
+  // delivery" again for something already on file.
+  useEffect(() => {
+    if (selectedAddressId) void handleGetQuote({ addressId: selectedAddressId });
+    // handleGetQuote is stable enough for this — see its own definition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedAddressId]);
+
   function updateAddress<K extends keyof InlineAddress>(key: K, value: InlineAddress[K]) {
     setAddress((prev) => ({ ...prev, [key]: value }));
     setQuote(null); // any address edit invalidates the last quote — re-quote before placing
   }
 
-  async function handleGetQuote() {
+  async function handleGetQuote(target?: { addressId: string }) {
     setIsQuoting(true);
     setQuoteError(null);
     try {
-      const result = await cartApi.getCheckoutQuote({ address });
+      const result = target
+        ? await cartApi.getCheckoutQuote({ addressId: target.addressId })
+        : await cartApi.getCheckoutQuote({ address });
       setQuote(result);
       if (!result.cod_eligible && deliveryMethod === "cod") setDeliveryMethod("prepaid");
     } catch (err) {
@@ -64,7 +117,8 @@ export default function CheckoutPage() {
     setPlaceError(null);
     try {
       const order = await cartApi.placeOrder({
-        address,
+        addressId: isUsingInlineAddress ? undefined : (selectedAddressId ?? undefined),
+        address: isUsingInlineAddress ? address : undefined,
         deliveryMethod,
         guestPhone: loggedIn ? undefined : guestPhone,
       });
@@ -164,156 +218,273 @@ export default function CheckoutPage() {
     );
   }
 
-  return (
-    <div className="flex flex-col gap-6 md:flex-row md:items-start">
-      <div className="flex flex-1 flex-col gap-5">
-        {!loggedIn && (
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-ink-soft" htmlFor="guest-phone">
-              Phone number
-            </label>
-            <input
-              id="guest-phone"
-              type="tel"
-              value={guestPhone}
-              onChange={(e) => setGuestPhone(e.target.value)}
-              placeholder="+91XXXXXXXXXX"
-              className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-            />
-            <span className="text-xs text-ink-soft">We&rsquo;ll send order updates here — no OTP needed to check out as a guest.</span>
-          </div>
-        )}
+  // Real bug caught in live verification: `useInlineForm` only ever
+  // gets set (true or false) inside the logged-in saved-address effect
+  // above, which never runs for a guest — so a guest's checkout, which
+  // renders the inline form via the `savedAddresses === undefined`
+  // fallback below, was placing orders with `useInlineForm` still at
+  // its default `false`, sending neither an address_id nor an inline
+  // address and failing with "Provide either address_id or an inline
+  // address" every time. A guest is *always* on the inline form; only a
+  // logged-in shopper can ever be on the saved-address picker.
+  const isUsingInlineAddress = !loggedIn || useInlineForm;
+  const canQuoteInline = address.line1 && address.city && address.pincode.length === 6;
 
-        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
-          <h2 className="text-sm font-semibold text-ink">Delivery address</h2>
-          <input
-            value={address.line1}
-            onChange={(e) => updateAddress("line1", e.target.value)}
-            placeholder="Address line 1"
-            className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          />
-          <input
-            value={address.line2 ?? ""}
-            onChange={(e) => updateAddress("line2", e.target.value)}
-            placeholder="Address line 2 (optional)"
-            className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          />
-          <input
-            value={address.landmark ?? ""}
-            onChange={(e) => updateAddress("landmark", e.target.value)}
-            placeholder="Landmark"
-            className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          />
-          <div className="flex gap-3">
-            <input
-              value={address.city}
-              onChange={(e) => updateAddress("city", e.target.value)}
-              placeholder="City"
-              className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-            />
-            <input
-              value={address.state}
-              onChange={(e) => updateAddress("state", e.target.value)}
-              placeholder="State"
-              className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-            />
+  return (
+    <div className="flex flex-col gap-6">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] text-ink-soft">
+        <Link href="/" className="hover:text-accent">
+          Home
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link href="/cart" className="hover:text-accent">
+          Cart
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="text-ink">Checkout</span>
+      </nav>
+
+      <h1 className="font-serif text-2xl font-semibold text-ink">Checkout</h1>
+
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        <div className="flex flex-1 flex-col gap-5">
+          {!loggedIn && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-4">
+              <label className="text-xs font-medium text-ink-soft" htmlFor="guest-phone">
+                Phone number
+              </label>
+              <input
+                id="guest-phone"
+                type="tel"
+                value={guestPhone}
+                onChange={(e) => setGuestPhone(e.target.value)}
+                placeholder="+91XXXXXXXXXX"
+                className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+              <span className="text-xs text-ink-soft">We&rsquo;ll send order updates here — no OTP needed to check out as a guest.</span>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+            <h2 className="text-sm font-semibold text-ink">Delivery address</h2>
+
+            {loggedIn && savedAddresses !== undefined && savedAddresses.length > 0 && !useInlineForm && (
+              <div className="flex flex-col gap-2">
+                {savedAddresses.map((saved) => (
+                  <label
+                    key={saved.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 text-sm ${
+                      selectedAddressId === saved.id ? "border-accent bg-accent/5" : "border-line"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="saved-address"
+                      className="mt-1"
+                      checked={selectedAddressId === saved.id}
+                      onChange={() => setSelectedAddressId(saved.id)}
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      <span className="flex items-center gap-2 font-medium text-ink">
+                        {saved.label}
+                        {saved.is_default && (
+                          <span className="rounded bg-line px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-soft">
+                            Default
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-ink-soft">
+                        {saved.line1}
+                        {saved.line2 ? `, ${saved.line2}` : ""}, {saved.city}, {saved.state} {saved.pincode}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseInlineForm(true);
+                    setSelectedAddressId(null);
+                    setQuote(null);
+                  }}
+                  className="w-fit text-sm font-medium text-accent hover:underline"
+                >
+                  + Use a new address
+                </button>
+              </div>
+            )}
+
+            {(useInlineForm || savedAddresses === undefined || savedAddresses.length === 0) && (
+              <>
+                {loggedIn && savedAddresses !== undefined && savedAddresses.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseInlineForm(false);
+                      const defaultAddress = savedAddresses.find((a) => a.is_default) ?? savedAddresses[0];
+                      setSelectedAddressId(defaultAddress.id);
+                    }}
+                    className="w-fit text-sm font-medium text-accent hover:underline"
+                  >
+                    ← Use a saved address
+                  </button>
+                )}
+                <input
+                  value={address.line1}
+                  onChange={(e) => updateAddress("line1", e.target.value)}
+                  placeholder="Address line 1"
+                  className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+                <input
+                  value={address.line2 ?? ""}
+                  onChange={(e) => updateAddress("line2", e.target.value)}
+                  placeholder="Address line 2 (optional)"
+                  className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+                <input
+                  value={address.landmark ?? ""}
+                  onChange={(e) => updateAddress("landmark", e.target.value)}
+                  placeholder="Landmark"
+                  className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+                <div className="flex gap-3">
+                  <input
+                    value={address.city}
+                    onChange={(e) => updateAddress("city", e.target.value)}
+                    placeholder="City"
+                    className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                  />
+                  <select
+                    value={address.state}
+                    onChange={(e) => updateAddress("state", e.target.value)}
+                    className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                  >
+                    {INDIAN_STATES.map((state) => (
+                      <option key={state} value={state}>
+                        {state}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  value={address.pincode}
+                  onChange={(e) => updateAddress("pincode", e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="Pincode"
+                  className="w-32 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => handleGetQuote()}
+                  disabled={isQuoting || !canQuoteInline}
+                  className="self-start rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isQuoting ? "Checking…" : "Check delivery & get total"}
+                </button>
+              </>
+            )}
+            {quoteError && <p className="text-sm text-danger">{quoteError}</p>}
+            {isQuoting && !isUsingInlineAddress && <p className="text-sm text-ink-soft">Checking delivery…</p>}
           </div>
-          <input
-            value={address.pincode}
-            onChange={(e) => updateAddress("pincode", e.target.value.replace(/\D/g, "").slice(0, 6))}
-            placeholder="Pincode"
-            className="w-32 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          />
+
+          {quote && (
+            <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
+              <h2 className="text-sm font-semibold text-ink">Payment method</h2>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input
+                  type="radio"
+                  name="delivery-method"
+                  checked={deliveryMethod === "cod"}
+                  disabled={!quote.cod_eligible}
+                  onChange={() => setDeliveryMethod("cod")}
+                />
+                Cash on Delivery{!quote.cod_eligible && <span className="text-xs text-ink-soft">(not available for this order)</span>}
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="radio" name="delivery-method" checked={deliveryMethod === "prepaid"} onChange={() => setDeliveryMethod("prepaid")} />
+                Pay Online (UPI / Cards via Razorpay)
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className="flex w-full flex-col gap-3 rounded-lg border border-line bg-surface p-4 lg:w-80 lg:shrink-0">
+          <h2 className="text-sm font-semibold text-ink">Order Summary</h2>
+
+          <ul className="flex flex-col gap-2 border-b border-line pb-3 text-sm">
+            {cart.items.map((item) => (
+              <li key={item.id} className="flex justify-between gap-2">
+                <span className="text-ink-soft">
+                  {item.product_name} <span className="text-ink">× {item.quantity}</span>
+                </span>
+                <span className="shrink-0 font-medium text-ink">{formatInr(item.line_total)}</span>
+              </li>
+            ))}
+          </ul>
+
+          {quote ? (
+            <div className="flex flex-col gap-1 text-sm">
+              <div className="flex justify-between text-ink-soft">
+                <span>Subtotal</span>
+                <span>{formatInr(quote.taxable_amount + quote.coupon_discount)}</span>
+              </div>
+              {quote.coupon_discount > 0 && (
+                <div className="flex justify-between text-good">
+                  <span>Coupon ({quote.coupon_code})</span>
+                  <span>−{formatInr(quote.coupon_discount)}</span>
+                </div>
+              )}
+              {/* Real bug caught in live verification: the backend's
+                  actual values (settings/tax.py) are "intra_state" and
+                  "inter_state", never "igst" — this comparison always
+                  fell through to CGST/SGST, mislabelling every
+                  interstate order's IGST as a ₹0 CGST + ₹0 SGST split. */}
+              {quote.tax_type === "inter_state" ? (
+                <div className="flex justify-between text-ink-soft">
+                  <span>IGST</span>
+                  <span>{formatInr(quote.igst_amount)}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between text-ink-soft">
+                    <span>CGST</span>
+                    <span>{formatInr(quote.cgst_amount)}</span>
+                  </div>
+                  <div className="flex justify-between text-ink-soft">
+                    <span>SGST</span>
+                    <span>{formatInr(quote.sgst_amount)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-ink-soft">
+                <span>Shipping</span>
+                <span>{quote.shipping_fee > 0 ? formatInr(quote.shipping_fee) : "Free"}</span>
+              </div>
+              <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
+                <span>Total</span>
+                <span>{formatInr(quote.total)}</span>
+              </div>
+              {quote.standard_delivery_days !== null && (
+                <p className="pt-1 text-xs text-ink-soft">Delivers in {quote.standard_delivery_days} days.</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-ink-soft">
+              {isUsingInlineAddress ? "Enter your address and check delivery to see the total." : "Select an address to see the total."}
+            </p>
+          )}
+
+          {placeError && <p className="text-sm text-danger">{placeError}</p>}
 
           <button
             type="button"
-            onClick={handleGetQuote}
-            disabled={isQuoting || !address.line1 || !address.city || address.pincode.length !== 6}
-            className="self-start rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={handlePlaceOrder}
+            disabled={!quote || !quote.serviceable || isPlacing || (!loggedIn && !guestPhone.trim())}
+            className="w-full rounded-md bg-accent py-3 text-sm font-semibold text-accent-ink disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isQuoting ? "Checking…" : "Check delivery & get total"}
+            {isPlacing ? "Placing order…" : "Place Order"}
           </button>
-          {quoteError && <p className="text-sm text-danger">{quoteError}</p>}
         </div>
-
-        {quote && (
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
-            <h2 className="text-sm font-semibold text-ink">Payment method</h2>
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input
-                type="radio"
-                name="delivery-method"
-                checked={deliveryMethod === "cod"}
-                disabled={!quote.cod_eligible}
-                onChange={() => setDeliveryMethod("cod")}
-              />
-              Cash on Delivery{!quote.cod_eligible && <span className="text-xs text-ink-soft">(not available for this order)</span>}
-            </label>
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="radio" name="delivery-method" checked={deliveryMethod === "prepaid"} onChange={() => setDeliveryMethod("prepaid")} />
-              Pay Online (UPI / Cards via Razorpay)
-            </label>
-          </div>
-        )}
-      </div>
-
-      <div className="flex w-full flex-col gap-3 rounded-lg border border-line bg-surface p-4 md:w-72 md:shrink-0">
-        <h2 className="text-sm font-semibold text-ink">Order summary</h2>
-        {quote ? (
-          <div className="flex flex-col gap-1 text-sm">
-            <div className="flex justify-between text-ink-soft">
-              <span>Subtotal</span>
-              <span>{formatInr(quote.taxable_amount + quote.coupon_discount)}</span>
-            </div>
-            {quote.coupon_discount > 0 && (
-              <div className="flex justify-between text-good">
-                <span>Coupon ({quote.coupon_code})</span>
-                <span>−{formatInr(quote.coupon_discount)}</span>
-              </div>
-            )}
-            {quote.tax_type === "igst" ? (
-              <div className="flex justify-between text-ink-soft">
-                <span>IGST</span>
-                <span>{formatInr(quote.igst_amount)}</span>
-              </div>
-            ) : (
-              <>
-                <div className="flex justify-between text-ink-soft">
-                  <span>CGST</span>
-                  <span>{formatInr(quote.cgst_amount)}</span>
-                </div>
-                <div className="flex justify-between text-ink-soft">
-                  <span>SGST</span>
-                  <span>{formatInr(quote.sgst_amount)}</span>
-                </div>
-              </>
-            )}
-            <div className="flex justify-between text-ink-soft">
-              <span>Shipping</span>
-              <span>{quote.shipping_fee > 0 ? formatInr(quote.shipping_fee) : "Free"}</span>
-            </div>
-            <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
-              <span>Total</span>
-              <span>{formatInr(quote.total)}</span>
-            </div>
-            {quote.standard_delivery_days !== null && (
-              <p className="pt-1 text-xs text-ink-soft">Delivers in {quote.standard_delivery_days} days.</p>
-            )}
-          </div>
-        ) : (
-          <p className="text-sm text-ink-soft">Enter your address and check delivery to see the total.</p>
-        )}
-
-        {placeError && <p className="text-sm text-danger">{placeError}</p>}
-
-        <button
-          type="button"
-          onClick={handlePlaceOrder}
-          disabled={!quote || !quote.serviceable || isPlacing || (!loggedIn && !guestPhone.trim())}
-          className="w-full rounded-md bg-accent py-3 text-sm font-semibold text-accent-ink disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isPlacing ? "Placing order…" : "Place Order"}
-        </button>
       </div>
     </div>
   );
