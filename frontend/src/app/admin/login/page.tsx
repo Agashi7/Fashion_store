@@ -7,7 +7,7 @@ import { errorMessage } from "@/lib/api/error-message";
 
 // A sibling of admin/(guarded)/, not nested under it — nesting this under
 // the guarded layout would redirect straight back here on every load,
-// same reasoning as (shop)/login vs (shop)/account (see F5 notes).
+// same reasoning as (auth)/login vs (shop)/account (see F5/F18 notes).
 // useSearchParams() needs a Suspense boundary, same as the customer
 // login page.
 export default function AdminLoginPage() {

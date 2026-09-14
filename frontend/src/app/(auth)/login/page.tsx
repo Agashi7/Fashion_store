@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { Suspense } from "react";
 import { listActiveBanners } from "@/lib/api/banners";
 import { listProducts } from "@/lib/api/catalog";
@@ -35,8 +36,17 @@ export default async function LoginPage() {
   const photo = await getPanelPhoto();
 
   return (
-    <div className="full-bleed -my-6 flex min-h-[calc(100vh-8rem)] flex-col lg:flex-row">
-      <div className="flex flex-1 items-center justify-center px-4 py-12 sm:px-10">
+    <div className="flex min-h-dvh flex-col lg:flex-row">
+      <div className="relative flex flex-1 flex-col items-center justify-center px-4 py-12 sm:px-10">
+        {/* No site header on this page (it's deliberately chrome-free, see
+            AGENTS/README) — this is the shopper's one way back to the
+            storefront rather than a dead end. */}
+        <Link
+          href="/"
+          className="absolute left-4 top-4 font-serif text-lg font-semibold text-ink sm:left-10 sm:top-8"
+        >
+          Kovilpatti Silks
+        </Link>
         <Suspense fallback={null}>
           <LoginForm />
         </Suspense>

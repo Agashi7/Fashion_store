@@ -1033,9 +1033,22 @@ npm run generate:api-types
   (`listActiveBanners()`) for the image and headline; with no active
   banner it falls back to the newest product's own photo, and with
   neither, a plain colour panel — no fabricated "brand" photography.
-  `.full-bleed` (globals.css) is reused so the panel reaches the
-  viewport edge inside the shop layout's normally-centered `main`, and
-  the panel is hidden below `lg` rather than squeezed onto phone widths.
+  The panel is hidden below `lg` rather than squeezed onto phone widths.
+- **Chrome-free, at the user's follow-up request.** The first pass kept
+  the site header/nav/footer for consistency with every other
+  redesigned page (cart, checkout, account) — asked about it, and
+  decided a standalone auth page reads better fully edge-to-edge, matching
+  the original screenshot. `login/` moved from `(shop)/login` to its own
+  `(auth)/login` route group (same URL, `/login` — route groups are
+  file-system-only) so it renders under the root layout directly instead
+  of `(shop)/layout.tsx`'s header+`main`+footer chrome; `.full-bleed` is
+  no longer needed since there's no longer a centered `main` to escape.
+  A small "Kovilpatti Silks" wordmark linking to `/` sits top-left of the
+  form panel — not in the original screenshot, but a plain "you're on
+  our site, here's the way back" without reintroducing the nav. Verified
+  live: header/footer count 0 on `/login` at desktop and phone widths,
+  and still present (unchanged) on `/`, `/cart`, and the rest of the
+  storefront.
 - **Google Sign-In — added for real, not faked.** The user asked for
   this explicitly. `google-auth`'s `id_token.verify_oauth2_token`
   verifies the ID token's signature/audience/expiry against Google's own
@@ -1426,4 +1439,11 @@ npm run generate:api-types
       step), and Google signup for a new one (phone-completion screen,
       correct `signup_token`, redirect to `/account` with a real
       token). `tsc --noEmit`, `eslint`, and a clean production build
-      (`/login` still correctly dynamic) all pass.
+      (`/login` still correctly dynamic) all pass. **Follow-up**: asked
+      why the header/nav/footer were still showing; moved `login/` from
+      `(shop)/login` to its own `(auth)/login` route group (same `/login`
+      URL) so the page renders chrome-free under the root layout instead
+      of the shop header/footer, matching the original screenshot more
+      closely, with a small "Kovilpatti Silks" wordmark linking home as
+      the one way back. Verified live: zero header/footer on `/login` at
+      desktop and phone widths, unchanged elsewhere.
