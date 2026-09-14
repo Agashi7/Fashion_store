@@ -1,34 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { AdminSidebar } from "@/components/admin/AdminSidebar";
+import { AdminTopBar } from "@/components/admin/AdminTopBar";
 import { checkAuthOnMount, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useStaffStore } from "@/store/staff-store";
-
-const NAV_ITEMS = [
-  { href: "/admin", label: "Dashboard" },
-  { href: "/admin/orders", label: "Orders" },
-  { href: "/admin/catalog", label: "Catalog" },
-  { href: "/admin/customers", label: "Customers" },
-  { href: "/admin/logistics", label: "COD" },
-  { href: "/admin/returns", label: "Returns" },
-  { href: "/admin/reviews", label: "Reviews" },
-  { href: "/admin/content", label: "Content" },
-  { href: "/admin/coupons", label: "Coupons" },
-];
-const OWNER_NAV_ITEMS = [
-  { href: "/admin/compliance", label: "Compliance" },
-  { href: "/admin/reporting", label: "Reports" },
-  { href: "/admin/marketing", label: "Marketing" },
-  { href: "/admin/settings", label: "Settings" },
-  { href: "/admin/audit-log", label: "Audit log" },
-  { href: "/admin/staff", label: "Team" },
-];
-
-function isNavItemActive(pathname: string, href: string): boolean {
-  return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
-}
 
 // Same auth-guard shape as (shop)/account/layout.tsx, including the same
 // fix for the same bug: a hard load straight into /admin/* hits
@@ -36,6 +13,12 @@ function isNavItemActive(pathname: string, href: string): boolean {
 // so the mount check goes through checkAuthOnMount() (a direct
 // localStorage read) instead of trusting that hook alone. See
 // lib/auth/tokens.ts's doc comment and the F5 README notes for why.
+//
+// F20: a sidebar + topbar shell (AdminSidebar/AdminTopBar), replacing
+// the single-row top nav every admin page shared before — real routes
+// and the real require_any_staff/require_owner split are unchanged
+// (see lib/admin/nav.ts), just regrouped visually to match the Figma
+// dashboard kit the user pointed at.
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -65,37 +48,22 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   if (!ready) return null; // checking auth, or redirecting
 
-  const navItems = staff?.role === "owner" ? [...NAV_ITEMS, ...OWNER_NAV_ITEMS] : NAV_ITEMS;
-
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
-          <span className="text-lg font-semibold text-ink">Kovilpatti Silks — Admin</span>
-          <nav className="flex flex-1 gap-1">
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`rounded-md px-3 py-1.5 text-sm ${
-                  isNavItemActive(pathname, item.href) ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-          <span className="text-xs text-ink-soft">
-            {staff?.name} · {staff?.role}
-          </span>
-          <button type="button" onClick={logout} className="text-xs text-ink-soft underline">
-            Sign out
-          </button>
-        </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+    <div className="flex min-h-screen bg-bg">
+      <AdminSidebar
+        staff={staff}
+        onLogout={logout}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <AdminTopBar staff={staff} onOpenMenu={() => setMobileNavOpen(true)} />
+        <main className="flex-1 px-4 py-6 sm:px-6">{children}</main>
+      </div>
     </div>
   );
 }

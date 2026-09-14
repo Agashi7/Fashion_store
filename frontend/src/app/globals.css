@@ -22,8 +22,14 @@
   --color-danger: #B3261E;
 }
 
+/* F20 — the admin topbar's theme toggle needs a real manual override,
+   not a decorative icon: `prefers-color-scheme` alone only ever follows
+   the OS. `:not([data-theme="light"])` lets an explicit light choice
+   win over a dark system preference; the plain `[data-theme="dark"]`
+   block below lets an explicit dark choice win over a light one. See
+   lib/theme/theme.ts for the toggle itself. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --color-bg: #17140F;
     --color-surface: #201C16;
     --color-line: #34302A;
@@ -37,6 +43,21 @@
     --color-warn-soft: #34290F;
     --color-danger: #E5766D;
   }
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #17140F;
+  --color-surface: #201C16;
+  --color-line: #34302A;
+  --color-ink: #F2EFE9;
+  --color-ink-soft: #A79E90;
+  --color-accent: #D97A57;
+  --color-accent-ink: #17140F;
+  --color-good: #6FBF80;
+  --color-good-soft: #1F2F22;
+  --color-warn: #E0A648;
+  --color-warn-soft: #34290F;
+  --color-danger: #E5766D;
 }
 
 /* Namespacing everything under --color-* here is what makes Tailwind

@@ -1260,6 +1260,70 @@ npm run generate:api-types
   10 new backend tests (332 total); `tsc --noEmit`, `eslint`, and a
   clean production build all pass.
 
+## Architecture notes (Phase F20b — Admin Shell: Sidebar + Topbar)
+
+- **Follow-up to F20**: asked to match the Figma reference more closely
+  — a left sidebar + topbar instead of the single-row top nav every
+  admin page shared. Since that nav lived in the shared
+  `admin/(guarded)/layout.tsx`, converting it is a shell-wide change
+  hitting all ~19 admin routes at once, not a Customers-page-only tweak
+  — confirmed that scope with the user before starting (converting the
+  whole shell now vs. restyling just the Customers page's content) since
+  it's the kind of foundational decision better made once than retrofit
+  later.
+- **Real routes, real permissions, just regrouped.** `lib/admin/nav.ts`
+  is the one place the nav list now lives (`AdminSidebar`'s icons and
+  the topbar's page-title derivation both read it) — the exact same
+  routes and the exact same `require_any_staff`/`require_owner` split
+  `admin/(guarded)/layout.tsx` already enforced, just organized into
+  three sections ("Main menu" / "Catalog" / "Admin") instead of one
+  flat row. `Categories` (`/admin/catalog/categories`) gets its own
+  sidebar entry now instead of being reachable only from inside the
+  Catalog page.
+- **Kept the site's own brand accent** (the warm rust `--color-accent`
+  used everywhere since F1), not the reference kit's green — color
+  identity has been a deliberate, consistent choice across every phase
+  this session; forking it per-section for one reference image isn't a
+  call to make unilaterally on a whim.
+- **The design's topbar pieces, all wired to something real**:
+  - **Search** ("Search data, users, or reports" in the reference) — no
+    cross-entity search exists in this app, so it's relabeled "Search
+    customers…" and genuinely navigates to `/admin/customers?search=…`,
+    the one real, closely-related search that does exist.
+  - **Notification bell** — a real unread count from F19's
+    `ContactMessage.is_read`, not a decorative badge; links to the real
+    `/admin/content/messages` inbox.
+  - **Theme toggle** — a real manual light/dark override, not a static
+    icon. This app already had `prefers-color-scheme` dark tokens
+    (globals.css, since F1) but no manual switch; added
+    `[data-theme="dark"]`/`:not([data-theme="light"])` override blocks
+    plus a pre-hydration inline script in root `layout.tsx` (the usual
+    no-flash-of-wrong-theme trick) so a stored choice applies before
+    first paint and survives reloads. Global by construction (a root
+    `<html>` attribute), not admin-only, even though the toggle button
+    only lives in the admin topbar for now.
+  - **Avatar** — a real initials-on-a-circle (`StaffAvatar`, same
+    honest-fallback shape as `CustomerAvatar` from F17) since `Staff`
+    has no photo field — never a stock/generated headshot.
+- **A collapsible sidebar** (icon-only at `lg` widths) plus a **real
+  mobile fix, not a known-issue carryover**: the fixed-width sidebar
+  this phase introduced made phone-width overflow measurably worse than
+  the F20 pre-existing issue it was standing in for, so — since this
+  phase is the one that touched the shell directly — it became an
+  off-canvas drawer below `lg` (backdrop, hamburger toggle in the
+  topbar, closes on backdrop click or on navigating via a nav link)
+  instead of a permanently-visible 240px column. Confirmed zero
+  horizontal overflow on phone width with the drawer both closed and
+  open.
+- **Verified against a live backend**: all ~14 non-dashboard admin
+  routes render under the new shell with the correct derived page title
+  and zero console errors; sidebar collapse/expand, dark-mode toggle
+  (with real persistence across a reload), the notification bell's real
+  link, and the topbar search's real navigation to a filtered customers
+  list all confirmed live. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass; the full backend suite (332 tests, no
+  backend changes this phase) still passes.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1684,3 +1748,32 @@ npm run generate:api-types
       top nav, confirmed on other admin pages too — flagged, out of
       scope for this phase. `tsc --noEmit`, `eslint`, and a clean
       production build all pass.
+- [x] **F20b — Admin Shell: Sidebar + Topbar**: asked to match the
+      Figma reference more closely — confirmed with the user first that
+      converting the shared `admin/(guarded)/layout.tsx` (every admin
+      route, not just Customers) was the right call over a
+      Customers-only restyle, since the sidebar is shell-wide. Real
+      routes and the real `require_any_staff`/`require_owner` split are
+      unchanged, just centralized in `lib/admin/nav.ts` and regrouped
+      into three sections. Kept this app's own brand accent (rust, since
+      F1) rather than the reference's green — a deliberate call, not an
+      oversight. Every topbar element wired to something real: search
+      genuinely navigates to a filtered `/admin/customers`, the
+      notification bell shows a real unread-contact-messages count and
+      links to the real inbox (F19), the theme toggle is a real manual
+      light/dark override (new `[data-theme]` CSS blocks + a
+      pre-hydration script, building on dark tokens this app already
+      had) with real persistence across reloads, and the avatar is a
+      real initials fallback (`Staff` has no photo field). Collapsible
+      sidebar on desktop; found its own fixed-width sidebar made phone
+      overflow measurably worse than F20's flagged pre-existing issue,
+      so — since this phase touched the shell directly — fixed it for
+      real with an off-canvas drawer (backdrop, hamburger toggle, closes
+      on navigation) rather than leaving a newly-introduced regression
+      as "known". Verified live: all ~14 admin routes render correctly
+      under the new shell with zero console errors; sidebar collapse,
+      dark-mode persistence, the notification bell's real link, and the
+      search's real navigation all confirmed; zero horizontal overflow
+      on phone width with the drawer both open and closed. `tsc
+      --noEmit`, `eslint`, a clean production build, and the full
+      332-test backend suite (unchanged this phase) all pass.
