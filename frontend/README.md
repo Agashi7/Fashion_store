@@ -816,6 +816,89 @@ npm run generate:api-types
   phone widths, zero horizontal overflow, zero console errors.
   `tsc --noEmit`, `eslint`, and a clean production build all pass.
 
+## Architecture notes (Phase F15 — PLP Design Implementation)
+
+- **The approved E-Shop "Product Grid (Left Sidebar)" layout**, built
+  onto the real filter/sort/pagination contract `GET /products` already
+  had — a left sidebar (category tree, price range, size, fabric,
+  colour, in-stock/on-discount) beside a "Products" header with a real
+  result count, the existing sort control, a restyled grid, and real
+  numbered pagination in place of the old Prev/Next.
+- **The user asked to keep three things F12–F14's honesty line would
+  otherwise have dropped, and they were built for real rather than
+  fabricated:**
+  - A **fabric/colour filter with real counts** — nothing exposed
+    distinct values before, so this phase adds `GET /products/facets`
+    (`products/service.py::get_product_facets`), computed the same way
+    real faceted search works: each facet's own count reflects every
+    *other* currently-applied filter (category, price, the other facet)
+    but not a selection of itself, so switching fabric never hides the
+    colours available in every fabric. Colour counts are counted by
+    distinct *product*, not variant row.
+  - A **size filter** — a fixed, real apparel-sizing vocabulary
+    (`lib/shop/sizes.ts`: Free Size/S/M/L/XL/XXL), not a guess at this
+    catalog's contents the way a fabric or colour list would have been;
+    picking one with no matches behaves like any other filter with zero
+    results, not an error.
+  - **Wishlist and quick-view on every card.** Wishlist is keyed to a
+    variant (module 1.8), which a listing card never had — so
+    `ProductListItemOut` gained `default_variant_id`, the exact
+    "first in-stock, else first" pick `PurchasePanel` already makes on
+    the PDP, now computed server-side from `_visible_variants` so it
+    never lands on a variant the PDP itself would hide. A dedicated
+    `useWishlistGridStore` (zustand) loads the shopper's wishlist once
+    for the whole grid rather than once per card. Quick view fetches the
+    same `GET /products/{slug}` the PDP uses and renders that product's
+    actual `Gallery` and `PurchasePanel` in a dialog — reused PDP
+    machinery, not a preview stand-in.
+  - **"Compare" was not built.** Unlike the other three, it isn't a
+    missing field on an existing endpoint — it's a whole feature with no
+    comparison state, table, or page anywhere in this codebase. Adding
+    one is a real scope decision, not a PLP styling detail, so it's
+    flagged here rather than built silently.
+- **Two real bugs found and fixed during this phase, unrelated to the
+  redesign itself:**
+  - `SortSelect` pushed to `/?${params}` instead of `/products?${params}`
+    — a leftover from before F12 split the marketing home page off `/`;
+    sorting silently landed a shopper back on the home page. Live
+    verification with a real sort click caught it.
+  - The shared `buildHref` param helper unconditionally cleared `offset`
+    on every call — correct for a filter link (changing what's filtered
+    should restart pagination) but wrong for `Pagination` itself, which
+    calls the same helper *to set* the offset: the blanket clear wiped
+    out the offset it had just set two lines earlier, so every page-2+
+    link silently pointed back at page 1. Fixed by moving the clear into
+    each filter-changing caller (`buildToggleHref`, the two availability
+    toggles) rather than into `buildHref` itself, and re-verified with a
+    real click through to page 2.
+- **Quick view's dialog is portaled to `document.body`.** Rendered in
+  place, it sat inside `ProductCard`'s own outer `<Link>` (the whole
+  card links to the PDP), and its "View full details" link became an
+  `<a>` nested inside that `<a>` — invalid HTML, caught as a real
+  hydration-error console message during live verification, not a
+  hypothetical one.
+- **Category switching, and every sidebar filter, composes with every
+  other one.** All of it — category, price, size, fabric, colour,
+  in-stock, on-discount, sort — is built through one shared
+  `buildHref`/`buildToggleHref` pair against the page's own current
+  `URLSearchParams`, so selecting a category keeps an active fabric
+  filter, adding a fabric filter keeps the active category, and so on;
+  verified live by combining them and reading back the resulting query
+  string and result set.
+- **Verified against a live backend** seeded with 30 extra products
+  spread across categories/fabrics/colours/prices (removed after
+  verification) to actually exercise pagination and the facet counts:
+  confirmed the fabric facet's count matched the number of cards the
+  filter produced exactly, combining category + fabric preserved both
+  in the URL and the result set, price range filtering worked, numbered
+  pagination reached and correctly labelled page 2, quick view opened
+  real product data and closed cleanly, the wishlist heart redirected a
+  guest to `/login` with the return path preserved, and an impossible
+  filter combination showed the real "no products match" copy rather
+  than an error. Desktop and phone widths, zero horizontal overflow,
+  zero console errors. `tsc --noEmit`, `eslint`, a clean production
+  build, and the full backend test suite (298 tests) all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1042,3 +1125,36 @@ npm run generate:api-types
       and a rated one, at desktop and phone widths with zero console
       errors. `tsc --noEmit`, `eslint`, and a clean production build
       all pass.
+- [x] **F15 — PLP Design Implementation**: the approved E-Shop
+      "Product Grid (Left Sidebar)" layout built onto the real
+      `GET /products` filter/sort/pagination contract — a sidebar
+      (nested category tree, price range, size, fabric, colour,
+      in-stock/on-discount) beside a real result count, sort, a
+      restyled grid, and numbered pagination. Fabric/colour filters
+      needed real distinct-value data nothing exposed, so this phase
+      adds a small honest backend endpoint (`GET /products/facets`)
+      rather than guessing a checkbox list; size stays a fixed real
+      apparel vocabulary. Wishlist and quick view now work from every
+      card — `ProductListItemOut` gained a server-computed
+      `default_variant_id` (the same "first in-stock, else first" pick
+      the PDP already makes) so the wishlist heart has a real variant to
+      act on, and quick view reuses the PDP's own `Gallery` and
+      `PurchasePanel` in a dialog rather than a stand-in preview.
+      "Compare" was deliberately not built — a whole missing feature,
+      not a styling gap. Two real bugs found and fixed: `SortSelect`
+      pushed to `/` instead of `/products` (a leftover from F12's home
+      page split), and the shared href helper cleared `offset`
+      unconditionally, which broke pagination by wiping out the very
+      offset `Pagination` had just set. Quick view's dialog is portaled
+      to `document.body` after live verification caught a real
+      hydration error — rendered in place, it sat inside the card's own
+      link and its "view details" link became an `<a>` nested inside
+      that `<a>`. Verified live against a backend seeded with 30 extra
+      products to actually exercise pagination and facet counts: fabric
+      counts matched real result counts exactly, category+fabric
+      composed correctly, price filtering worked, page 2 loaded with
+      the right numbers, quick view and wishlist worked end to end,
+      and an impossible filter combination showed the real empty state.
+      Desktop and phone, zero console errors. `tsc --noEmit`, `eslint`,
+      a clean production build, and the full 298-test backend suite all
+      pass.

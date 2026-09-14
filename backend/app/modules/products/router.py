@@ -28,6 +28,7 @@ from app.modules.products.schemas import (
     ProductAdminOut,
     ProductCreateIn,
     ProductDetailOut,
+    ProductFacetsOut,
     ProductListOut,
     ProductUpdateIn,
     SearchResultOut,
@@ -112,6 +113,30 @@ def list_products(
     )
     items, total = service.list_products(db, filters)
     return ProductListOut(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/products/facets", response_model=ProductFacetsOut)
+def product_facets(
+    db: Session = Depends(get_db),
+    category_id: str | None = None,
+    size: str | None = None,
+    color: str | None = None,
+    fabric: str | None = None,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    in_stock_only: bool = False,
+    on_discount_only: bool = False,
+) -> ProductFacetsOut:
+    """F15 — real fabric/colour option lists with counts for the PLP
+    sidebar. Registered ahead of `/products/{slug}` below for the same
+    reason `/products/admin` is — that route would otherwise swallow a
+    request for this literal path as slug="facets"."""
+    filters = ListingFilters(
+        category_id=category_id, size=size, color=color, fabric=fabric,
+        min_price=min_price, max_price=max_price, in_stock_only=in_stock_only,
+        on_discount_only=on_discount_only,
+    )
+    return service.get_product_facets(db, filters)
 
 
 @router.get("/products/admin", response_model=list[ProductAdminOut], dependencies=[Depends(require_any_staff)])

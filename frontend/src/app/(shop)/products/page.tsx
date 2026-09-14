@@ -1,22 +1,19 @@
 import Link from "next/link";
-import { CategoryChips } from "@/components/shop/CategoryChips";
+import { CategorySidebar } from "@/components/shop/CategorySidebar";
+import { FacetFilterList } from "@/components/shop/FacetFilterList";
+import { Pagination } from "@/components/shop/Pagination";
+import { PriceRangeFilter } from "@/components/shop/PriceRangeFilter";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SortSelect } from "@/components/shop/SortSelect";
-import { getCategoryTree, listProducts, searchProducts, type SortOption } from "@/lib/api/catalog";
+import { buildHref, buildToggleHref } from "@/lib/shop/plp-params";
+import { STANDARD_SIZES } from "@/lib/shop/sizes";
+import { getCategoryTree, getProductFacets, listProducts, searchProducts, type SortOption } from "@/lib/api/catalog";
 
 const PAGE_SIZE = 24;
 const SORT_OPTIONS: SortOption[] = ["newest", "price_asc", "price_desc", "discount_desc", "popularity"];
 
 function toBool(value: string | undefined): boolean {
   return value === "true" || value === "1";
-}
-
-function toggleParam(current: URLSearchParams, key: string): string {
-  const next = new URLSearchParams(current);
-  if (toBool(next.get(key) ?? undefined)) next.delete(key);
-  else next.set(key, "true");
-  next.delete("offset");
-  return `/products?${next.toString()}`;
 }
 
 interface PlpSearchParams {
@@ -26,6 +23,11 @@ interface PlpSearchParams {
   offset?: string;
   in_stock_only?: string;
   on_discount_only?: string;
+  size?: string;
+  color?: string;
+  fabric?: string;
+  min_price?: string;
+  max_price?: string;
 }
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<PlpSearchParams> }) {
@@ -35,18 +37,21 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const sort: SortOption = SORT_OPTIONS.includes(params.sort as SortOption) ? (params.sort as SortOption) : "newest";
   const inStockOnly = toBool(params.in_stock_only);
   const onDiscountOnly = toBool(params.on_discount_only);
+  const minPrice = params.min_price ? Number(params.min_price) : undefined;
+  const maxPrice = params.max_price ? Number(params.max_price) : undefined;
 
   const categories = await getCategoryTree();
 
   // Search (Module 1.5) uses a distinct backend endpoint/response shape
-  // (results + suggested_categories, no pagination) rather than the PLP's
-  // filtered/sorted/paginated one — see lib/api/catalog.ts.
+  // (results + suggested_categories, no pagination, no facets) rather
+  // than the PLP's filtered/sorted/paginated/faceted one — see
+  // lib/api/catalog.ts. The sidebar's filters have nothing to act on
+  // here, so search gets its own simpler, full-width layout.
   if (query) {
     const results = await searchProducts(query);
     const suggestedCategories = results.suggested_categories ?? [];
     return (
       <div className="flex flex-col gap-6">
-        <CategoryChips categories={categories} />
         <h1 className="text-lg font-medium text-ink">
           {results.results.length > 0
             ? `${results.results.length} results for "${query}"`
@@ -73,87 +78,126 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     );
   }
 
-  const { items, total } = await listProducts({
+  const facetFilters = {
     categoryId: params.category_id,
-    sort,
+    size: params.size,
+    color: params.color,
+    fabric: params.fabric,
+    minPrice,
+    maxPrice,
     inStockOnly,
     onDiscountOnly,
-    limit: PAGE_SIZE,
-    offset,
-  });
+  };
 
+  const [{ items, total, limit }, facets] = await Promise.all([
+    listProducts({ ...facetFilters, sort, limit: PAGE_SIZE, offset }),
+    getProductFacets(facetFilters),
+  ]);
+
+  // The current query string, as a URLSearchParams — every filter link
+  // and the pagination links are built from this, so nothing already
+  // selected is lost when another filter is added.
   const currentParams = new URLSearchParams();
   if (params.category_id) currentParams.set("category_id", params.category_id);
   if (params.sort) currentParams.set("sort", params.sort);
   if (params.in_stock_only) currentParams.set("in_stock_only", params.in_stock_only);
   if (params.on_discount_only) currentParams.set("on_discount_only", params.on_discount_only);
+  if (params.size) currentParams.set("size", params.size);
+  if (params.color) currentParams.set("color", params.color);
+  if (params.fabric) currentParams.set("fabric", params.fabric);
+  if (params.min_price) currentParams.set("min_price", params.min_price);
+  if (params.max_price) currentParams.set("max_price", params.max_price);
 
-  const hasNext = offset + PAGE_SIZE < total;
-  const hasPrev = offset > 0;
-  const nextParams = new URLSearchParams(currentParams);
-  nextParams.set("offset", String(offset + PAGE_SIZE));
-  const prevParams = new URLSearchParams(currentParams);
-  prevParams.set("offset", String(Math.max(0, offset - PAGE_SIZE)));
+  // Hidden inputs for the price form — every filter except price itself,
+  // which the form's own visible inputs already carry.
+  const priceFormHiddenParams: [string, string][] = [...currentParams.entries()].filter(
+    ([key]) => key !== "min_price" && key !== "max_price",
+  );
 
   return (
-    <div className="flex flex-col gap-6">
-      <CategoryChips categories={categories} activeCategoryId={params.category_id} />
+    <div className="grid gap-8 lg:grid-cols-[220px_1fr]">
+      <aside className="flex flex-col gap-6 lg:border-r lg:border-line lg:pr-6">
+        <CategorySidebar categories={categories} activeCategoryId={params.category_id} currentParams={currentParams} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          <Link
-            href={toggleParam(currentParams, "in_stock_only")}
-            className={`rounded-full border px-3 py-1 text-sm ${
-              inStockOnly ? "border-accent bg-accent text-accent-ink" : "border-line text-ink-soft hover:border-accent"
-            }`}
-          >
-            In stock only
-          </Link>
-          <Link
-            href={toggleParam(currentParams, "on_discount_only")}
-            className={`rounded-full border px-3 py-1 text-sm ${
-              onDiscountOnly ? "border-accent bg-accent text-accent-ink" : "border-line text-ink-soft hover:border-accent"
-            }`}
-          >
-            On discount
-          </Link>
+        <PriceRangeFilter minPrice={params.min_price} maxPrice={params.max_price} hiddenParams={priceFormHiddenParams} />
+
+        <FacetFilterList
+          title="Size"
+          options={STANDARD_SIZES.map((size) => ({
+            value: size,
+            href: buildToggleHref(currentParams, "size", size, params.size === size),
+            isActive: params.size === size,
+          }))}
+        />
+
+        <FacetFilterList
+          title="Fabric"
+          options={facets.fabrics.map((f) => ({
+            value: f.value,
+            count: f.count,
+            href: buildToggleHref(currentParams, "fabric", f.value, params.fabric === f.value),
+            isActive: params.fabric === f.value,
+          }))}
+        />
+
+        <FacetFilterList
+          title="Colour"
+          options={facets.colors.map((c) => ({
+            value: c.value,
+            count: c.count,
+            href: buildToggleHref(currentParams, "color", c.value, params.color === c.value),
+            isActive: params.color === c.value,
+          }))}
+        />
+
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-semibold text-ink">Availability</h3>
+          <div className="flex flex-col gap-1">
+            <Link
+              href={buildHref(currentParams, { in_stock_only: inStockOnly ? undefined : "true", offset: undefined })}
+              aria-pressed={inStockOnly}
+              className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${inStockOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
+            >
+              <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${inStockOnly ? "border-accent bg-accent" : "border-line"}`} />
+              In stock only
+            </Link>
+            <Link
+              href={buildHref(currentParams, { on_discount_only: onDiscountOnly ? undefined : "true", offset: undefined })}
+              aria-pressed={onDiscountOnly}
+              className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${onDiscountOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
+            >
+              <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${onDiscountOnly ? "border-accent bg-accent" : "border-line"}`} />
+              On discount
+            </Link>
+          </div>
         </div>
-        <SortSelect current={sort} />
+      </aside>
+
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-serif text-xl font-semibold text-ink">Products</h1>
+            <p className="text-sm text-ink-soft">
+              {total === 0 ? "No results" : `Showing ${offset + 1}–${Math.min(offset + limit, total)} of ${total} results`}
+            </p>
+          </div>
+          <SortSelect current={sort} />
+        </div>
+
+        {items.length === 0 ? (
+          <p className="py-12 text-center text-sm text-ink-soft">
+            No products match these filters — try clearing one of them.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+            {items.map((product) => (
+              <ProductCard key={product.id} product={product} />
+            ))}
+          </div>
+        )}
+
+        <Pagination total={total} limit={limit} offset={offset} buildHref={(page) => buildHref(currentParams, { offset: String((page - 1) * limit) })} />
       </div>
-
-      {items.length === 0 ? (
-        <p className="py-12 text-center text-sm text-ink-soft">
-          No products here yet — the owner hasn&rsquo;t added anything to this view of the catalog.
-        </p>
-      ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {items.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      )}
-
-      {(hasPrev || hasNext) && (
-        <div className="flex items-center justify-center gap-4 pt-4 text-sm">
-          {hasPrev ? (
-            <Link href={`/products?${prevParams.toString()}`} className="text-accent hover:underline">
-              ← Previous
-            </Link>
-          ) : (
-            <span className="text-ink-soft">← Previous</span>
-          )}
-          <span className="text-ink-soft">
-            {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
-          </span>
-          {hasNext ? (
-            <Link href={`/products?${nextParams.toString()}`} className="text-accent hover:underline">
-              Next →
-            </Link>
-          ) : (
-            <span className="text-ink-soft">Next →</span>
-          )}
-        </div>
-      )}
     </div>
   );
 }

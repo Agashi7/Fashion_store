@@ -466,6 +466,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Product Facets
+         * @description F15 — real fabric/colour option lists with counts for the PLP
+         *     sidebar. Registered ahead of `/products/{slug}` below for the same
+         *     reason `/products/admin` is — that route would otherwise swallow a
+         *     request for this literal path as slug="facets".
+         */
+        get: operations["product_facets_api_v1_products_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/admin": {
         parameters: {
             query?: never;
@@ -2630,6 +2653,13 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** FacetValueOut */
+        FacetValueOut: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
+        };
         /**
          * FitFeedback
          * @enum {string}
@@ -3005,6 +3035,21 @@ export interface components {
             /** Estimated Delivery Days */
             estimated_delivery_days?: number | null;
         };
+        /**
+         * ProductFacetsOut
+         * @description F15 — real distinct fabric/colour values for the PLP sidebar, each
+         *     with a real product count. Both are computed against the *other*
+         *     currently-applied filters (category, price, size, stock, discount,
+         *     and each other's own selection) so switching category or price still
+         *     shows honest counts, the same way `list_products` itself filters —
+         *     see service.get_product_facets.
+         */
+        ProductFacetsOut: {
+            /** Fabrics */
+            fabrics: components["schemas"]["FacetValueOut"][];
+            /** Colors */
+            colors: components["schemas"]["FacetValueOut"][];
+        };
         /** ProductListItemOut */
         ProductListItemOut: {
             /** Id */
@@ -3025,6 +3070,8 @@ export interface components {
             primary_image_url: string | null;
             /** In Stock */
             in_stock: boolean;
+            /** Default Variant Id */
+            default_variant_id?: string | null;
         };
         /** ProductListOut */
         ProductListOut: {
@@ -4684,6 +4731,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    product_facets_api_v1_products_facets_get: {
+        parameters: {
+            query?: {
+                category_id?: string | null;
+                size?: string | null;
+                color?: string | null;
+                fabric?: string | null;
+                min_price?: number | null;
+                max_price?: number | null;
+                in_stock_only?: boolean;
+                on_discount_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductFacetsOut"];
                 };
             };
             /** @description Validation Error */

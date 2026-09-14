@@ -25,10 +25,12 @@ from app.modules.products.schemas import (
     CategoryCreateIn,
     CategoryOut,
     CategoryUpdateIn,
+    FacetValueOut,
     ImageOut,
     ProductAdminOut,
     ProductCreateIn,
     ProductDetailOut,
+    ProductFacetsOut,
     ProductListItemOut,
     ProductUpdateIn,
     RelatedProductOut,
@@ -295,6 +297,20 @@ def _primary_image_url(product: Product) -> str | None:
     return product.images[0].url if product.images else None
 
 
+def _default_variant_id(product: Product) -> str | None:
+    """F15 — the same pick PurchasePanel.tsx makes client-side on the PDP
+    (`variants.find(v => v.in_stock) ?? variants[0]`), computed here so a
+    listing card has a real variant to wishlist without fetching the full
+    PDP. Drawn from `_visible_variants` so it never lands on a variant the
+    PDP itself would hide (an auto-hide variant at zero stock). None only
+    for a product with no visible variants at all."""
+    visible = _visible_variants(product)
+    if not visible:
+        return None
+    in_stock = next((v for v in visible if v.stock_qty > 0), None)
+    return (in_stock or visible[0]).id
+
+
 def _list_item_out(product: Product) -> ProductListItemOut:
     return ProductListItemOut(
         id=product.id,
@@ -306,6 +322,7 @@ def _list_item_out(product: Product) -> ProductListItemOut:
         max_discount_percent=round(_max_discount_percent(product), 2),
         primary_image_url=_primary_image_url(product),
         in_stock=any(v.is_active and v.stock_qty > 0 for v in product.variants),
+        default_variant_id=_default_variant_id(product),
     )
 
 
@@ -410,6 +427,72 @@ def list_products(db: Session, filters: ListingFilters) -> tuple[list[ProductLis
         ttl_seconds=LISTING_CACHE_TTL_SECONDS,
     )
     return items, total
+
+
+def _facet_matches(db: Session, filters: ListingFilters, *, exclude_fabric: bool = False, exclude_color: bool = False) -> list[Product]:
+    """The same active/category/price/size/stock filtering `list_products`
+    applies, but with one of fabric or color left out — a facet's own
+    counts must reflect what's available regardless of which value of
+    *that* facet is currently selected (the standard faceted-search
+    pattern), while still narrowing by everything else selected."""
+    stmt = select(Product).where(Product.is_active.is_(True))
+    if filters.category_id:
+        stmt = stmt.where(Product.category_id == filters.category_id)
+    if filters.fabric and not exclude_fabric:
+        stmt = stmt.where(Product.fabric == filters.fabric)
+    if filters.min_price is not None:
+        stmt = stmt.where(Product.base_price >= filters.min_price)
+    if filters.max_price is not None:
+        stmt = stmt.where(Product.base_price <= filters.max_price)
+
+    color = None if exclude_color else filters.color
+    if filters.size or color or filters.in_stock_only:
+        variant_conditions = [ProductVariant.product_id == Product.id, ProductVariant.is_active.is_(True)]
+        if filters.size:
+            variant_conditions.append(ProductVariant.size == filters.size)
+        if color:
+            variant_conditions.append(ProductVariant.color == color)
+        if filters.in_stock_only:
+            variant_conditions.append(ProductVariant.stock_qty > 0)
+        stmt = stmt.where(exists().where(*variant_conditions))
+
+    stmt = stmt.options(selectinload(Product.variants))
+    matches = list(db.execute(stmt).scalars().unique().all())
+    if filters.on_discount_only:
+        matches = [p for p in matches if _max_discount_percent(p) > 0]
+    return matches
+
+
+def get_product_facets(db: Session, filters: ListingFilters) -> ProductFacetsOut:
+    """F15 — real distinct fabric/colour values for the PLP sidebar, each
+    with a real product count, rather than a checkbox list guessing at
+    what exists. Fabric is a product-level field; colour lives on
+    variants, so its count is the number of distinct *products* carrying
+    at least one active variant in that colour (matching a shopper
+    filtering by colour, not by variant row)."""
+    cache_key = "plp-facets:v" + str(get_products_cache_version()) + ":" + hashlib.sha256(
+        json.dumps(filters.__dict__, sort_keys=True, default=str).encode()
+    ).hexdigest()
+    cached = cache_get_json(cache_key)
+    if cached is not None:
+        return ProductFacetsOut(**cached)
+
+    fabric_counts: dict[str, int] = {}
+    for product in _facet_matches(db, filters, exclude_fabric=True):
+        if product.fabric:
+            fabric_counts[product.fabric] = fabric_counts.get(product.fabric, 0) + 1
+
+    color_counts: dict[str, int] = {}
+    for product in _facet_matches(db, filters, exclude_color=True):
+        for color in {v.color for v in product.variants if v.is_active}:
+            color_counts[color] = color_counts.get(color, 0) + 1
+
+    result = ProductFacetsOut(
+        fabrics=[FacetValueOut(value=k, count=v) for k, v in sorted(fabric_counts.items())],
+        colors=[FacetValueOut(value=k, count=v) for k, v in sorted(color_counts.items())],
+    )
+    cache_set_json(cache_key, result.model_dump(), ttl_seconds=LISTING_CACHE_TTL_SECONDS)
+    return result
 
 
 # --- PDP (detail) ----------------------------------------------------------

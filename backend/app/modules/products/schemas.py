@@ -156,6 +156,31 @@ class ProductListItemOut(BaseModel):
     max_discount_percent: float
     primary_image_url: str | None
     in_stock: bool
+    # F15 — the PLP card needs *a* variant to act on for a wishlist toggle
+    # (module 1.8's wishlist entries are keyed to a variant, not a
+    # product), and this list response otherwise carries no variant IDs
+    # at all. Rather than have the card guess or fetch the full PDP just
+    # to find one, the same "first in-stock, else first" pick the PDP
+    # itself defaults to (PurchasePanel.tsx) is made once, server-side.
+    # Null only for a product with no variants at all.
+    default_variant_id: str | None = None
+
+
+class FacetValueOut(BaseModel):
+    value: str
+    count: int
+
+
+class ProductFacetsOut(BaseModel):
+    """F15 — real distinct fabric/colour values for the PLP sidebar, each
+    with a real product count. Both are computed against the *other*
+    currently-applied filters (category, price, size, stock, discount,
+    and each other's own selection) so switching category or price still
+    shows honest counts, the same way `list_products` itself filters —
+    see service.get_product_facets."""
+
+    fabrics: list[FacetValueOut]
+    colors: list[FacetValueOut]
 
 
 class ProductListOut(BaseModel):

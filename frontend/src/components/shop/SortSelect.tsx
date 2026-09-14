@@ -24,7 +24,7 @@ export function SortSelect({ current }: { current: SortOption }) {
     const params = new URLSearchParams(searchParams.toString());
     params.set("sort", value);
     params.delete("offset"); // a new sort order restarts pagination
-    router.push(`/?${params.toString()}`);
+    router.push(`/products?${params.toString()}`);
   }
 
   return (

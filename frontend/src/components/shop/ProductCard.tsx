@@ -2,6 +2,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { formatInr } from "@/lib/format";
 import type { ProductListItem } from "@/lib/api/catalog";
+import { QuickViewButton } from "./QuickViewButton";
+import { WishlistHeartButton } from "./WishlistHeartButton";
 
 export function ProductCard({ product }: { product: ProductListItem }) {
   const hasDiscount = product.max_discount_percent > 0;
@@ -28,6 +30,18 @@ export function ProductCard({ product }: { product: ProductListItem }) {
             Out of stock
           </div>
         )}
+        {hasDiscount && (
+          <span className="absolute left-2 top-2 z-10 rounded bg-good-soft px-1.5 py-0.5 text-[11px] font-semibold text-good">
+            {Math.round(product.max_discount_percent)}% off
+          </span>
+        )}
+        {/* Both overlays act on the card without navigating to the PDP —
+            each stops its own click from bubbling to this Link. Wishlist
+            needs an actual variant to key its entry to (module 1.8), so
+            it only renders when the product has one; quick view works
+            off the slug alone, so it's unconditional. */}
+        {product.default_variant_id && <WishlistHeartButton variantId={product.default_variant_id} />}
+        <QuickViewButton slug={product.slug} />
       </div>
       <div className="flex flex-col gap-0.5 px-1 pb-1">
         <span className="line-clamp-2 text-sm text-ink">{product.name}</span>

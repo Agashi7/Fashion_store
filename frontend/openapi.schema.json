@@ -1591,6 +1591,156 @@
         }
       }
     },
+    "/api/v1/products/facets": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Product Facets",
+        "description": "F15 \u2014 real fabric/colour option lists with counts for the PLP\nsidebar. Registered ahead of `/products/{slug}` below for the same\nreason `/products/admin` is \u2014 that route would otherwise swallow a\nrequest for this literal path as slug=\"facets\".",
+        "operationId": "product_facets_api_v1_products_facets_get",
+        "parameters": [
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Size"
+            }
+          },
+          {
+            "name": "color",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Color"
+            }
+          },
+          {
+            "name": "fabric",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric"
+            }
+          },
+          {
+            "name": "min_price",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Price"
+            }
+          },
+          {
+            "name": "max_price",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Price"
+            }
+          },
+          {
+            "name": "in_stock_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "In Stock Only"
+            }
+          },
+          {
+            "name": "on_discount_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "On Discount Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductFacetsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/products/admin": {
       "get": {
         "tags": [
@@ -8568,6 +8718,24 @@
         ],
         "title": "EmailRegisterIn"
       },
+      "FacetValueOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "FacetValueOut"
+      },
       "FitFeedback": {
         "type": "string",
         "enum": [
@@ -9721,6 +9889,31 @@
         ],
         "title": "ProductDetailOut"
       },
+      "ProductFacetsOut": {
+        "properties": {
+          "fabrics": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueOut"
+            },
+            "type": "array",
+            "title": "Fabrics"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueOut"
+            },
+            "type": "array",
+            "title": "Colors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fabrics",
+          "colors"
+        ],
+        "title": "ProductFacetsOut",
+        "description": "F15 \u2014 real distinct fabric/colour values for the PLP sidebar, each\nwith a real product count. Both are computed against the *other*\ncurrently-applied filters (category, price, size, stock, discount,\nand each other's own selection) so switching category or price still\nshows honest counts, the same way `list_products` itself filters \u2014\nsee service.get_product_facets."
+      },
       "ProductListItemOut": {
         "properties": {
           "id": {
@@ -9765,6 +9958,17 @@
           "in_stock": {
             "type": "boolean",
             "title": "In Stock"
+          },
+          "default_variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Variant Id"
           }
         },
         "type": "object",
