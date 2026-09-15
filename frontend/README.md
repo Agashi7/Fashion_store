@@ -1732,6 +1732,51 @@ pass.
   390px. `tsc --noEmit`, `eslint` (zero warnings), the unchanged
   350-test backend suite, and a clean production build all pass.
 
+## Architecture notes (Phase F27 — Admin Reviews Redesign)
+
+- **Source**: two rounds of "search for figma design" both hit the same
+  confirmed dead end already established since F20 — the Figma MCP
+  Starter plan's 20 calls/month cap was already exhausted (verified by
+  reading the server's own `rate-limits-access.md` resource, not just
+  assumed) and every Figma Community page 403s to plain fetching
+  regardless of which one (Cloudflare-gated), so a targeted web search
+  for review-moderation-themed Community files could only surface names/
+  links, never actual content. Proceeded in the shell's established
+  visual language, matching Returns'/COD's precedent for when no
+  reference is viewable, per the user's own selection of "Reviews
+  (Recommended)".
+- **No backend changes needed** — `ReviewOut` already carries everything
+  the KPI row and cards need (`id, product_id, customer_id,
+  customer_name, rating, review_text, photo_url, fit_feedback, status,
+  created_at`).
+- **Real KPI row** (Total reviews / Pending / Approved / Avg. rating
+  (approved)) from the full, always-unfiltered review list — independent
+  of the active status tab, same pattern as every other redesigned admin
+  list page this run. The average rating is computed only over approved
+  reviews and shown as a genuine "—" (not a fabricated 0) when there are
+  none yet.
+- **Status tabs** (All/Pending/Approved/Rejected) replace the previous
+  layout. Product thumbnail/name reused from the admin catalog list (via
+  the existing `Thumb` component), same "reuse an already-fetched list
+  instead of adding a backend field" approach as Returns' and Logistics'
+  order reuse.
+- Real client-side search (product/customer/review text) and pagination.
+  The inline Approve/Reject moderation workflow — already real and
+  functional — is kept exactly as it was, same reasoning as Returns'/
+  Logistics' inline actions not fitting a compact table row.
+- **Verified live**: seeded 3 real reviews via the actual `submit_review`
+  service call tied to real delivered order items, moderated via the
+  actual `moderate_review` call (rated 5/2/4, approved/rejected/left
+  pending), combined with a pre-existing approved review for a real
+  starting state of 4 total/1 pending/2 approved/4.5★ avg. Confirmed the
+  "Approve" action live-updates the KPIs end-to-end (Pending 1→0,
+  Approved 2→3) — this also caught a Playwright test-script bug where
+  `has-text('Approve')` substring-matched the "Approved" tab button
+  instead of the intended row action, fixed with an exact-match role
+  locator. Zero console errors, zero horizontal overflow at 1400px and
+  390px. `tsc --noEmit`, `eslint` (zero warnings), the unchanged
+  350-test backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2316,3 +2361,20 @@ pass.
       errors, zero horizontal overflow. `tsc --noEmit`, `eslint` (zero
       warnings), the unchanged 350-test backend suite, and a clean
       production build all pass.
+- [x] **F27 — Admin Reviews Redesign**: two more figma-design search
+      requests both reconfirmed the same dead end (MCP cap exhausted,
+      every Figma Community page 403s), so continued in the shell's
+      established visual language. No backend changes needed —
+      `ReviewOut` already carried everything. Real KPI row (Total
+      reviews/Pending/Approved/Avg. rating (approved) — a genuine "—"
+      rather than a fabricated 0 when there's no approved data yet),
+      status tabs, product thumbnail reuse from the catalog list. Real
+      client-side search + pagination; the inline Approve/Reject
+      moderation workflow kept exactly as it was. Verified live by
+      seeding real reviews through the actual `submit_review`/
+      `moderate_review` service calls tied to real delivered order
+      items; confirmed the "Approve" action live-updating the KPIs
+      end-to-end (Pending 1→0, Approved 2→3), zero console errors, zero
+      horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings), the
+      unchanged 350-test backend suite, and a clean production build
+      all pass.
