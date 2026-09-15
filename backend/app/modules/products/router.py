@@ -25,6 +25,7 @@ from app.modules.products.schemas import (
     CategoryUpdateIn,
     ImageOut,
     ImportSummaryOut,
+    ProductAdminListOut,
     ProductAdminOut,
     ProductCreateIn,
     ProductDetailOut,
@@ -139,7 +140,7 @@ def product_facets(
     return service.get_product_facets(db, filters)
 
 
-@router.get("/products/admin", response_model=list[ProductAdminOut], dependencies=[Depends(require_any_staff)])
+@router.get("/products/admin", response_model=ProductAdminListOut, dependencies=[Depends(require_any_staff)])
 def admin_list_products(
     db: Session = Depends(get_db),
     category_id: str | None = None,
@@ -147,14 +148,18 @@ def admin_list_products(
     q: str | None = None,
     limit: int = Query(default=50, le=200),
     offset: int = Query(default=0, ge=0),
-) -> list[ProductAdminOut]:
+) -> ProductAdminListOut:
     """F7 (admin catalog UI) — separate from the public `GET /products`
     above, which always excludes inactive products (a real gap for staff
     who need to find and re-activate one). See service.admin_list_products.
     Registered here, ahead of `/products/{slug}` below — that route would
-    otherwise swallow a request for this literal path as slug="admin"."""
-    products = service.admin_list_products(db, category_id=category_id, is_active=is_active, q=q, limit=limit, offset=offset)
-    return [service.to_admin_out(p) for p in products]
+    otherwise swallow a request for this literal path as slug="admin".
+
+    F24 — wrapped in ProductAdminListOut (items/total/limit/offset): the
+    bare list this used to return gave a paginating caller no way to know
+    how many products exist beyond the current page."""
+    products, total = service.admin_list_products(db, category_id=category_id, is_active=is_active, q=q, limit=limit, offset=offset)
+    return ProductAdminListOut(items=[service.to_admin_out(p) for p in products], total=total, limit=limit, offset=offset)
 
 
 @router.get("/products/{slug}", response_model=ProductDetailOut)

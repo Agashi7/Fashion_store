@@ -1930,7 +1930,7 @@
           "catalog"
         ],
         "summary": "Admin List Products",
-        "description": "F7 (admin catalog UI) \u2014 separate from the public `GET /products`\nabove, which always excludes inactive products (a real gap for staff\nwho need to find and re-activate one). See service.admin_list_products.\nRegistered here, ahead of `/products/{slug}` below \u2014 that route would\notherwise swallow a request for this literal path as slug=\"admin\".",
+        "description": "F7 (admin catalog UI) \u2014 separate from the public `GET /products`\nabove, which always excludes inactive products (a real gap for staff\nwho need to find and re-activate one). See service.admin_list_products.\nRegistered here, ahead of `/products/{slug}` below \u2014 that route would\notherwise swallow a request for this literal path as slug=\"admin\".\n\nF24 \u2014 wrapped in ProductAdminListOut (items/total/limit/offset): the\nbare list this used to return gave a paginating caller no way to know\nhow many products exist beyond the current page.",
         "operationId": "admin_list_products_api_v1_products_admin_get",
         "security": [
           {
@@ -2015,11 +2015,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ProductAdminOut"
-                  },
-                  "title": "Response Admin List Products Api V1 Products Admin Get"
+                  "$ref": "#/components/schemas/ProductAdminListOut"
                 }
               }
             }
@@ -10421,6 +10417,38 @@
           "delivery_method"
         ],
         "title": "PlaceOrderIn"
+      },
+      "ProductAdminListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductAdminOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ProductAdminListOut",
+        "description": "F24 (admin Catalog redesign) \u2014 GET /products/admin already took\nreal `limit`/`offset`, but returned a bare list with no way for a\ncaller to know how many products exist beyond the current page (the\nfrontend was silently capped at the default 50). Same\nitems/total/limit/offset shape as CustomerAdminListOut."
       },
       "ProductAdminOut": {
         "properties": {

@@ -47,15 +47,37 @@ export interface AdminProductFilters {
   categoryId?: string;
   isActive?: boolean;
   q?: string;
+  limit?: number;
+  offset?: number;
 }
+
+export type ProductAdminPage = ApiComponents["schemas"]["ProductAdminListOut"];
 
 // GET /products (the public PLP query) always excludes inactive
 // products, so it can never be used to find one to re-activate —
 // /products/admin exists for exactly that (see backend/app/modules/
 // products/service.py::admin_list_products for the reasoning).
+//
+// F24 — the endpoint itself now returns items/total/limit/offset (real
+// pagination info, not just a bare list capped at the default 50), but
+// most callers here just want "every product" for a dropdown/lookup —
+// this keeps returning a flat array (unwrapping `.items`) for them.
+// listAdminProductsPage below is the pagination-aware version, for the
+// one page (Catalog) that actually paginates.
 export async function listAdminProducts(filters: AdminProductFilters = {}): Promise<ProductAdmin[]> {
-  const { data } = await staffApi.get<ProductAdmin[]>("/products/admin", {
-    params: { category_id: filters.categoryId, is_active: filters.isActive, q: filters.q },
+  const page = await listAdminProductsPage(filters);
+  return page.items;
+}
+
+export async function listAdminProductsPage(filters: AdminProductFilters = {}): Promise<ProductAdminPage> {
+  const { data } = await staffApi.get<ProductAdminPage>("/products/admin", {
+    params: {
+      category_id: filters.categoryId,
+      is_active: filters.isActive,
+      q: filters.q,
+      limit: filters.limit,
+      offset: filters.offset,
+    },
   });
   return data;
 }

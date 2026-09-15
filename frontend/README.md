@@ -1608,6 +1608,49 @@ correctly. Zero console errors, zero horizontal overflow at 1400px and
 (unchanged — no backend work needed), and a clean production build all
 pass.
 
+## Architecture notes (Phase F24 — Admin Catalog Redesign)
+
+- **Source**: no new screenshot this phase — continued in the visual
+  language already established across the admin shell (KPI row,
+  responsive card/table, real pagination), consistent with how the
+  Dashboard was built when no design reference was available.
+- **Fixed a real, pre-existing bug while here**: `GET /products/admin`
+  already accepted real `limit`/`offset` params, but returned a bare
+  array with no total count — so the admin Catalog page was silently
+  capped at the default 50 products with no pagination UI and no way to
+  know more existed. `ProductAdminListOut` (items/total/limit/offset,
+  same shape as `CustomerAdminListOut`) fixes this properly, mirroring
+  customers/service.py's own subquery-count pattern. 2 new backend tests
+  (350 total): total reflects the full count for a filtered category,
+  and stays correct across pages.
+  - `admin-catalog.ts`'s `listAdminProducts()` keeps its old flat-array
+    signature (unwrapping `.items`) so the three other pages that just
+    want "every product" for a dropdown (Reporting, Reviews, Coupons)
+    needed zero changes; a new `listAdminProductsPage()` exposes the
+    real pagination info for the one page that actually paginates.
+- **Real KPI row** (Total products / Active / Disabled) from three
+  lightweight `limit=1` calls to the same endpoint — the count itself is
+  unaffected by `limit`, so this stays cheap and always reflects the
+  whole catalog regardless of whatever category/status/search filter is
+  narrowing the table below (same "overview stays independent of the
+  filter" idea as the Orders and Customers pages).
+- **`components/admin/Thumb.tsx`** (new): a small square image thumbnail
+  with a plain fallback, extracted from the Orders page's own
+  `ItemThumb` once Catalog needed the identical thing for its product
+  list — both pages now share it.
+- Responsive card/table, same pattern as Orders/Customers; real
+  pagination footer using the now-real `total`. Existing category/
+  active/search filters, Export/Import CSV, and low-stock inline warning
+  all carried over unchanged.
+- **Verified live**: seeded 30 real products (mixed active/disabled,
+  some low-stock) — confirmed real KPI counts, category/status/search
+  filtering, page-2 pagination ("Showing 21–30 of 30"), row-click
+  navigation to the product detail page, and that the three other pages
+  depending on the unchanged `listAdminProducts()` signature (Reporting,
+  Reviews, Coupons) still work with zero console errors. Zero horizontal
+  overflow at 1400px and 390px. `tsc --noEmit`, `eslint`, the full
+  350-test backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2132,3 +2175,23 @@ pass.
       zero horizontal overflow at mobile and desktop width. `tsc
       --noEmit`, `eslint`, the full 349-test backend suite, and a clean
       production build all pass.
+- [x] **F24 — Admin Catalog Redesign**: no new screenshot this phase,
+      continued in the shell's own established visual language. Found
+      and fixed a real, pre-existing bug while here: `GET /products/
+      admin` already took real `limit`/`offset` but returned a bare
+      array with no total count, so the admin Catalog page was silently
+      capped at 50 products with no pagination UI. New
+      `ProductAdminListOut` (items/total/limit/offset, mirroring
+      `CustomerAdminListOut`) fixes it properly — `listAdminProducts()`
+      keeps its old flat-array signature for the three other pages that
+      just want "every product" (Reporting/Reviews/Coupons, zero changes
+      needed there); a new `listAdminProductsPage()` exposes real
+      pagination for Catalog itself. Real KPI row (Total/Active/
+      Disabled) from three cheap `limit=1` calls, independent of the
+      table's own filters. New shared `components/admin/Thumb.tsx`
+      (extracted from Orders' own thumbnail). 2 new backend tests (350
+      total); verified live with 30 real seeded products — KPI counts,
+      filtering, real page-2 pagination, row-click navigation, and the
+      three unaffected pages all confirmed working, zero console errors,
+      zero horizontal overflow. `tsc --noEmit`, `eslint`, the full
+      350-test backend suite, and a clean production build all pass.

@@ -582,6 +582,10 @@ export interface paths {
          *     who need to find and re-activate one). See service.admin_list_products.
          *     Registered here, ahead of `/products/{slug}` below — that route would
          *     otherwise swallow a request for this literal path as slug="admin".
+         *
+         *     F24 — wrapped in ProductAdminListOut (items/total/limit/offset): the
+         *     bare list this used to return gave a paginating caller no way to know
+         *     how many products exist beyond the current page.
          */
         get: operations["admin_list_products_api_v1_products_admin_get"];
         put?: never;
@@ -3266,6 +3270,24 @@ export interface components {
              */
             guest_phone?: string | null;
         };
+        /**
+         * ProductAdminListOut
+         * @description F24 (admin Catalog redesign) — GET /products/admin already took
+         *     real `limit`/`offset`, but returned a bare list with no way for a
+         *     caller to know how many products exist beyond the current page (the
+         *     frontend was silently capped at the default 50). Same
+         *     items/total/limit/offset shape as CustomerAdminListOut.
+         */
+        ProductAdminListOut: {
+            /** Items */
+            items: components["schemas"]["ProductAdminOut"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
         /** ProductAdminOut */
         ProductAdminOut: {
             /** Id */
@@ -5340,7 +5362,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductAdminOut"][];
+                    "application/json": components["schemas"]["ProductAdminListOut"];
                 };
             };
             /** @description Validation Error */

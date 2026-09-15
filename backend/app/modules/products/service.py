@@ -134,20 +134,31 @@ def admin_list_products(
     q: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Product]:
+) -> tuple[list[Product], int]:
     """F7 (admin catalog UI) — deliberately separate from `list_products`
     above: that one is the public PLP query, hardcoded to
     `is_active.is_(True)` and cache-backed, so staff could never see (and
-    therefore never re-activate) a deactivated product through it."""
-    stmt = select(Product).options(selectinload(Product.variants), selectinload(Product.images))
+    therefore never re-activate) a deactivated product through it.
+
+    F24 — also returns a real total count (same subquery-count pattern as
+    customers/service.py::list_customers_admin), so a caller paginating
+    the admin Catalog page can show "N products" without guessing."""
+    stmt = select(Product)
     if category_id:
         stmt = stmt.where(Product.category_id == category_id)
     if is_active is not None:
         stmt = stmt.where(Product.is_active == is_active)
     if q:
         stmt = stmt.where(Product.name.ilike(f"%{q}%"))
-    stmt = stmt.order_by(Product.created_at.desc()).limit(limit).offset(offset)
-    return list(db.execute(stmt).scalars().unique().all())
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    stmt = (
+        stmt.options(selectinload(Product.variants), selectinload(Product.images))
+        .order_by(Product.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    products = list(db.execute(stmt).scalars().unique().all())
+    return products, total
 
 
 def get_product_or_404(db: Session, product_id: str) -> Product:

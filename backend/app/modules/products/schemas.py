@@ -236,6 +236,19 @@ class ProductAdminOut(BaseModel):
     images: list[ImageOut]
 
 
+class ProductAdminListOut(BaseModel):
+    """F24 (admin Catalog redesign) — GET /products/admin already took
+    real `limit`/`offset`, but returned a bare list with no way for a
+    caller to know how many products exist beyond the current page (the
+    frontend was silently capped at the default 50). Same
+    items/total/limit/offset shape as CustomerAdminListOut."""
+
+    items: list[ProductAdminOut]
+    total: int
+    limit: int
+    offset: int
+
+
 class SearchResultOut(BaseModel):
     query: str
     results: list[ProductListItemOut]

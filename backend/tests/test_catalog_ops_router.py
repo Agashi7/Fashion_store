@@ -80,10 +80,42 @@ def test_admin_list_products_includes_inactive(client, db_session):
 
     resp = client.get("/api/v1/products/admin", params={"category_id": category.id}, headers=headers)
     assert resp.status_code == 200, resp.text
-    ids = {p["id"] for p in resp.json()}
+    body = resp.json()
+    ids = {p["id"] for p in body["items"]}
     assert active.id in ids
     assert inactive.id in ids
+    assert body["total"] == 2  # F24 — the real total, not just this page's count
 
     resp = client.get("/api/v1/products/admin", params={"category_id": category.id, "is_active": False}, headers=headers)
-    ids = {p["id"] for p in resp.json()}
+    body = resp.json()
+    ids = {p["id"] for p in body["items"]}
     assert ids == {inactive.id}
+    assert body["total"] == 1
+
+
+def test_admin_list_products_total_reflects_full_count_beyond_page(client, db_session):
+    """F24 — the whole point of wrapping this in items/total: total must
+    stay the real full count even when limit caps what's returned in
+    items, so a paginating caller isn't left guessing how many pages
+    there are."""
+    token = _staff_token(db_session)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Page Cat", slug="page-cat"))
+    for i in range(5):
+        product_service.create_product(
+            db_session,
+            ProductCreateIn(name=f"Page Item {i}", slug=f"page-item-{i}", category_id=category.id, base_price=100),
+        )
+
+    resp = client.get("/api/v1/products/admin", params={"category_id": category.id, "limit": 2, "offset": 0}, headers=headers)
+    body = resp.json()
+    assert len(body["items"]) == 2
+    assert body["total"] == 5
+    assert body["limit"] == 2
+    assert body["offset"] == 0
+
+    resp = client.get("/api/v1/products/admin", params={"category_id": category.id, "limit": 2, "offset": 4}, headers=headers)
+    body = resp.json()
+    assert len(body["items"]) == 1  # last page, only 1 left
+    assert body["total"] == 5

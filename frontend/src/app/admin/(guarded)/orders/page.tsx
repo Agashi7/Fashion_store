@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PaymentStatusPill } from "@/components/admin/OrderStatusPill";
 import { Pagination } from "@/components/admin/Pagination";
+import { Thumb } from "@/components/admin/Thumb";
 import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order, OrderStatus, PaymentType } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
@@ -314,7 +314,7 @@ function OrdersQueue() {
                   className="flex w-full flex-col gap-1.5 rounded-lg border border-line p-3 text-left text-sm hover:border-accent"
                 >
                   <div className="flex items-center gap-2">
-                    <ItemThumb url={item.product_image_url} name={item.product_name} />
+                    <Thumb url={item.product_image_url} alt={item.product_name} />
                     <div className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-ink">{item.product_name}</span>
                       <span className="text-xs text-ink-soft">Qty {item.quantity}</span>
@@ -368,7 +368,7 @@ function OrdersQueue() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <ItemThumb url={item.product_image_url} name={item.product_name} />
+                        <Thumb url={item.product_image_url} alt={item.product_name} />
                         <div className="flex flex-col">
                           <span className="text-ink">{item.product_name}</span>
                           <span className="text-[11px] text-ink-soft">
@@ -395,18 +395,6 @@ function OrdersQueue() {
 
           <Pagination page={page} totalPages={totalPages} onChange={setPage} totalItems={rows.length} pageSize={PAGE_SIZE} />
         </div>
-      )}
-    </div>
-  );
-}
-
-function ItemThumb({ url, name }: { url: string | null | undefined; name: string }) {
-  return (
-    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-line">
-      {url ? (
-        <Image src={url} alt={name} fill sizes="40px" className="object-cover" />
-      ) : (
-        <div className="flex h-full items-center justify-center text-[10px] text-ink-soft">—</div>
       )}
     </div>
   );
