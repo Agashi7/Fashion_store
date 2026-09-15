@@ -1419,6 +1419,21 @@ npm run generate:api-types
   horizontal overflow. 8 new backend tests (346 total), `tsc --noEmit`,
   `eslint`, and the full backend suite all pass.
 
+### F21 follow-up — mobile card view for admin tables
+
+Asked to replace the sideways-scrolling `<table>` with a card layout
+below phone width. Scoped to the two real data tables this redesign
+introduced/touched — Dashboard's Recent Transactions and the Customers
+list — rather than the older Reporting export page's dense multi-column
+report tables, which are a different, desktop-oriented tool. Chose an
+automatic responsive switch (Tailwind `sm:hidden` / `hidden sm:block`)
+over a manual toggle: a phone screen doesn't have room for a control
+whose only job is picking the layout that already fits, and the table
+markup, real data, and links are identical either way — only the
+presentation changes at the breakpoint. Verified live at both 390px and
+1400px widths: zero horizontal overflow, zero console errors, and the
+desktop table pixel-unchanged from before.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent

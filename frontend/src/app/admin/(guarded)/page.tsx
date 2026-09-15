@@ -187,34 +187,59 @@ function OwnerDashboard() {
         {summary.recent_orders.length === 0 ? (
           <p className="px-4 pb-4 pt-2 text-sm text-ink-soft">No orders yet.</p>
         ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="border-y border-line bg-bg text-xs text-ink-soft">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Customer</th>
-                  <th className="px-4 py-3 font-medium">Date</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Total</th>
-                  <th className="px-4 py-3 font-medium"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.recent_orders.map((order) => (
-                  <tr key={order.id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-3 text-ink">{order.customer_name}</td>
-                    <td className="px-4 py-3 text-ink-soft">{ORDER_DATE.format(new Date(order.created_at))}</td>
-                    <td className="px-4 py-3 text-ink-soft">{STATUS_LABEL[order.status] ?? order.status}</td>
-                    <td className="px-4 py-3 text-ink-soft">{formatInr(order.total)}</td>
-                    <td className="px-4 py-3 text-right">
-                      <Link href={`/admin/orders/${order.id}`} className="text-xs text-accent underline">
-                        View →
-                      </Link>
-                    </td>
+          <>
+            {/* Below sm: a real table just doesn't fit a phone screen without
+                horizontal scrolling — a card per order reads better there.
+                sm and up: the table, unchanged. Same real data either way. */}
+            <ul className="mt-3 flex flex-col gap-2 p-3 sm:hidden">
+              {summary.recent_orders.map((order) => (
+                <li key={order.id}>
+                  <Link
+                    href={`/admin/orders/${order.id}`}
+                    className="flex flex-col gap-1 rounded-lg border border-line p-3 text-sm hover:border-accent"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-ink">{order.customer_name}</span>
+                      <span className="font-semibold text-ink">{formatInr(order.total)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
+                      <span>{ORDER_DATE.format(new Date(order.created_at))}</span>
+                      <span>{STATUS_LABEL[order.status] ?? order.status}</span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-3 hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-[560px] text-left text-sm">
+                <thead className="border-y border-line bg-bg text-xs text-ink-soft">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Customer</th>
+                    <th className="px-4 py-3 font-medium">Date</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Total</th>
+                    <th className="px-4 py-3 font-medium"></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {summary.recent_orders.map((order) => (
+                    <tr key={order.id} className="border-b border-line last:border-0">
+                      <td className="px-4 py-3 text-ink">{order.customer_name}</td>
+                      <td className="px-4 py-3 text-ink-soft">{ORDER_DATE.format(new Date(order.created_at))}</td>
+                      <td className="px-4 py-3 text-ink-soft">{STATUS_LABEL[order.status] ?? order.status}</td>
+                      <td className="px-4 py-3 text-ink-soft">{formatInr(order.total)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <Link href={`/admin/orders/${order.id}`} className="text-xs text-accent underline">
+                          View →
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

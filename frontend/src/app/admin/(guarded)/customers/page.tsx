@@ -149,48 +149,83 @@ export default function CustomersPage() {
       {customers?.length === 0 && <p className="text-sm text-ink-soft">No customers match this search.</p>}
 
       {customers && customers.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="border-b border-line bg-bg text-xs text-ink-soft">
-              <tr>
-                <th className="px-4 py-3 font-medium">Customer ID</th>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Phone</th>
-                <th className="px-4 py-3 font-medium">Order Count</th>
-                <th className="px-4 py-3 font-medium">Total Spend</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {customers.map((customer) => {
-                const status = customerStatus(customer);
-                return (
-                  <tr key={customer.id} className="border-b border-line last:border-0">
-                    {/* A real (shortened) id, not the design's fabricated
-                        sequential #CUST001 — this backend has never
-                        assigned customers a sequential number. */}
-                    <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{customer.id.slice(0, 8).toUpperCase()}</td>
-                    <td className="px-4 py-3 text-ink">{customer.name ?? "—"}</td>
-                    <td className="px-4 py-3 text-ink-soft">{customer.phone}</td>
-                    <td className="px-4 py-3 text-ink-soft">{customer.order_count}</td>
-                    <td className="px-4 py-3 text-ink-soft">{formatInr(customer.lifetime_value)}</td>
-                    <td className="px-4 py-3">
+        <div className="rounded-lg border border-line bg-surface">
+          {/* Below sm: a 6-column table doesn't fit a phone screen without
+              horizontal scrolling — a card per customer reads better
+              there. sm and up: the table, unchanged. Same real data
+              either way, including the honest shortened-id/status logic
+              from the table view below. */}
+          <ul className="flex flex-col gap-2 p-3 sm:hidden">
+            {customers.map((customer) => {
+              const status = customerStatus(customer);
+              return (
+                <li key={customer.id}>
+                  <Link
+                    href={`/admin/customers/${customer.id}`}
+                    className="flex flex-col gap-1.5 rounded-lg border border-line p-3 text-sm hover:border-accent"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-ink">{customer.name ?? "—"}</span>
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.className}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-current" />
                         {status.label}
                       </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <Link href={`/admin/customers/${customer.id}`} className="text-xs text-accent underline">
-                        View →
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    </div>
+                    <span className="font-mono text-xs text-ink-soft">#{customer.id.slice(0, 8).toUpperCase()}</span>
+                    <span className="text-xs text-ink-soft">{customer.phone}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
+                      <span>{customer.order_count} orders</span>
+                      <span className="font-medium text-ink">{formatInr(customer.lifetime_value)}</span>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="border-b border-line bg-bg text-xs text-ink-soft">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Customer ID</th>
+                  <th className="px-4 py-3 font-medium">Name</th>
+                  <th className="px-4 py-3 font-medium">Phone</th>
+                  <th className="px-4 py-3 font-medium">Order Count</th>
+                  <th className="px-4 py-3 font-medium">Total Spend</th>
+                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.map((customer) => {
+                  const status = customerStatus(customer);
+                  return (
+                    <tr key={customer.id} className="border-b border-line last:border-0">
+                      {/* A real (shortened) id, not the design's fabricated
+                          sequential #CUST001 — this backend has never
+                          assigned customers a sequential number. */}
+                      <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{customer.id.slice(0, 8).toUpperCase()}</td>
+                      <td className="px-4 py-3 text-ink">{customer.name ?? "—"}</td>
+                      <td className="px-4 py-3 text-ink-soft">{customer.phone}</td>
+                      <td className="px-4 py-3 text-ink-soft">{customer.order_count}</td>
+                      <td className="px-4 py-3 text-ink-soft">{formatInr(customer.lifetime_value)}</td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.className}`}>
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                          {status.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Link href={`/admin/customers/${customer.id}`} className="text-xs text-accent underline">
+                          View →
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
           <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         </div>
