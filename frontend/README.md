@@ -1651,6 +1651,50 @@ pass.
   overflow at 1400px and 390px. `tsc --noEmit`, `eslint`, the full
   350-test backend suite, and a clean production build all pass.
 
+## Architecture notes (Phase F25 — Admin Returns Redesign)
+
+- **Source**: no new screenshot this phase — continued in the shell's
+  established visual language.
+- **No backend changes needed** — a first for this run of admin
+  redesigns. Everything the KPI row and cards need was already real and
+  available: F23 already added `product_image_url` to order line items,
+  and a refund amount was never stored on the `Return` row itself (by
+  design — see returns/models.py's own note), so it's the same
+  `price_at_purchase * quantity` the reporting module recomputes,
+  already sitting on the matched order line item this page already
+  fetches via `listAdminOrders()`.
+- **Real KPI row** (Total requests / Pending / Refunded / Total
+  refunded) computed from the full, always-unfiltered return list —
+  independent of whichever status tab is active, same pattern as Orders/
+  Customers/Catalog. "Total refunded" is a real ₹ sum, not a count.
+- **Status tabs** replace the old dropdown (All/Requested/Approved/
+  Rejected/Refunded) — kept "Approved" for completeness even though the
+  live resolve flow never actually reaches it (both refund paths
+  complete synchronously straight to "Refunded"), rather than silently
+  dropping a real, schema-valid status.
+- **Found and fixed a real pre-existing bug while redesigning this exact
+  card**: the refund-type `<select>`'s longest option text had no width
+  constraint, so on a phone-width screen the unconstrained native select
+  forced the whole page to scroll horizontally. `w-full sm:w-auto` fixes
+  it — same "touched this code directly, so fixed it" reasoning as
+  F20b's mobile-sidebar regression.
+- Real client-side search (order id/customer/product) and pagination
+  (`components/admin/Pagination`, `components/admin/Thumb` for the
+  product image) — the approve/reject workflow inside each card is kept
+  exactly as it was (already real and functional), not flattened into a
+  read-only table the way Orders/Catalog were, since the inline
+  resolution controls don't reasonably fit a compact table row.
+- **Verified live**: seeded 3 real delivered orders → real return
+  requests (one refunded via store credit, one rejected, one left
+  pending) plus the one pre-existing return already in the database;
+  confirmed real KPI counts, tab filtering, search, the "Approve &
+  refund" action live-updating the KPIs end-to-end (Pending 1→0,
+  Refunded 2→3, Total refunded ₹4,898→₹5,798), zero console errors, and
+  zero horizontal overflow at both 1400px and 390px after the select-
+  width fix. `tsc --noEmit`, `eslint` (zero warnings, no disables
+  needed), the unchanged 350-test backend suite, and a clean production
+  build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2195,3 +2239,24 @@ pass.
       three unaffected pages all confirmed working, zero console errors,
       zero horizontal overflow. `tsc --noEmit`, `eslint`, the full
       350-test backend suite, and a clean production build all pass.
+- [x] **F25 — Admin Returns Redesign**: no new screenshot, continued in
+      the shell's visual language. No backend changes needed — a
+      refund amount was never stored on the `Return` row (by design),
+      so it's the same real `price_at_purchase * quantity` already
+      sitting on the matched order line item this page already fetches.
+      Real KPI row (Total requests/Pending/Refunded/Total refunded ₹),
+      independent of the active status tab. Status tabs replace the old
+      dropdown, kept "Approved" for completeness even though the live
+      resolve flow never actually reaches it. Found and fixed a real
+      pre-existing bug while redesigning this exact card: the
+      refund-type `<select>`'s unconstrained width forced horizontal
+      scroll on phone width — `w-full sm:w-auto` fixes it. Real
+      client-side search + pagination; the inline approve/reject
+      workflow kept exactly as it was rather than flattened into a
+      table. Verified live: seeded real delivered orders through to
+      real return requests (refunded/rejected/pending), confirmed KPI
+      counts, tab filtering, search, and the "Approve & refund" action
+      live-updating the KPIs end-to-end, zero console errors, zero
+      horizontal overflow after the fix. `tsc --noEmit`, `eslint` (zero
+      warnings), the unchanged 350-test backend suite, and a clean
+      production build all pass.
