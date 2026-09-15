@@ -3166,6 +3166,8 @@ export interface components {
             price_at_purchase: number;
             /** Line Total */
             line_total: number;
+            /** Product Image Url */
+            product_image_url?: string | null;
         };
         /** OrderOut */
         OrderOut: {
@@ -3198,6 +3200,7 @@ export interface components {
              */
             created_at: string;
             payment_type?: components["schemas"]["PaymentType"] | null;
+            payment_status?: components["schemas"]["PaymentStatus"] | null;
             /** Razorpay Order Id */
             razorpay_order_id?: string | null;
             /** Razorpay Key Id */
@@ -3237,6 +3240,11 @@ export interface components {
          * @enum {string}
          */
         OutOfStockBehavior: "auto_hide" | "notify_me";
+        /**
+         * PaymentStatus
+         * @enum {string}
+         */
+        PaymentStatus: "pending" | "authorized" | "paid" | "failed" | "refunded" | "partially_refunded";
         /**
          * PaymentType
          * @enum {string}

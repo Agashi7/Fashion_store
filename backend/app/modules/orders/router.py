@@ -74,6 +74,7 @@ def _to_out(db: Session, order: Order) -> OrderOut:
         ],
         created_at=order.created_at,
         payment_type=payment.payment_type if payment else None,
+        payment_status=payment.status if payment else None,
         razorpay_order_id=payment.razorpay_order_id if payment else None,
         courier_partner=order.courier_partner,
         tracking_number=order.tracking_number,

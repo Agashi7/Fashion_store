@@ -10,6 +10,9 @@ import type { Order } from "@/lib/api/cart";
 export type { Order };
 export type OrderStatus = ApiComponents["schemas"]["OrderStatus"];
 export type PaymentType = ApiComponents["schemas"]["PaymentType"];
+// F23 — the real Payment row's status (paid/pending/failed/...), now
+// surfaced on OrderOut for the admin Orders page's Payment Status column.
+export type PaymentStatus = ApiComponents["schemas"]["PaymentStatus"];
 export type CourierAssignInput = ApiComponents["schemas"]["CourierAssignIn"];
 
 export interface AdminOrderFilters {

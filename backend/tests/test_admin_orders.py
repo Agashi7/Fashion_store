@@ -6,6 +6,7 @@ from app.modules.customers.models import Customer
 from app.modules.orders import service as order_service
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.payments.models import Payment, PaymentStatus
 from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
 from app.modules.settings import service as settings_service
@@ -157,3 +158,69 @@ def test_admin_queue_exposes_customer_and_shipping_address(db_session, client):
     assert row["customer_name"]  # falls back to "Customer" when unnamed, but is never blank
     assert row["shipping_address"]["city"] == "Kovilpatti"
     assert row["shipping_address"]["pincode"] == "628502"
+
+
+def test_admin_queue_exposes_real_payment_status(client, db_session):
+    """F23 (admin Orders redesign) needs the actual Payment row's status
+    (pending/authorized/paid/...), not just payment_type — a COD order is
+    genuinely unpaid until reconciled, which payment_type alone can't say."""
+    token = _staff_token(db_session, phone="+919222200012")
+    headers = {"Authorization": f"Bearer {token}"}
+    customer = _make_customer(db_session, phone="+919222200013")
+    order = _place_cod_order(db_session, customer, pincode="628503")
+
+    payment = db_session.query(Payment).filter(Payment.order_id == order.id).one()
+    assert payment.status == PaymentStatus.PENDING  # real: COD starts unpaid
+
+    resp = client.get("/api/v1/orders/admin", headers=headers)
+    row = next(o for o in resp.json() if o["id"] == order.id)
+    assert row["payment_status"] == "pending"
+
+    payment.status = PaymentStatus.PAID
+    db_session.commit()
+
+    resp = client.get("/api/v1/orders/admin", headers=headers)
+    row = next(o for o in resp.json() if o["id"] == order.id)
+    assert row["payment_status"] == "paid"
+
+
+def test_admin_queue_exposes_real_product_image_on_line_items(client, db_session):
+    """F23 (admin Orders redesign) needs a real per-line-item product
+    thumbnail — same primary-image pick already used on PLP/PDP/cart,
+    not a fabricated placeholder."""
+    token = _staff_token(db_session, phone="+919222200014")
+    headers = {"Authorization": f"Bearer {token}"}
+    customer = _make_customer(db_session, phone="+919222200015")
+
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628504"))
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Cat-img", slug="cat-img"))
+    product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="Imaged Item", slug="imaged-item", category_id=category.id, base_price=500,
+            variants=[VariantIn(size="M", color="Red", sku="SKU-IMG", price=500, stock_qty=5)],
+        ),
+    )
+    product_service.add_image(db_session, product.id, url="https://example.com/imaged-item.jpg", is_primary=True)
+
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(delivery_method="cod", address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628504")),
+    )
+
+    resp = client.get("/api/v1/orders/admin", headers=headers)
+    row = next(o for o in resp.json() if o["id"] == order.id)
+    assert row["items"][0]["product_image_url"] == "https://example.com/imaged-item.jpg"
+
+
+def test_order_item_image_is_none_when_product_has_no_image(client, db_session):
+    token = _staff_token(db_session, phone="+919222200016")
+    headers = {"Authorization": f"Bearer {token}"}
+    customer = _make_customer(db_session, phone="+919222200017")
+    order = _place_cod_order(db_session, customer, pincode="628505")
+
+    resp = client.get("/api/v1/orders/admin", headers=headers)
+    row = next(o for o in resp.json() if o["id"] == order.id)
+    assert row["items"][0]["product_image_url"] is None

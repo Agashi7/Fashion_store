@@ -1,26 +1,67 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { OrderStatusPill, ORDER_STATUS_LABEL } from "@/components/admin/OrderStatusPill";
+import { OrderStatusPill, PaymentStatusPill } from "@/components/admin/OrderStatusPill";
+import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
 import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order, OrderStatus, PaymentType } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { formatInr } from "@/lib/format";
 
-const STATUS_OPTIONS: OrderStatus[] = [
-  "placed",
-  "confirmed",
-  "packed",
-  "shipped",
-  "out_for_delivery",
-  "delivered",
-  "cancelled",
-  "returned",
-];
 const PAYMENT_OPTIONS: PaymentType[] = ["cod", "prepaid_full", "cod_token_advance"];
+const PAGE_SIZE = 9;
+
+type StatusTab = "all" | "processing" | "shipping" | "completed" | "cancelled";
+
+// The reference design's 4 tabs (All/Shipping/Completed/Cancelled) don't
+// have a home for placed/confirmed/packed orders — those haven't shipped
+// yet, so folding them into "Shipping" would misreport real fulfillment
+// state. A 5th "Processing" tab gives every real OrderStatus a true home.
+const STATUS_TAB_STATUSES: Record<Exclude<StatusTab, "all">, OrderStatus[]> = {
+  processing: ["placed", "confirmed", "packed"],
+  shipping: ["shipped", "out_for_delivery"],
+  completed: ["delivered"],
+  cancelled: ["cancelled", "returned"],
+};
+
+const STATUS_TABS: { key: StatusTab; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "processing", label: "Processing" },
+  { key: "shipping", label: "Shipping" },
+  { key: "completed", label: "Completed" },
+  { key: "cancelled", label: "Cancelled" },
+];
+
+function statusTabFor(status: OrderStatus | ""): StatusTab {
+  if (!status) return "all";
+  for (const [tab, statuses] of Object.entries(STATUS_TAB_STATUSES) as [StatusTab, OrderStatus[]][]) {
+    if (statuses.includes(status)) return tab;
+  }
+  return "all";
+}
+
+type SortKey = "newest" | "oldest" | "price_desc" | "price_asc";
+
+// A row per product within an order (the reference design's own table
+// shape), not per order — an order with 3 items shows 3 rows, each
+// carrying that order's real id/customer/date/status alongside its own
+// real product/qty/price.
+type OrderLineRow = { order: Order; item: Order["items"][number] };
+
+function monthBounds(month: string): { dateFrom: string; dateTo: string } {
+  if (!month) return { dateFrom: "", dateTo: "" };
+  const [year, mo] = month.split("-").map(Number);
+  const toIso = (d: Date) => d.toISOString().slice(0, 10);
+  return { dateFrom: toIso(new Date(year, mo - 1, 1)), dateTo: toIso(new Date(year, mo, 0)) };
+}
+
+function csvCell(value: string): string {
+  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
 
 // useSearchParams() (for the dashboard's `?status=confirmed` deep link)
 // needs a Suspense boundary, same as the login pages.
@@ -35,32 +76,39 @@ export default function AdminOrdersPage() {
 function OrdersQueue() {
   const searchParams = useSearchParams();
 
-  const [status, setStatus] = useState<OrderStatus | "">((searchParams.get("status") as OrderStatus) || "");
+  const [statusTab, setStatusTab] = useState<StatusTab>(statusTabFor((searchParams.get("status") as OrderStatus) || ""));
   const [paymentType, setPaymentType] = useState<PaymentType | "">("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [month, setMonth] = useState(""); // "" = all time, real filter either way
   const [pincode, setPincode] = useState("");
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SortKey>("newest");
+  const [page, setPage] = useState(0);
 
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // A separate, always-unfiltered fetch for the KPI row above — so
   // "Total orders" etc. reflect the whole queue regardless of whatever
-  // status/date/pincode filter is currently narrowing the table below,
-  // same "overview stays independent of the filter" idea as the
-  // Customers page's own overview panel. There's no dedicated backend
-  // stats endpoint (GET /orders/admin is the only admin read route), so
-  // these are real counts derived client-side from the same real data —
-  // not a fabricated trend or percentage alongside them.
+  // filter is currently narrowing the table below, same "overview stays
+  // independent of the filter" idea as the Customers page's own overview
+  // panel. There's no dedicated backend stats endpoint (GET /orders/admin
+  // is the only admin read route), so these are real counts derived
+  // client-side from the same real data — not a fabricated trend.
   const [allOrders, setAllOrders] = useState<Order[] | null>(null);
 
   useEffect(() => {
     listAdminOrders().then(setAllOrders).catch(() => setAllOrders(null));
   }, []);
 
+  const { dateFrom, dateTo } = monthBounds(month);
+
+  // Status is deliberately not sent to the backend here — a tab covers
+  // several real statuses at once (e.g. "Processing" = placed+confirmed+
+  // packed), which the single-status backend filter can't express in one
+  // call. Applied client-side below instead, over this same real,
+  // already-fetched set.
   useEffect(() => {
     listAdminOrders({
-      status: status || undefined,
       paymentType: paymentType || undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
@@ -68,7 +116,7 @@ function OrdersQueue() {
     })
       .then(setOrders)
       .catch((err) => setError(errorMessage(err)));
-  }, [status, paymentType, dateFrom, dateTo, pincode]);
+  }, [paymentType, dateFrom, dateTo, pincode]);
 
   const kpis = useMemo(() => {
     if (!allOrders) return null;
@@ -81,6 +129,75 @@ function OrdersQueue() {
     };
   }, [allOrders]);
 
+  const rows = useMemo(() => {
+    if (!orders) return null;
+    const statusFiltered = statusTab === "all" ? orders : orders.filter((o) => STATUS_TAB_STATUSES[statusTab].includes(o.status));
+    const flattened: OrderLineRow[] = statusFiltered.flatMap((order) => order.items.map((item) => ({ order, item })));
+
+    const q = search.trim().toLowerCase();
+    const searched = q
+      ? flattened.filter(
+          ({ order, item }) =>
+            order.id.toLowerCase().includes(q) ||
+            order.customer_name.toLowerCase().includes(q) ||
+            item.product_name.toLowerCase().includes(q),
+        )
+      : flattened;
+
+    const sorted = [...searched].sort((a, b) => {
+      switch (sort) {
+        case "oldest":
+          return new Date(a.order.created_at).getTime() - new Date(b.order.created_at).getTime();
+        case "price_desc":
+          return b.item.line_total - a.item.line_total;
+        case "price_asc":
+          return a.item.line_total - b.item.line_total;
+        case "newest":
+        default:
+          return new Date(b.order.created_at).getTime() - new Date(a.order.created_at).getTime();
+      }
+    });
+    return sorted;
+  }, [orders, statusTab, search, sort]);
+
+  // A new filter/search/sort invalidates the current page — adjusted
+  // here, at render time (same pattern as the Customers page's own
+  // search-reset), rather than in its own effect.
+  const pageSignature = `${statusTab}|${paymentType}|${month}|${pincode}|${search}|${sort}`;
+  const [pagedForSignature, setPagedForSignature] = useState(pageSignature);
+  if (pagedForSignature !== pageSignature) {
+    setPagedForSignature(pageSignature);
+    setPage(0);
+  }
+
+  const totalPages = rows ? Math.max(1, Math.ceil(rows.length / PAGE_SIZE)) : 1;
+  const pageRows = rows?.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [];
+
+  function handleExport() {
+    if (!rows || rows.length === 0) return;
+    const header = ["Order ID", "Customer", "Date", "Product", "Size", "Color", "Qty", "Price", "Payment Status", "Order Status"];
+    const csvRows = rows.map(({ order, item }) => [
+      order.id,
+      order.customer_name,
+      new Date(order.created_at).toISOString().slice(0, 10),
+      item.product_name,
+      item.size,
+      item.color,
+      String(item.quantity),
+      item.price_at_purchase.toFixed(2),
+      order.payment_status ?? "",
+      order.status,
+    ]);
+    const csv = [header, ...csvRows].map((r) => r.map(csvCell).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     // No page-level <h1> — the admin topbar already shows "Orders" for
     // this route (lib/admin/nav.ts's getPageTitle).
@@ -92,18 +209,65 @@ function OrdersQueue() {
         <StatCard label="Delivered" value={kpis ? String(kpis.delivered) : "…"} />
       </div>
 
-      <div className="flex flex-wrap gap-3 rounded-lg border border-line bg-surface p-3">
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value as OrderStatus | "")}
-          className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
-        >
-          <option value="">All statuses</option>
-          {STATUS_OPTIONS.map((s) => (
-            <option key={s} value={s}>
-              {ORDER_STATUS_LABEL[s]}
-            </option>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1 rounded-md border border-line bg-surface p-1">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setStatusTab(tab.key)}
+              className={`rounded px-3 py-1.5 text-xs font-medium ${
+                statusTab === tab.key ? "bg-accent text-accent-ink" : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              {tab.label}
+            </button>
           ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
+            <input
+              type="month"
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
+              className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
+              aria-label="Filter by month"
+            />
+            {month && (
+              <button type="button" onClick={() => setMonth("")} className="text-xs text-ink-soft hover:text-ink" aria-label="Clear month filter">
+                ✕
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={!rows || rows.length === 0}
+            className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent disabled:opacity-40"
+          >
+            ↓ Export
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3 rounded-lg border border-line bg-surface p-3">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by order ID, customer, or product…"
+          className="min-w-[220px] flex-1 rounded-md border border-line bg-bg px-3 py-1.5 text-sm"
+        />
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value as SortKey)}
+          className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
+          aria-label="Sort by"
+        >
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="price_desc">Price: high to low</option>
+          <option value="price_asc">Price: low to high</option>
         </select>
         <select
           value={paymentType}
@@ -118,20 +282,6 @@ function OrdersQueue() {
           ))}
         </select>
         <input
-          type="date"
-          value={dateFrom}
-          onChange={(e) => setDateFrom(e.target.value)}
-          className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
-          aria-label="From date"
-        />
-        <input
-          type="date"
-          value={dateTo}
-          onChange={(e) => setDateTo(e.target.value)}
-          className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
-          aria-label="To date"
-        />
-        <input
           value={pincode}
           onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
           placeholder="Pincode"
@@ -140,74 +290,90 @@ function OrdersQueue() {
       </div>
 
       {error && <p className="text-sm text-danger">{error}</p>}
-      {orders === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-      {orders?.length === 0 && <p className="text-sm text-ink-soft">No orders match these filters.</p>}
+      {rows === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
+      {rows?.length === 0 && <p className="text-sm text-ink-soft">No orders match these filters.</p>}
 
-      {orders && orders.length > 0 && (
-        <>
+      {rows && rows.length > 0 && (
+        <div className="rounded-lg border border-line bg-surface">
           {/* Below sm: a real table doesn't fit a phone screen without
-              horizontal scrolling — a card per order reads better there.
-              sm and up: the table. Same real data, same link, either way. */}
-          <ul className="flex flex-col gap-2 sm:hidden">
-            {orders.map((order) => (
-              <li key={order.id}>
+              horizontal scrolling — a card per line item reads better
+              there. sm and up: the table. Same real data either way. */}
+          <ul className="flex flex-col gap-2 p-3 sm:hidden">
+            {pageRows.map(({ order, item }) => (
+              <li key={item.id}>
                 <Link
                   href={`/admin/orders/${order.id}`}
-                  className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-4 text-sm hover:border-accent"
+                  className="flex flex-col gap-1.5 rounded-lg border border-line p-3 text-sm hover:border-accent"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-ink">{order.id.slice(0, 8)}</span>
-                    <span className="font-semibold text-ink">{formatInr(order.total)}</span>
+                  <div className="flex items-center gap-2">
+                    <ItemThumb url={item.product_image_url} name={item.product_name} />
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-ink">{item.product_name}</span>
+                      <span className="text-xs text-ink-soft">
+                        {item.size}/{item.color} · Qty {item.quantity}
+                      </span>
+                    </div>
+                    <span className="font-semibold text-ink">{formatInr(item.line_total)}</span>
                   </div>
-                  <span className="text-xs text-ink-soft">
-                    {order.customer_name} · {order.shipping_address.city} — {order.shipping_address.pincode}
+                  <span className="font-mono text-xs text-ink-soft">
+                    {order.id.slice(0, 8)} · {order.customer_name}
                   </span>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-soft">
                       {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                      {" · "}
-                      {order.payment_type ?? "—"}
                     </span>
-                    <OrderStatusPill status={order.status} />
+                    <div className="flex items-center gap-1.5">
+                      <PaymentStatusPill status={order.payment_status} />
+                      <OrderStatusPill status={order.status} />
+                    </div>
                   </div>
                 </Link>
               </li>
             ))}
           </ul>
 
-          <div className="hidden overflow-x-auto rounded-lg border border-line bg-surface sm:block">
-            <table className="w-full min-w-[820px] text-left text-sm">
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[980px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-xs text-ink-soft">
                 <tr>
+                  <th className="px-4 py-3 font-medium">Product</th>
                   <th className="px-4 py-3 font-medium">Order ID</th>
                   <th className="px-4 py-3 font-medium">Customer</th>
                   <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 font-medium">Qty</th>
+                  <th className="px-4 py-3 font-medium">Price</th>
                   <th className="px-4 py-3 font-medium">Payment</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Total</th>
                   <th className="px-4 py-3 font-medium"></th>
                 </tr>
               </thead>
               <tbody>
-                {orders.map((order) => (
-                  <tr key={order.id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-3 font-mono text-xs text-ink-soft">{order.id.slice(0, 8)}</td>
+                {pageRows.map(({ order, item }) => (
+                  <tr key={item.id} className="border-b border-line last:border-0">
                     <td className="px-4 py-3">
-                      <div className="flex flex-col">
-                        <span className="text-ink">{order.customer_name}</span>
-                        <span className="text-xs text-ink-soft">
-                          {order.shipping_address.city} — {order.shipping_address.pincode}
-                        </span>
+                      <div className="flex items-center gap-3">
+                        <ItemThumb url={item.product_image_url} name={item.product_name} />
+                        <div className="flex flex-col">
+                          <span className="text-ink">{item.product_name}</span>
+                          <span className="text-xs text-ink-soft">
+                            {item.size} / {item.color}
+                          </span>
+                        </div>
                       </div>
                     </td>
+                    <td className="px-4 py-3 font-mono text-xs text-ink-soft">{order.id.slice(0, 8)}</td>
+                    <td className="px-4 py-3 text-ink-soft">{order.customer_name}</td>
                     <td className="px-4 py-3 text-ink-soft">
                       {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                     </td>
-                    <td className="px-4 py-3 text-ink-soft">{order.payment_type ?? "—"}</td>
+                    <td className="px-4 py-3 text-ink-soft">{item.quantity}</td>
+                    <td className="px-4 py-3 font-semibold text-ink">{formatInr(item.line_total)}</td>
+                    <td className="px-4 py-3">
+                      <PaymentStatusPill status={order.payment_status} />
+                    </td>
                     <td className="px-4 py-3">
                       <OrderStatusPill status={order.status} />
                     </td>
-                    <td className="px-4 py-3 font-semibold text-ink">{formatInr(order.total)}</td>
                     <td className="px-4 py-3 text-right">
                       <Link href={`/admin/orders/${order.id}`} className="text-xs text-accent underline">
                         View →
@@ -218,7 +384,21 @@ function OrdersQueue() {
               </tbody>
             </table>
           </div>
-        </>
+
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} totalItems={rows.length} pageSize={PAGE_SIZE} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ItemThumb({ url, name }: { url: string | null | undefined; name: string }) {
+  return (
+    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-line">
+      {url ? (
+        <Image src={url} alt={name} fill sizes="40px" className="object-cover" />
+      ) : (
+        <div className="flex h-full items-center justify-center text-[10px] text-ink-soft">—</div>
       )}
     </div>
   );

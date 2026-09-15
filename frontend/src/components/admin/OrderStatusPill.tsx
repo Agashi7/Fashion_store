@@ -39,3 +39,39 @@ export function OrderStatusPill({ status }: { status: string }) {
     </span>
   );
 }
+
+/** F23 — the real Payment row's status (see Payment.status in
+ * app/modules/payments/models.py), not the reference design's flattened
+ * "Complete vs Cash On Delivery": a COD order genuinely is unpaid until
+ * reconciled, and "authorized"/"partially_refunded" are real states this
+ * store's Razorpay integration can actually be in. */
+export const PAYMENT_STATUS_LABEL: Record<string, string> = {
+  pending: "Pending",
+  authorized: "Authorized",
+  paid: "Paid",
+  failed: "Failed",
+  refunded: "Refunded",
+  partially_refunded: "Partially refunded",
+};
+
+const PAYMENT_STATUS_STYLE: Record<string, string> = {
+  pending: "bg-warn-soft text-warn",
+  authorized: "bg-warn-soft text-warn",
+  paid: "bg-good-soft text-good",
+  failed: "bg-danger/10 text-danger",
+  refunded: "bg-danger/10 text-danger",
+  partially_refunded: "bg-warn-soft text-warn",
+};
+
+export function PaymentStatusPill({ status }: { status: string | null | undefined }) {
+  if (!status) return <span className="text-xs text-ink-soft">—</span>;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
+        PAYMENT_STATUS_STYLE[status] ?? "border border-line text-ink-soft"
+      }`}
+    >
+      {PAYMENT_STATUS_LABEL[status] ?? status}
+    </span>
+  );
+}

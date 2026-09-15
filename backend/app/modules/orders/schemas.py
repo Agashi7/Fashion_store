@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from app.modules.cart.checkout_schemas import InlineAddressIn
 from app.modules.customers.schemas import AddressOut
 from app.modules.orders.models import OrderStatus
-from app.modules.payments.models import PaymentType
+from app.modules.payments.models import PaymentStatus, PaymentType
 
 
 class PlaceOrderIn(BaseModel):
@@ -56,6 +56,10 @@ class OrderItemOut(BaseModel):
     quantity: int
     price_at_purchase: float
     line_total: float
+    # F23 — the admin Orders redesign's real per-line-item product
+    # thumbnail. Same "primary image, else first image, else none" pick
+    # already used by the storefront (products/service.py, cart/service.py).
+    product_image_url: str | None = None
 
 
 class OrderStatusLogOut(BaseModel):
@@ -80,6 +84,12 @@ class OrderOut(BaseModel):
     status_history: list[OrderStatusLogOut]
     created_at: datetime
     payment_type: PaymentType | None = None
+    # F23 — the admin Orders redesign's real Payment Status column: the
+    # actual Payment row's status (pending/authorized/paid/failed/
+    # refunded/partially_refunded), not the mockup's flattened "Complete
+    # vs Cash On Delivery" — a COD order genuinely is unpaid until
+    # reconciled, and that's real, useful information to keep.
+    payment_status: PaymentStatus | None = None
     razorpay_order_id: str | None = None
     razorpay_key_id: str | None = None
     courier_partner: str | None = None

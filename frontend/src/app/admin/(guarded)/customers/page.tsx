@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
 import { getCustomerOverview } from "@/lib/api/admin-analytics";
@@ -255,50 +256,5 @@ function OverviewTab({
       <span className="text-xl font-semibold text-ink">{value.toLocaleString("en-IN")}</span>
       <span className="text-xs text-ink-soft">{label}</span>
     </button>
-  );
-}
-
-function Pagination({ page, totalPages, onChange }: { page: number; totalPages: number; onChange: (page: number) => void }) {
-  // Current ± 2, plus first/last with an ellipsis between when they'd
-  // otherwise be far from the visible range.
-  const visible = new Set<number>();
-  for (let p = Math.max(0, page - 2); p <= Math.min(totalPages - 1, page + 2); p++) visible.add(p);
-  visible.add(0);
-  visible.add(totalPages - 1);
-  const pages = Array.from(visible).sort((a, b) => a - b);
-
-  return (
-    <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
-      <button
-        type="button"
-        onClick={() => onChange(Math.max(0, page - 1))}
-        disabled={page === 0}
-        className="rounded-md border border-line px-3 py-1.5 text-xs text-ink disabled:opacity-40"
-      >
-        ← Previous
-      </button>
-      <div className="flex items-center gap-1">
-        {pages.map((p, i) => (
-          <span key={p} className="flex items-center gap-1">
-            {i > 0 && pages[i - 1] !== p - 1 && <span className="px-1 text-xs text-ink-soft">…</span>}
-            <button
-              type="button"
-              onClick={() => onChange(p)}
-              className={`h-7 w-7 rounded-md text-xs ${p === page ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"}`}
-            >
-              {p + 1}
-            </button>
-          </span>
-        ))}
-      </div>
-      <button
-        type="button"
-        onClick={() => onChange(Math.min(totalPages - 1, page + 1))}
-        disabled={page >= totalPages - 1}
-        className="rounded-md border border-line px-3 py-1.5 text-xs text-ink disabled:opacity-40"
-      >
-        Next →
-      </button>
-    </div>
   );
 }

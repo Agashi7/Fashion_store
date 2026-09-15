@@ -409,6 +409,18 @@ def get_order_or_404(db: Session, order_id: str) -> Order:
     return order
 
 
+def _primary_image_url(product: Product) -> str | None:
+    """Same small per-module helper as products/service.py and
+    cart/service.py — a genuinely shared *idea* (primary image, else
+    first, else none) but trivial enough that this codebase's own
+    convention is to keep a private copy per module rather than a shared
+    utility for it."""
+    for image in product.images:
+        if image.is_primary:
+            return image.url
+    return product.images[0].url if product.images else None
+
+
 def build_order_line_items(db: Session, order: Order) -> list[dict]:
     """Shared by the order-detail API response and the PDF documents
     (WP08-T42) so the two views of an order's line items can never drift —
@@ -427,6 +439,7 @@ def build_order_line_items(db: Session, order: Order) -> list[dict]:
                 "quantity": item.quantity,
                 "price_at_purchase": float(item.price_at_purchase),
                 "line_total": float(item.price_at_purchase) * item.quantity,
+                "product_image_url": _primary_image_url(product) if product else None,
             }
         )
     return items_out

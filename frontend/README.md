@@ -1494,6 +1494,74 @@ clean production build all pass.
   the full 346-test backend suite (unchanged this phase — no backend
   work needed), and a clean production build all pass.
 
+## Architecture notes (Phase F23 — Orders Redesign from a Real Screenshot)
+
+- **Source**: the user pasted a real screenshot of an e-commerce admin
+  orders screen ("DeliCom" template) after Figma access stayed
+  unavailable (the Starter-plan MCP limit is 20 calls/month, already
+  exhausted — confirmed by reading the server's own rate-limit doc, not
+  just another failed call). Real/adapt/drop plan agreed with the user
+  before building, including one explicit decision point (see below).
+- **Row-per-product-line, not row-per-order.** The screenshot's table
+  shows one product per row; this store's real orders can hold several
+  items, so each order's real `items` are flattened into rows (the same
+  order id repeats when an order has 2+ products) — a real, honest
+  transformation of already-fetched data, not a new information
+  architecture invented for the mockup.
+- **Two small, genuinely additive backend fields** (`OrderOut`/
+  `OrderItemOut` already carried everything else needed):
+  - `product_image_url` per line item — the exact same "primary image,
+    else first, else none" pick already used by products/service.py and
+    cart/service.py, now a third small per-module copy (`orders/
+    service.py::_primary_image_url`) rather than a new shared utility —
+    matching this codebase's own established convention for a helper
+    this trivial.
+  - `payment_status` on the order — the real `Payment.status` enum
+    (pending/authorized/paid/failed/refunded/partially_refunded) was
+    already computed and sitting in `_to_out`'s local `payment` variable,
+    just never returned. Deliberately **not** the screenshot's "Complete
+    vs. Cash On Delivery" wording: a COD order is genuinely unpaid until
+    reconciled, which that binary framing erases.
+  - 4 new backend tests (349 total): payment status reflects a real
+    status transition, product image is the real seeded URL, and is
+    `None` when the product truly has none.
+- **5 status tabs, not 4 — the one explicit call the user made.** The
+  screenshot's All/Shipping/Completed/Cancelled has no home for
+  placed/confirmed/packed orders (they haven't shipped yet); asked the
+  user, who chose adding a "Processing" tab so every real `OrderStatus`
+  has a truthful bucket rather than folding pre-shipping orders into
+  "Shipping".
+- **Real search, sort, month filter, pagination, and export — all
+  client-side**, since `GET /orders/admin` (the only admin order read
+  route) has none of these server-side. Search matches order id,
+  customer name, or product name against the same already-filtered,
+  already-fetched rows; sort (newest/oldest/price) and the "Showing X–Y
+  of Z" pagination (`components/admin/Pagination.tsx`, extracted from
+  the Customers page's own paginator once a second page needed the
+  identical control plus a real count label) operate over that same real
+  set; Export builds a real CSV client-side from whatever's currently
+  filtered/searched/sorted — not a dead button, and not a backend round
+  trip that doesn't exist.
+- **`OrderStatusPill` gained a sibling `PaymentStatusPill`** (same file,
+  same semantic-color convention) for the new Payment column, reused
+  identically in both the mobile card view and the desktop table.
+- **Kept simpler than the screenshot in two places, on purpose**: no
+  row-select checkboxes (there's no bulk action behind them — a
+  non-functional checkbox is worse than no checkbox), and filters stay
+  in an always-visible bar rather than behind a "Filter" icon popover,
+  matching how every other admin list page in this app already exposes
+  its filters.
+- **Verified live**: real seeded product images and varied payment
+  statuses; confirmed status-tab filtering, search, sort, pagination
+  (including a real "Showing 10–14 of 14" second page), and CSV export
+  (downloaded and read back — 14 real rows, correct real values) all
+  work; the order-detail page still renders correctly with the two new
+  schema fields present. Zero console errors and zero horizontal
+  overflow at both 1400px and 390px (external image hosts blocked by
+  this sandbox are the only network errors, same pre-existing quirk
+  noted in earlier phases). `tsc --noEmit`, `eslint`, the full 349-test
+  backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1993,3 +2061,28 @@ clean production build all pass.
       both mobile and desktop width, zero horizontal overflow, zero
       console errors. `tsc --noEmit`, `eslint`, the unchanged 346-test
       backend suite, and a clean production build all pass.
+- [x] **F23 — Orders Redesign from a Real Screenshot**: Figma access
+      stayed unavailable (Starter-plan MCP limit is 20 calls/month,
+      already exhausted), so the user pasted a real admin-orders
+      screenshot instead. Real/adapt/drop plan agreed first, including
+      one explicit user decision: a 5th "Processing" tab alongside the
+      screenshot's All/Shipping/Completed/Cancelled, so pre-shipping
+      orders (placed/confirmed/packed) have a truthful home instead of
+      being folded into "Shipping". Row-per-product-line table (a real
+      order's items flattened, not one row per order) with a real
+      product thumbnail (`product_image_url`, a small additive backend
+      field reusing the same primary-image pick already used elsewhere)
+      and a real Payment Status column (`payment_status`, surfacing the
+      `Payment.status` enum that was already computed server-side but
+      never returned — honestly labeled Paid/Pending/Failed/Refunded,
+      not the screenshot's flattened "Complete vs. Cash On Delivery").
+      Real client-side search/sort/month-filter/pagination/CSV export,
+      since the only admin order endpoint has none of these server-side.
+      New shared `Pagination` component (extracted from the Customers
+      page) and `PaymentStatusPill` (alongside `OrderStatusPill`). 4 new
+      backend tests (349 total); verified live with real seeded product
+      images and payment statuses — every filter/sort/page/export
+      interaction confirmed working end-to-end, zero console errors,
+      zero horizontal overflow at mobile and desktop width. `tsc
+      --noEmit`, `eslint`, the full 349-test backend suite, and a clean
+      production build all pass.

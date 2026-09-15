@@ -10080,6 +10080,17 @@
           "line_total": {
             "type": "number",
             "title": "Line Total"
+          },
+          "product_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Image Url"
           }
         },
         "type": "object",
@@ -10166,6 +10177,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PaymentType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentStatus"
               },
               {
                 "type": "null"
@@ -10329,6 +10350,18 @@
           "notify_me"
         ],
         "title": "OutOfStockBehavior"
+      },
+      "PaymentStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "authorized",
+          "paid",
+          "failed",
+          "refunded",
+          "partially_refunded"
+        ],
+        "title": "PaymentStatus"
       },
       "PaymentType": {
         "type": "string",
