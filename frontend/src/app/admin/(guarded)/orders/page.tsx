@@ -66,8 +66,9 @@ function OrdersQueue() {
   }, [status, paymentType, dateFrom, dateTo, pincode]);
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Orders" for
+    // this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Orders</h1>
 
       <div className="flex flex-wrap gap-3 rounded-lg border border-line bg-surface p-3">
         <select

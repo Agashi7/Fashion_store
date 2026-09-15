@@ -71,8 +71,9 @@ export default function CustomersPage() {
   );
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Customers" for
+    // this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-6">
-      <h1 className="text-lg font-semibold text-ink">Customers</h1>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard

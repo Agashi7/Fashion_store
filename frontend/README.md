@@ -1434,6 +1434,27 @@ presentation changes at the breakpoint. Verified live at both 390px and
 1400px widths: zero horizontal overflow, zero console errors, and the
 desktop table pixel-unchanged from before.
 
+### F21 follow-up 2 — duplicate page title, "why is there 2 Dashboards"
+
+Real bug, not a design choice: F20b's AdminTopBar already renders the
+current route's title (`lib/admin/nav.ts`'s `getPageTitle`), but every
+page kept the `<h1>` it had before that topbar existed — so 8 routes
+(Dashboard, Orders, Customers, Catalog, Coupons, Reports, Audit log,
+Team) showed the exact same word twice, stacked directly on top of each
+other with identical styling. Removed the redundant per-page `<h1>` on
+all 8; Catalog's title had shared a flex row with its action buttons
+(Categories / Export / Import / + New product), so that row now just
+right-aligns the buttons instead of splitting space with a title that's
+no longer there. Left the handful of pages whose old `<h1>` said
+something more specific than the topbar's short nav label alone (e.g.
+"COD Reconciliation" vs. "COD", "Review Moderation" vs. "Reviews",
+"Store settings" vs. "Settings") — those aren't literal duplicates and
+reworking them to surface the fuller wording in the topbar is a
+separate, small follow-up if wanted, not bundled into fixing the actual
+reported bug. Verified live across all 8 fixed routes: exactly one
+`<h1>` per page, zero console errors. `tsc --noEmit`, `eslint`, and a
+clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent

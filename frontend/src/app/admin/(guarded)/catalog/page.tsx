@@ -79,34 +79,34 @@ export default function CatalogPage() {
   const categoryName = (id: string) => flatCategories.find((c) => c.node.id === id)?.node.name ?? id;
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Catalog" for
+    // this route (lib/admin/nav.ts's getPageTitle). The action buttons
+    // that used to share this row with it now sit alone, right-aligned.
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold text-ink">Catalog</h1>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/admin/catalog/categories" className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent">
-            Categories
-          </Link>
-          <button type="button" onClick={handleExport} className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent">
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent"
-          >
-            Import CSV
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            hidden
-            onChange={(e) => e.target.files?.[0] && handleImport(e.target.files[0])}
-          />
-          <Link href="/admin/catalog/products/new" className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-ink">
-            + New product
-          </Link>
-        </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Link href="/admin/catalog/categories" className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent">
+          Categories
+        </Link>
+        <button type="button" onClick={handleExport} className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent">
+          Export CSV
+        </button>
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:border-accent"
+        >
+          Import CSV
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".csv"
+          hidden
+          onChange={(e) => e.target.files?.[0] && handleImport(e.target.files[0])}
+        />
+        <Link href="/admin/catalog/products/new" className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-ink">
+          + New product
+        </Link>
       </div>
 
       {importSummary && <p className="text-sm text-good">{importSummary}</p>}

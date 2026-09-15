@@ -92,8 +92,9 @@ export default function CouponsPage() {
   }
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Coupons" for
+    // this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex max-w-2xl flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Coupons</h1>
 
       {error && <p className="text-sm text-danger">{error}</p>}
       {coupons === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}

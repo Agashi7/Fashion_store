@@ -73,8 +73,9 @@ export default function ReportingPage() {
   }
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Reports" for
+    // this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Reports</h1>
 
       <div className="flex gap-1">
         {(["sales", "returns"] as const).map((t) => (

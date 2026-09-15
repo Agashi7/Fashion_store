@@ -55,8 +55,9 @@ export default function AuditLogPage() {
   }
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Audit log" for
+    // this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Audit log</h1>
 
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-ink-soft">

@@ -72,9 +72,11 @@ function OwnerDashboard() {
   const maxStateRevenue = Math.max(1, ...summary.sales_by_state.map((s) => s.revenue));
 
   return (
+    // No page-level <h1> here — the admin topbar (F20b's AdminTopBar,
+    // driven by lib/admin/nav.ts's getPageTitle) already shows "Dashboard"
+    // for this route; a second one directly below it just repeated the
+    // same word.
     <div className="flex flex-col gap-6">
-      <h1 className="text-lg font-semibold text-ink">Dashboard</h1>
-
       {/* The redesigned dashboard's real 7-day headline figures — see
           backend reporting/service.py's F21 block. */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
