@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.redis import get_redis
+from app.core.stats import percent_change
 from app.core.time import ist_last_n_days_utc_bounds
 from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.analytics.schemas import CustomerOverviewOut, DailyCustomerStatsOut
@@ -17,16 +18,6 @@ _MAX_EVENTS_PER_VISITOR_PER_WINDOW = 20
 _RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
 
 _NON_CANCELLED = Order.status != OrderStatus.CANCELLED
-
-
-def _percent_change(current: int, previous: int) -> float | None:
-    """The KPI cards' own "↑14.4%" — real period-over-period change, not
-    a fabricated number. `None` (not 0%/100%) when there's no real
-    baseline to compare against, since both would misrepresent "no
-    data" as "no change" or "infinite growth"."""
-    if previous == 0:
-        return None if current == 0 else 100.0
-    return round(100 * (current - previous) / previous, 1)
 
 
 def _check_and_bump_rate_limit(visitor_id: str) -> None:
@@ -158,7 +149,7 @@ def get_customer_overview(db: Session, *, days: int = 7) -> CustomerOverviewOut:
         daily=daily,
         # "Growth since the period started" — the running total compared
         # to what it was before this window, not two independent totals.
-        total_customers_change_percent=_percent_change(total_customers, total_customers_before_period),
-        new_customers_change_percent=_percent_change(new_customers_period, new_customers_prev_period),
-        unique_visitors_change_percent=_percent_change(unique_visitors_period, unique_visitors_prev_period),
+        total_customers_change_percent=percent_change(total_customers, total_customers_before_period),
+        new_customers_change_percent=percent_change(new_customers_period, new_customers_prev_period),
+        unique_visitors_change_percent=percent_change(unique_visitors_period, unique_visitors_prev_period),
     )

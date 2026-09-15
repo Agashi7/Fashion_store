@@ -1,7 +1,11 @@
 """Reporting — Master Plan WP09 done-when: "Owner sees the day at a
 glance."
 """
+from datetime import timedelta
+
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
+from app.core.time import ist_last_n_days_utc_bounds, utcnow
+from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.cart import service as cart_service
 from app.modules.customers.models import Customer
 from app.modules.orders import service as order_service
@@ -167,3 +171,134 @@ def test_owner_can_access_dashboard_and_csv_via_http(client, db_session):
     resp = client.get("/api/v1/reporting/sales/export.csv", headers={"Authorization": f"Bearer {owner_token}"})
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
+
+
+# --- F21: the redesigned Dashboard's real 7-day figures ---------------------
+
+
+def _in_previous_period_ts():
+    """A timestamp inside the 7-day period immediately before the current
+    one (see `ist_last_n_days_utc_bounds(7)`) — the previous-period bucket
+    every change_percent test below compares against, same technique as
+    test_analytics.py's own `_yesterday_ist` for the 1-day case."""
+    period_start = ist_last_n_days_utc_bounds(7)[0][1]
+    return period_start - timedelta(days=1)
+
+
+def test_dashboard_period_totals_equal_sum_of_daily_series(db_session):
+    customer = _make_customer(db_session, phone="+919666600010")
+    _, product = _seed_category_product(db_session, "dash-period", price=300)
+    order = _place_cod_order(db_session, customer, product)  # total includes real tax/shipping, not just price
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert len(summary.daily) == 7
+    assert summary.revenue_period == sum(d.revenue for d in summary.daily)
+    assert summary.orders_period == sum(d.orders for d in summary.daily)
+    assert summary.orders_period == 1
+    assert summary.revenue_period == float(order.total)
+
+
+def test_dashboard_change_percent_is_none_with_no_data_in_either_period(db_session):
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert summary.revenue_change_percent is None
+    assert summary.orders_change_percent is None
+    assert summary.cancelled_orders_change_percent is None
+
+
+def test_dashboard_revenue_and_orders_change_percent_compares_adjacent_periods(db_session):
+    prev_customer = _make_customer(db_session, phone="+919666600011")
+    _, product = _seed_category_product(db_session, "dash-prev", price=200)
+    prev_order = _place_cod_order(db_session, prev_customer, product)
+    prev_order.created_at = _in_previous_period_ts()
+    db_session.commit()
+
+    today_customer = _make_customer(db_session, phone="+919666600012")
+    order_a = _place_cod_order(db_session, today_customer, product)
+    order_b = _place_cod_order(db_session, today_customer, product)  # 2 orders "now" vs 1 previous
+    expected_today_revenue = float(order_a.total) + float(order_b.total)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert summary.orders_period == 2
+    assert summary.orders_change_percent == 100.0  # 2 vs 1 previous
+    assert summary.revenue_period == expected_today_revenue
+    # Same product/price both periods, so 2 orders vs 1 is exactly double revenue too.
+    assert summary.revenue_change_percent == 100.0
+
+
+def test_dashboard_cancelled_orders_period_counts_cancelled_only(db_session):
+    customer = _make_customer(db_session, phone="+919666600013")
+    _, product = _seed_category_product(db_session, "dash-cancel", price=250)
+    order = _place_cod_order(db_session, customer, product)
+    order_service.self_service_cancel(db_session, order, customer_id=customer.id)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert summary.cancelled_orders_period == 1
+    # Cancelled orders never counted as real revenue/orders, here either.
+    assert summary.orders_period == 0
+    assert summary.revenue_period == 0.0
+
+
+def test_dashboard_active_visitors_last_30_min_excludes_older_events(db_session):
+    db_session.add(AnalyticsEvent(visitor_id="stale-visitor", event_type=AnalyticsEventType.VISIT, created_at=utcnow() - timedelta(hours=2)))
+    db_session.commit()
+
+    from app.modules.analytics import service as analytics_service
+
+    analytics_service.record_event(db_session, visitor_id="live-visitor-1", event_type=AnalyticsEventType.VISIT)
+    analytics_service.record_event(db_session, visitor_id="live-visitor-2", event_type=AnalyticsEventType.VISIT)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert summary.active_visitors_last_30_min == 2  # the 2-hour-old one is excluded
+
+
+def test_dashboard_sales_by_state_groups_by_delivery_state(db_session):
+    _, product = _seed_category_product(db_session, "dash-state", price=100)
+
+    tn_customer = _make_customer(db_session, phone="+919666600014")
+    _place_cod_order(db_session, tn_customer, product)  # state="Tamil Nadu" (helper default)
+
+    kl_customer = _make_customer(db_session, phone="+919666600015")
+    if settings_service.check_serviceability(db_session, "600001").serviceable is False:
+        settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="600001"))
+    cart = cart_service.get_or_create_cart(db_session, customer=kl_customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+    order_service.place_order(
+        db_session, cart=cart, customer=kl_customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="Y", city="Chennai", state="Kerala", pincode="600001"),
+        ),
+    )
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    states = {row.state: row.order_count for row in summary.sales_by_state}
+    assert states.get("Tamil Nadu") == 1
+    assert states.get("Kerala") == 1
+
+
+def test_dashboard_recent_orders_includes_customer_name_and_status(db_session):
+    customer = _make_customer(db_session, phone="+919666600016")
+    customer.name = "Real Customer"
+    db_session.commit()
+    _, product = _seed_category_product(db_session, "dash-recent", price=999)
+    order = _place_cod_order(db_session, customer, product)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    recent = next(r for r in summary.recent_orders if r.id == order.id)
+    assert recent.customer_name == "Real Customer"
+    assert recent.status == OrderStatus.CONFIRMED.value
+    assert recent.total == float(order.total)
+
+
+def test_dashboard_http_includes_f21_fields(client, db_session):
+    owner_token = _staff_token(db_session)
+    resp = client.get("/api/v1/reporting/dashboard", headers={"Authorization": f"Bearer {owner_token}"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    for field in (
+        "revenue_period", "revenue_change_percent", "orders_period", "orders_change_percent",
+        "cancelled_orders_period", "cancelled_orders_change_percent", "active_visitors_last_30_min",
+        "daily", "sales_by_state", "recent_orders",
+    ):
+        assert field in body
+    assert len(body["daily"]) == 7

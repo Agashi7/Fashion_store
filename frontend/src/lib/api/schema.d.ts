@@ -2836,6 +2836,20 @@ export interface components {
             /** Visitors */
             visitors: number;
         };
+        /** DailyDashboardStatsOut */
+        DailyDashboardStatsOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Revenue */
+            revenue: number;
+            /** Orders */
+            orders: number;
+            /** New Customers */
+            new_customers: number;
+        };
         /** DashboardSummaryOut */
         DashboardSummaryOut: {
             /** Today Orders Count */
@@ -2848,6 +2862,26 @@ export interface components {
             low_stock_variants: components["schemas"]["LowStockVariantOut"][];
             /** Top Selling Products */
             top_selling_products: components["schemas"]["TopSellingProductOut"][];
+            /** Revenue Period */
+            revenue_period: number;
+            /** Revenue Change Percent */
+            revenue_change_percent: number | null;
+            /** Orders Period */
+            orders_period: number;
+            /** Orders Change Percent */
+            orders_change_percent: number | null;
+            /** Cancelled Orders Period */
+            cancelled_orders_period: number;
+            /** Cancelled Orders Change Percent */
+            cancelled_orders_change_percent: number | null;
+            /** Active Visitors Last 30 Min */
+            active_visitors_last_30_min: number;
+            /** Daily */
+            daily: components["schemas"]["DailyDashboardStatsOut"][];
+            /** Sales By State */
+            sales_by_state: components["schemas"]["StateSalesOut"][];
+            /** Recent Orders */
+            recent_orders: components["schemas"]["RecentOrderOut"][];
         };
         /** DataRequestCreateIn */
         DataRequestCreateIn: {
@@ -3443,6 +3477,22 @@ export interface components {
             /** Preferred Language */
             preferred_language?: string | null;
         };
+        /** RecentOrderOut */
+        RecentOrderOut: {
+            /** Id */
+            id: string;
+            /** Customer Name */
+            customer_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Status */
+            status: string;
+            /** Total */
+            total: number;
+        };
         /** RecordRemittanceIn */
         RecordRemittanceIn: {
             /** Remitted Amount */
@@ -3797,6 +3847,21 @@ export interface components {
             role?: components["schemas"]["StaffRole"] | null;
             /** Is Active */
             is_active?: boolean | null;
+        };
+        /**
+         * StateSalesOut
+         * @description F21 — the reference dashboard's "Sales by Country" tile, adapted
+         *     honestly: this store ships only within India, so there's no real
+         *     multi-country data anywhere. A real delivery-state breakdown is the
+         *     equivalent that's actually true of this business.
+         */
+        StateSalesOut: {
+            /** State */
+            state: string;
+            /** Order Count */
+            order_count: number;
+            /** Revenue */
+            revenue: number;
         };
         /** StockValidationOut */
         StockValidationOut: {

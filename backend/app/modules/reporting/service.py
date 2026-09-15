@@ -21,16 +21,23 @@ from openpyxl.styles import Font
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.time import ist_today_utc_bounds
+from app.core.stats import percent_change
+from app.core.time import ist_last_n_days_utc_bounds, ist_today_utc_bounds, utcnow
+from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
+from app.modules.customers.models import Address, Customer
+from app.modules.orders import service as orders_service
 from app.modules.orders.models import Order, OrderItem, OrderStatus
 from app.modules.products.models import Category, Product, ProductVariant
 from app.modules.reporting.schemas import (
+    DailyDashboardStatsOut,
     DashboardSummaryOut,
     LowStockVariantOut,
+    RecentOrderOut,
     ReturnsReportOut,
     ReturnsReportRowOut,
     SalesReportOut,
     SalesReportRowOut,
+    StateSalesOut,
     TopSellingProductOut,
 )
 from app.modules.returns.models import Return, ReturnStatus
@@ -100,12 +107,127 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
         for row in db.execute(top_products_stmt).all()
     ]
 
+    # --- F21: the redesigned Dashboard's real 7-day figures ---------------
+
+    day_bounds = ist_last_n_days_utc_bounds(7)
+    period_start = day_bounds[0][1]
+    period_end = day_bounds[-1][2]
+    period_length = period_end - period_start
+    prev_period_start = period_start - period_length
+    prev_period_end = period_start
+
+    daily: list[DailyDashboardStatsOut] = []
+    for ist_date, day_start, day_end in day_bounds:
+        day_revenue = db.execute(
+            select(func.coalesce(func.sum(Order.total), 0))
+            .where(Order.created_at >= day_start, Order.created_at < day_end, _NON_CANCELLED)
+        ).scalar_one()
+        day_orders = db.execute(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.created_at >= day_start, Order.created_at < day_end, _NON_CANCELLED)
+        ).scalar_one()
+        day_new_customers = db.execute(
+            select(func.count())
+            .select_from(Customer)
+            .where(Customer.created_at >= day_start, Customer.created_at < day_end, Customer.is_guest.is_(False))
+        ).scalar_one()
+        daily.append(
+            DailyDashboardStatsOut(
+                date=ist_date, revenue=float(day_revenue), orders=day_orders, new_customers=day_new_customers
+            )
+        )
+
+    revenue_period = sum(d.revenue for d in daily)
+    orders_period = sum(d.orders for d in daily)
+
+    revenue_prev_period = db.execute(
+        select(func.coalesce(func.sum(Order.total), 0))
+        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _NON_CANCELLED)
+    ).scalar_one()
+    orders_prev_period = db.execute(
+        select(func.count())
+        .select_from(Order)
+        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _NON_CANCELLED)
+    ).scalar_one()
+
+    cancelled_orders_period = db.execute(
+        select(func.count())
+        .select_from(Order)
+        .where(
+            Order.created_at >= period_start, Order.created_at < period_end, Order.status == OrderStatus.CANCELLED
+        )
+    ).scalar_one()
+    cancelled_orders_prev_period = db.execute(
+        select(func.count())
+        .select_from(Order)
+        .where(
+            Order.created_at >= prev_period_start,
+            Order.created_at < prev_period_end,
+            Order.status == OrderStatus.CANCELLED,
+        )
+    ).scalar_one()
+
+    # A genuinely real "live" number — distinct visitors with a real
+    # timestamped page-visit event (analytics/models.py) in the last 30
+    # minutes, not the fabricated "Users in last 30 minutes" widget many
+    # dashboard templates show with no real session tracking behind it.
+    active_visitors_last_30_min = db.execute(
+        select(func.count(func.distinct(AnalyticsEvent.visitor_id))).where(
+            AnalyticsEvent.event_type == AnalyticsEventType.VISIT,
+            AnalyticsEvent.created_at >= utcnow() - timedelta(minutes=30),
+        )
+    ).scalar_one()
+
+    # The reference dashboard's "Sales by Country" — this store only ships
+    # within India, so there's no real multi-country data to show. A real
+    # delivery-state breakdown is the honest equivalent for this business.
+    sales_by_state_stmt = (
+        select(
+            Address.state,
+            func.count(func.distinct(Order.id)).label("order_count"),
+            func.coalesce(func.sum(Order.total), 0).label("revenue"),
+        )
+        .select_from(Order)
+        .join(Address, Order.address_id == Address.id)
+        .where(Order.created_at >= period_start, Order.created_at < period_end, _NON_CANCELLED)
+        .group_by(Address.state)
+        .order_by(func.sum(Order.total).desc())
+        .limit(5)
+    )
+    sales_by_state = [
+        StateSalesOut(state=row.state, order_count=row.order_count, revenue=float(row.revenue))
+        for row in db.execute(sales_by_state_stmt).all()
+    ]
+
+    recent_orders_stmt = select(Order).order_by(Order.created_at.desc()).limit(5)
+    recent_orders = [
+        RecentOrderOut(
+            id=order.id,
+            customer_name=orders_service.get_customer_display_name(db, order),
+            created_at=order.created_at,
+            status=order.status.value,
+            total=float(order.total),
+        )
+        for order in db.execute(recent_orders_stmt).scalars().all()
+    ]
+
     return DashboardSummaryOut(
         today_orders_count=today_orders_count,
         today_revenue=float(today_revenue),
         pending_to_pack_count=pending_to_pack_count,
         low_stock_variants=low_stock,
         top_selling_products=top_products,
+        revenue_period=revenue_period,
+        revenue_change_percent=percent_change(revenue_period, float(revenue_prev_period)),
+        orders_period=orders_period,
+        orders_change_percent=percent_change(orders_period, orders_prev_period),
+        cancelled_orders_period=cancelled_orders_period,
+        cancelled_orders_change_percent=percent_change(cancelled_orders_period, cancelled_orders_prev_period),
+        active_visitors_last_30_min=active_visitors_last_30_min,
+        daily=daily,
+        sales_by_state=sales_by_state,
+        recent_orders=recent_orders,
     )
 
 

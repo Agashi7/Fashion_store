@@ -169,12 +169,15 @@ def _yesterday_ist(db_session):
 
 
 def test_percent_change_helper():
-    from app.modules.analytics.service import _percent_change
+    # F21 moved this from analytics/service.py's own private copy into
+    # app/core/stats.py, since reporting's dashboard summary needed the
+    # exact same real period-over-period logic.
+    from app.core.stats import percent_change
 
-    assert _percent_change(23, 20) == 15.0
-    assert _percent_change(10, 20) == -50.0
-    assert _percent_change(5, 0) == 100.0  # went from nothing to something
-    assert _percent_change(0, 0) is None  # no baseline either period — not "0% change"
+    assert percent_change(23, 20) == 15.0
+    assert percent_change(10, 20) == -50.0
+    assert percent_change(5, 0) == 100.0  # went from nothing to something
+    assert percent_change(0, 0) is None  # no baseline either period — not "0% change"
 
 
 def test_total_customers_change_percent_reflects_growth_since_period_start(db_session):

@@ -9213,6 +9213,35 @@
         ],
         "title": "DailyCustomerStatsOut"
       },
+      "DailyDashboardStatsOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "revenue": {
+            "type": "number",
+            "title": "Revenue"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "new_customers": {
+            "type": "integer",
+            "title": "New Customers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "revenue",
+          "orders",
+          "new_customers"
+        ],
+        "title": "DailyDashboardStatsOut"
+      },
       "DashboardSummaryOut": {
         "properties": {
           "today_orders_count": {
@@ -9240,6 +9269,76 @@
             },
             "type": "array",
             "title": "Top Selling Products"
+          },
+          "revenue_period": {
+            "type": "number",
+            "title": "Revenue Period"
+          },
+          "revenue_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Change Percent"
+          },
+          "orders_period": {
+            "type": "integer",
+            "title": "Orders Period"
+          },
+          "orders_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Change Percent"
+          },
+          "cancelled_orders_period": {
+            "type": "integer",
+            "title": "Cancelled Orders Period"
+          },
+          "cancelled_orders_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Orders Change Percent"
+          },
+          "active_visitors_last_30_min": {
+            "type": "integer",
+            "title": "Active Visitors Last 30 Min"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DailyDashboardStatsOut"
+            },
+            "type": "array",
+            "title": "Daily"
+          },
+          "sales_by_state": {
+            "items": {
+              "$ref": "#/components/schemas/StateSalesOut"
+            },
+            "type": "array",
+            "title": "Sales By State"
+          },
+          "recent_orders": {
+            "items": {
+              "$ref": "#/components/schemas/RecentOrderOut"
+            },
+            "type": "array",
+            "title": "Recent Orders"
           }
         },
         "type": "object",
@@ -9248,7 +9347,17 @@
           "today_revenue",
           "pending_to_pack_count",
           "low_stock_variants",
-          "top_selling_products"
+          "top_selling_products",
+          "revenue_period",
+          "revenue_change_percent",
+          "orders_period",
+          "orders_change_percent",
+          "cancelled_orders_period",
+          "cancelled_orders_change_percent",
+          "active_visitors_last_30_min",
+          "daily",
+          "sales_by_state",
+          "recent_orders"
         ],
         "title": "DashboardSummaryOut"
       },
@@ -11108,6 +11217,40 @@
         "type": "object",
         "title": "ProfileUpdateIn"
       },
+      "RecentOrderOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total": {
+            "type": "number",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "customer_name",
+          "created_at",
+          "status",
+          "total"
+        ],
+        "title": "RecentOrderOut"
+      },
       "RecordRemittanceIn": {
         "properties": {
           "remitted_amount": {
@@ -12164,6 +12307,30 @@
         "type": "object",
         "title": "StaffUpdateRequest"
       },
+      "StateSalesOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "revenue": {
+            "type": "number",
+            "title": "Revenue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "order_count",
+          "revenue"
+        ],
+        "title": "StateSalesOut",
+        "description": "F21 \u2014 the reference dashboard's \"Sales by Country\" tile, adapted\nhonestly: this store ships only within India, so there's no real\nmulti-country data anywhere. A real delivery-state breakdown is the\nequivalent that's actually true of this business."
+      },
       "StockValidationOut": {
         "properties": {
           "ok": {
@@ -12951,3 +13118,4 @@
     }
   }
 }
+

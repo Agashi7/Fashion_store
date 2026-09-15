@@ -1358,6 +1358,67 @@ npm run generate:api-types
   not a hard-coded-green look. `tsc --noEmit`, `eslint`, a clean
   production build, and the full 338-test backend suite all pass.
 
+## Architecture notes (Phase F21 — Admin Dashboard Redesign)
+
+- **Source**: a Figma Community "E-commerce Dashboard (Admin) UI Kits"
+  file — same limitation as F20's Customers redesign: the real screens
+  are paywalled behind the Community duplicate flow, so only the file's
+  Cover thumbnail was ever legitimately accessible (confirmed twice,
+  including a fresh MCP rate-limit hit on a third attempt). Proceeded, at
+  the user's explicit direction, from what that one thumbnail showed:
+  Total Sales / Total Orders / Pending & Cancelled tiles, a "Report for
+  this week" chart, "Users in last 30 minutes", "Sales by Country", a
+  transactions table, and Top Products — the same real/adapt/drop
+  discipline as every other design-sourced phase this project has done.
+- **Real 7-day KPIs, not the day-only summary F1's dashboard shipped
+  with.** `DashboardSummaryOut` gained `revenue_period`, `orders_period`,
+  `cancelled_orders_period` (each with its own `*_change_percent` vs. the
+  immediately-preceding 7-day window) and a `daily` series
+  (`DailyDashboardStatsOut`: date/revenue/orders/new_customers) — the
+  same period-over-period shape F20c already built for the Customers
+  page, so the two "↑14.4%"-style KPI rows on this dashboard and that one
+  are backed by identical logic. That logic (`percent_change`) moved out
+  of analytics/service.py's own private copy into a shared
+  `app/core/stats.py`, since this was the second module that needed the
+  exact same real comparison rather than a fabricated one.
+- **"Sales by Country" → "Sales by State", honestly.** This store ships
+  only within India — there has never been a second country anywhere in
+  this backend's data model — so a literal "Sales by Country" tile would
+  either be fake or a single always-100%-India row. The delivery-state
+  breakdown (`StateSalesOut`, grouped from each order's real shipping
+  `Address.state`) is the equivalent metric that's actually true of this
+  business, same reasoning as F19b's real store-address setting.
+- **"Users in last 30 minutes" → a genuinely live count.** Most dashboard
+  templates ship this widget with no real session tracking behind it at
+  all. This one is real: `active_visitors_last_30_min` counts distinct
+  `AnalyticsEvent` visitor IDs (F20's storefront visit-tracking) with a
+  visit timestamped in the last 30 minutes — a small green pulse dot next
+  to the number, no trend badge (there's no meaningful "previous period"
+  for an instantaneous count).
+- **Recent transactions.** `RecentOrderOut` (id/customer_name/created_at/
+  status/total) backs a real last-5-orders table, reusing
+  `orders/service.py::get_customer_display_name` (customer name, else
+  guest phone) — no fabricated order numbers or customer names.
+- **Frontend**: `StatCard`/`TrendBadge` — first built inline on the
+  Customers page for F20c — moved to a shared
+  `components/admin/StatCard.tsx` now that the Dashboard page needed the
+  exact same KPI-tile shape, mirroring the backend's own
+  `percent_change` extraction. The existing `WeeklyLineChart` gained a
+  second consumer via a 3-way tab (Revenue / Orders / New customers)
+  switching which `daily` field it plots — no new charting code needed.
+  Today's-figures (`today_orders_count`/`today_revenue`/
+  `pending_to_pack_count`) and the existing Low Stock / Top Selling
+  panels carry over unchanged from F1/F9's original dashboard.
+- **Verified against a live backend**: seeded real orders spanning both
+  the current and previous 7-day windows (including a cancelled one and
+  a second delivery state), real visit events inside and outside the
+  30-minute window, confirmed every KPI, the chart's three tabs, the
+  Sales-by-State bars, Top Selling, Low Stock, and the Recent
+  Transactions table all render real seeded values with zero console
+  errors — in both light and dark theme, and at mobile width with no
+  horizontal overflow. 8 new backend tests (346 total), `tsc --noEmit`,
+  `eslint`, and the full backend suite all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1825,3 +1886,21 @@ npm run generate:api-types
       previous-period data, including a genuine red ↓100% on Shop
       Visitors. `tsc --noEmit`, `eslint`, and a clean production build
       all pass.
+- [x] **F21 — Admin Dashboard Redesign**: from a Figma dashboard-kit
+      Cover thumbnail (real screens paywalled, same limitation as F20's
+      source). Real 7-day KPIs (revenue/orders/cancelled, each with a
+      real `*_change_percent` via the shared `percent_change` helper
+      moved to `app/core/stats.py`), the reference's "Sales by Country"
+      honestly adapted to a real delivery-state breakdown (this store
+      ships only within India), and "Users in last 30 minutes" replaced
+      with a genuinely live count of distinct visitor IDs from real
+      `AnalyticsEvent` rows — not a fabricated session-tracking number.
+      A real recent-transactions table (last 5 orders, real customer
+      names). `StatCard`/`TrendBadge` moved out of the Customers page
+      into a shared component now that the Dashboard needed the same
+      shape; `WeeklyLineChart` gained a second consumer via a 3-way
+      Revenue/Orders/New-customers tab. 8 new backend tests (346 total);
+      verified live with seeded current + previous-period orders and
+      visit events, in both themes and at mobile width with zero
+      horizontal overflow and zero console errors. `tsc --noEmit`,
+      `eslint`, and the full backend suite all pass.

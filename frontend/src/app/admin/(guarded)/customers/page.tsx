@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { StatCard } from "@/components/admin/StatCard";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
 import { getCustomerOverview } from "@/lib/api/admin-analytics";
 import type { CustomerOverview } from "@/lib/api/admin-analytics";
@@ -195,42 +196,6 @@ export default function CustomersPage() {
         </div>
       )}
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  changePercent,
-}: {
-  label: string;
-  value: string;
-  // Real period-over-period change from the backend (analytics
-  // service.py's `_percent_change`) — `null`/`undefined` means no real
-  // baseline to compare against, not "no change", so nothing renders
-  // rather than a fabricated 0%.
-  changePercent?: number | null;
-}) {
-  return (
-    <div className="rounded-lg border border-line bg-surface p-4">
-      <span className="text-xs font-medium text-ink-soft">{label}</span>
-      <div className="flex items-baseline gap-2">
-        <span className="text-2xl font-semibold text-ink">{value}</span>
-        {changePercent != null && <TrendBadge percent={changePercent} />}
-      </div>
-    </div>
-  );
-}
-
-function TrendBadge({ percent }: { percent: number }) {
-  const isUp = percent >= 0;
-  return (
-    <span className={`inline-flex items-center gap-0.5 text-xs font-medium ${isUp ? "text-good" : "text-danger"}`}>
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className={isUp ? "" : "rotate-180"}>
-        <polyline points="18 15 12 9 6 15" />
-      </svg>
-      {Math.abs(percent)}%
-    </span>
   );
 }
 
