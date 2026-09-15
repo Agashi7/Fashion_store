@@ -1562,6 +1562,52 @@ clean production build all pass.
   noted in earlier phases). `tsc --noEmit`, `eslint`, the full 349-test
   backend suite, and a clean production build all pass.
 
+### F23 follow-up — matching the screenshot exactly
+
+Asked for an exact match rather than an adaptation. Went back through
+every element and either matched it pixel-for-pixel or made one
+deliberate, disclosed exception:
+
+- Dropped the KPI stat row entirely (not present in the screenshot).
+- Moved the month picker + Export into their own header row (screenshot:
+  title + date + export together) — the "title" half of that row is
+  already the admin topbar's own "Orders" heading (see the earlier
+  duplicate-title fix), so only date+export sit in this row rather than
+  re-adding a second "Orders" text next to it.
+- Tabs + Search + Sort + Filter now share one row (screenshot layout),
+  not two stacked rows. "Sort by" and "Filter" match the screenshot's
+  compact dropdown/icon-button look; Filter is a real `<details>`
+  popover (Payment type + Pincode) rather than an always-visible bar —
+  reversing the earlier "keep filters visible" call now that an exact
+  match was the explicit ask.
+- Table: added the real row-select checkboxes (a header "select all" on
+  the current page, plus per-row) — wired to something real: Export
+  switches to "Export (N)" and exports just the checked rows when any
+  are checked. Dropped the separate Order Status column and the "View →"
+  link column to match the screenshot; the whole row is now a real click
+  target that navigates to the order (checkbox clicks don't).
+  `PaymentStatusPill` restyled to the screenshot's outlined-pill look
+  (border + color, no fill) — a one-off exception to this app's usual
+  filled-pill style, kept only for this one pill since it's a direct
+  screenshot match.
+- Order ID now shown as `#XXXXXXXX` (real shortened id, `#`-prefixed to
+  match the screenshot's `#OD0009` look) — still a real id, never a
+  fabricated sequential number.
+- **Kept two things the screenshot doesn't have**, disclosed rather than
+  silently matched: real ₹ pricing (not the screenshot's $, since this
+  is a real India-only store) and the 5th "Processing" status tab (the
+  explicit, informed call made earlier in this same phase — reversing it
+  under a general "match the screenshot" instruction would undo a
+  decision already made with the trade-off spelled out).
+
+Verified live: checkbox selection doesn't trigger row navigation, row
+clicks do, "Export (N)" exports exactly the checked rows (confirmed by
+reading the downloaded CSV back), the Filter popover opens/closes
+correctly. Zero console errors, zero horizontal overflow at 1400px and
+390px. `tsc --noEmit`, `eslint`, the full 349-test backend suite
+(unchanged — no backend work needed), and a clean production build all
+pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent

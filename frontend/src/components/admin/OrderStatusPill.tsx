@@ -54,13 +54,17 @@ export const PAYMENT_STATUS_LABEL: Record<string, string> = {
   partially_refunded: "Partially refunded",
 };
 
+// F23b — the referenced screenshot's Payment Status pills are outlined
+// (border + colored text, no fill), not the filled bg-x-soft style used
+// everywhere else in this admin shell — matched exactly here since this
+// is the one pill directly copying that screenshot's own look.
 const PAYMENT_STATUS_STYLE: Record<string, string> = {
-  pending: "bg-warn-soft text-warn",
-  authorized: "bg-warn-soft text-warn",
-  paid: "bg-good-soft text-good",
-  failed: "bg-danger/10 text-danger",
-  refunded: "bg-danger/10 text-danger",
-  partially_refunded: "bg-warn-soft text-warn",
+  pending: "border border-warn text-warn",
+  authorized: "border border-warn text-warn",
+  paid: "border border-good text-good",
+  failed: "border border-danger text-danger",
+  refunded: "border border-danger text-danger",
+  partially_refunded: "border border-warn text-warn",
 };
 
 export function PaymentStatusPill({ status }: { status: string | null | undefined }) {
