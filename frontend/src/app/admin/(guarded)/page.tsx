@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useStaffStore } from "@/store/staff-store";
+import { OrderStatusPill } from "@/components/admin/OrderStatusPill";
 import { StatCard } from "@/components/admin/StatCard";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
 import { getDashboardSummary } from "@/lib/api/dashboard";
@@ -13,17 +14,6 @@ import { formatInr } from "@/lib/format";
 
 const DAY_LABEL = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
 const ORDER_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-
-const STATUS_LABEL: Record<string, string> = {
-  placed: "Placed",
-  confirmed: "Confirmed",
-  packed: "Packed",
-  shipped: "Shipped",
-  out_for_delivery: "Out for delivery",
-  delivered: "Delivered",
-  cancelled: "Cancelled",
-  returned: "Returned",
-};
 
 // /reporting is require_owner, not require_any_staff (Module 13.1 carves
 // financial reports out of the Staff role explicitly) — so this renders
@@ -206,7 +196,7 @@ function OwnerDashboard() {
                     </div>
                     <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
                       <span>{ORDER_DATE.format(new Date(order.created_at))}</span>
-                      <span>{STATUS_LABEL[order.status] ?? order.status}</span>
+                      <OrderStatusPill status={order.status} />
                     </div>
                   </Link>
                 </li>
@@ -229,7 +219,7 @@ function OwnerDashboard() {
                     <tr key={order.id} className="border-b border-line last:border-0">
                       <td className="px-4 py-3 text-ink">{order.customer_name}</td>
                       <td className="px-4 py-3 text-ink-soft">{ORDER_DATE.format(new Date(order.created_at))}</td>
-                      <td className="px-4 py-3 text-ink-soft">{STATUS_LABEL[order.status] ?? order.status}</td>
+                      <td className="px-4 py-3"><OrderStatusPill status={order.status} /></td>
                       <td className="px-4 py-3 text-ink-soft">{formatInr(order.total)}</td>
                       <td className="px-4 py-3 text-right">
                         <Link href={`/admin/orders/${order.id}`} className="text-xs text-accent underline">

@@ -1455,6 +1455,45 @@ reported bug. Verified live across all 8 fixed routes: exactly one
 `<h1>` per page, zero console errors. `tsc --noEmit`, `eslint`, and a
 clean production build all pass.
 
+## Architecture notes (Phase F22 — Admin Orders Redesign)
+
+- **Source**: same Figma dashboard-kit file as F20/F21 — its real
+  screens stay paywalled behind the Community duplicate flow (confirmed
+  again this phase: a `get_metadata` call hit the same MCP rate limit
+  immediately). Continued in the same visual language already
+  established for this admin shell (KPI stat row, colored status pills,
+  responsive card/table) rather than guessing at a specific Orders/
+  Transactions mockup this session has never actually seen.
+- **Real KPI row, no fabricated trend.** `GET /orders/admin` is the only
+  admin read endpoint — no dedicated stats route — so "Total orders",
+  "Awaiting fulfillment" (placed+confirmed+packed), "In transit"
+  (shipped+out_for_delivery), and "Delivered" are real counts derived
+  client-side from one always-unfiltered fetch, independent of whatever
+  status/date/pincode filter is narrowing the table below (same "the
+  overview stays independent of the filter" idea as the Customers page).
+  No `TrendBadge`/`changePercent` on these tiles: there's no real
+  period-over-period baseline for a point-in-time status count the way
+  there is for the Dashboard's real 7-day revenue/orders figures.
+- **`components/admin/OrderStatusPill.tsx` (new)**: a real semantic-color
+  status pill (neutral until confirmed, accent while actionable, warn in
+  transit, good once delivered, danger for the two negative outcomes) —
+  the same `bg-x-soft text-x` / `bg-x/10 text-x` convention every other
+  admin status pill in this app already uses (Broadcasts, active/inactive
+  toggles). Replaces the Orders page's old plain-text status and the
+  Dashboard's Recent Transactions status cell, so the same order status
+  reads identically wherever it shows up in the admin shell.
+- **Responsive card/table**, same pattern as F21's follow-up: a card per
+  order below `sm`, the full table (Order ID/Customer/Date/Payment/
+  Status/Total) at `sm` and up. The existing filter bar (status, payment
+  type, date range, pincode) carries over unchanged.
+- **Verified live**: real seeded orders spanning every status (placed
+  through cancelled/returned) confirmed correct KPI counts and pill
+  colors, at both 1400px (table) and 390px (cards) with zero horizontal
+  overflow and zero console errors; the Dashboard's Recent Transactions
+  table now shows the identical pill styling. `tsc --noEmit`, `eslint`,
+  the full 346-test backend suite (unchanged this phase — no backend
+  work needed), and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -1940,3 +1979,17 @@ clean production build all pass.
       visit events, in both themes and at mobile width with zero
       horizontal overflow and zero console errors. `tsc --noEmit`,
       `eslint`, and the full backend suite all pass.
+- [x] **F22 — Admin Orders Redesign**: same Figma dashboard-kit source
+      as F20/F21 (real screens still paywalled — confirmed again this
+      phase), continued in the shell's own established visual language.
+      A real KPI row (Total/Awaiting fulfillment/In transit/Delivered)
+      derived client-side from the only admin read endpoint (no
+      dedicated stats route, so no fabricated trend badge on
+      point-in-time counts). New shared `OrderStatusPill` — real
+      semantic-color status pill reused by both the Orders table and the
+      Dashboard's Recent Transactions, so order status reads identically
+      everywhere it appears. Responsive card/table, same pattern as the
+      F21 follow-up. Verified live across every real order status at
+      both mobile and desktop width, zero horizontal overflow, zero
+      console errors. `tsc --noEmit`, `eslint`, the unchanged 346-test
+      backend suite, and a clean production build all pass.
