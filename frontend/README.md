@@ -1695,6 +1695,43 @@ pass.
   needed), the unchanged 350-test backend suite, and a clean production
   build all pass.
 
+## Architecture notes (Phase F26 — Admin COD/Logistics Redesign)
+
+- **Source**: web-searched Figma Community for an e-commerce admin
+  dashboard reference first, per the user's own choice — found only
+  generic finance/analytics kits with no COD/order-reconciliation
+  screens, and every Figma Community page 403s to plain fetching
+  regardless (Cloudflare-gated, same limitation noted since F20), so
+  continued in the shell's own established visual language, matching
+  Returns' and Catalog's precedent when no reference was viewable.
+- **No backend changes needed** — same as Returns: `CODRemittanceOut`
+  already carries everything the KPI row and cards need
+  (expected/collected/remitted amounts, courier, status).
+- **Real KPI row** (Total COD orders / Pending collection / Awaiting
+  remittance / Total remitted ₹) from the full, always-unfiltered
+  remittance list — independent of the active status tab, same pattern
+  as every other redesigned admin list page this run.
+- **Status tabs** replace the old dropdown (All/Pending/Collected/
+  Discrepancy/Remitted). A real, verified-against-the-backend
+  explanation now shows on a discrepancy row (`remitted_amount` !=
+  `collected_amount`, confirmed by reading `logistics/service.py`
+  itself rather than guessing at the wording).
+- Real client-side search (order id/customer/courier) and pagination.
+  The inline "Mark collected" / "Record remittance" workflow — already
+  real and functional — is kept exactly as it was, same reasoning as
+  Returns' inline approve/reject: these controls don't fit a compact
+  table row.
+- **Verified live**: exercised every real state transition through the
+  actual backend service functions (mark_collected, then a mismatched
+  record_remittance to produce a genuine discrepancy) rather than
+  seeding fake status values directly; confirmed real KPI counts, tab
+  filtering including a real discrepancy row with its correct
+  expected/collected/remitted amounts, and the "Mark collected" button
+  live-updating the KPIs end-to-end (Pending 12→11, Awaiting remittance
+  1→2). Zero console errors, zero horizontal overflow at 1400px and
+  390px. `tsc --noEmit`, `eslint` (zero warnings), the unchanged
+  350-test backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2258,5 +2295,24 @@ pass.
       counts, tab filtering, search, and the "Approve & refund" action
       live-updating the KPIs end-to-end, zero console errors, zero
       horizontal overflow after the fix. `tsc --noEmit`, `eslint` (zero
+      warnings), the unchanged 350-test backend suite, and a clean
+      production build all pass.
+- [x] **F26 — Admin COD/Logistics Redesign**: web-searched Figma
+      Community first (per the user's choice) — found only generic,
+      non-e-commerce dashboard kits, and every result 403s to plain
+      fetching regardless (Cloudflare-gated), so continued in the
+      shell's established visual language. No backend changes needed —
+      `CODRemittanceOut` already carried everything. Real KPI row
+      (Total COD orders/Pending collection/Awaiting remittance/Total
+      remitted ₹), status tabs replacing the old dropdown, and a real
+      (backend-verified) explanation on discrepancy rows. Real
+      client-side search + pagination; the inline "Mark collected"/
+      "Record remittance" workflow kept exactly as it was. Verified
+      live by exercising every real state transition through the
+      actual backend service functions (including producing a genuine
+      discrepancy via a real mismatched remit call, not a faked status
+      value); confirmed KPI counts, tab filtering, and the "Mark
+      collected" action live-updating the KPIs end-to-end, zero console
+      errors, zero horizontal overflow. `tsc --noEmit`, `eslint` (zero
       warnings), the unchanged 350-test backend suite, and a clean
       production build all pass.
