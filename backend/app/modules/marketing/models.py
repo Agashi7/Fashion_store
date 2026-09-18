@@ -55,6 +55,13 @@ class Broadcast(UUIDPKMixin, TimestampMixin, UpdatedAtMixin, Base):
     )
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     sent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # F32 — the real recipient count the send actually targeted,
+    # captured once the batch send genuinely begins (execute_broadcast_
+    # send, not the earlier draft->scheduled dispatch step, since a
+    # future eta-scheduled send's real target list can only be known
+    # once sending actually starts). Null for a broadcast never sent —
+    # a real "not yet known" rather than a fabricated 0.
+    target_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[BroadcastStatus] = mapped_column(
         Enum(BroadcastStatus, native_enum=False), default=BroadcastStatus.DRAFT, nullable=False
     )

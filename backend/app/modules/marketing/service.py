@@ -128,6 +128,8 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
 
     try:
         recipients = _target_customers(db, broadcast)
+        broadcast.target_count = len(recipients)
+        db.commit()
         sent = 0
         for batch_start in range(0, len(recipients), BATCH_SIZE):
             batch = recipients[batch_start : batch_start + BATCH_SIZE]

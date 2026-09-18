@@ -47,6 +47,7 @@ def test_owner_can_create_and_list_broadcast(client, db_session):
     body = resp.json()
     assert body["status"] == "draft"
     assert body["sent_count"] == 0
+    assert body["target_count"] is None
 
     resp = client.get("/api/v1/marketing/broadcasts", headers=headers)
     assert resp.status_code == 200
@@ -80,6 +81,7 @@ def test_dispatch_sends_to_opted_in_customers_and_then_conflicts(client, db_sess
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "sent"
     assert resp.json()["sent_count"] == 1
+    assert resp.json()["target_count"] == 1  # the one real opted-in customer, not the opted-out one too
     assert len(fake_whatsapp.sent) == 1
     assert fake_whatsapp.sent[0]["params"]["customer_name"] == "Divya"
 

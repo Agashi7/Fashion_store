@@ -2268,6 +2268,8 @@ export interface components {
             scheduled_at: string | null;
             /** Sent Count */
             sent_count: number;
+            /** Target Count */
+            target_count: number | null;
             status: components["schemas"]["BroadcastStatus"];
             /**
              * Created At

@@ -2132,6 +2132,67 @@ version above:
   `tsc --noEmit`, `eslint` (zero warnings), the unchanged 360-test
   backend suite, and a clean production build all pass.
 
+## Architecture notes (Phase F32 — Marketing Redesign from a Real Screenshot)
+
+- **Source**: the user pasted a screenshot of "Murpati," a WhatsApp
+  campaign-blasting admin tool — a genuinely close domain match this
+  time, since this store's real Marketing module (WP20) *is* real
+  WhatsApp broadcast messaging. One real, disclosed gap: the
+  reference's Delivered/Delivery Rate/Open Rate depend on real WhatsApp
+  delivery + read-receipt tracking this backend has never had
+  (`WhatsAppLog` only ever records queued/sent/failed at send-attempt
+  time — there's no webhook handling for Meta's delivered/read status
+  callbacks). Flagged this to the user before building; they chose a
+  real replacement metric over dropping the row or faking the numbers.
+- **One small, genuinely additive backend field**: `Broadcast.
+  target_count` — the real recipient count a send actually targeted,
+  captured the moment `execute_broadcast_send` really begins sending
+  (not the earlier draft→scheduled dispatch step, since a future
+  eta-scheduled send's real target list can only be known once sending
+  actually starts). `None` for a never-sent broadcast — a real "not yet
+  known," never a fabricated 0. Against this, `sent_count` gives a
+  genuine completion rate — real data, just measuring something
+  different from (and honestly labeled differently than) the
+  reference's delivery/open metrics. 4 new/extended backend tests
+  covering the new field (360 total, unchanged count since these
+  extended existing tests rather than adding new ones).
+- **KPI row 1 mirrors the reference directly** (Total Campaigns/
+  Completed/In Progress/Scheduled — real `BroadcastStatus` counts).
+  **KPI row 2 replaces Delivered/Delivery Rate/Open Rate** with Total
+  Sent/Total Targeted/Send Completion/Failed — all real, all computed
+  from `sent_count`/`target_count`/`status` across every real broadcast.
+- **Table's "Performance"/Open % column becomes a real completion bar**
+  (`sent_count`/`target_count`) via the same `CompletionCell` pattern
+  the Coupons/Reports pages already established for a usage-limit
+  progress bar — an honest "—" for anything not yet dispatched rather
+  than a fabricated percentage.
+- **Kept the real two-step send safety property** (`marketing/
+  service.py`'s own documented rule: creating a broadcast never sends
+  anything — dispatching is a deliberate, separate action, since a
+  broadcast reaches every opted-in customer at once and can't be
+  recalled) even though the reference's "Start Campaign" button implies
+  one immediate action. The button opens a real create-draft panel;
+  sending stays a separate, explicit "Send now".
+- **No Edit/Delete row actions** — no such endpoints exist (`/marketing/
+  broadcasts` only supports create/list/get/send) — only a real "Send
+  now" on drafts.
+- **Real client-side search/status-filter/time-filter/CSV export**, same
+  patterns established across every other redesigned admin list page
+  this run; no backend list-filtering endpoint exists for broadcasts.
+- **Verified live**: seeded 3 real broadcasts spanning all the
+  interesting states — one driven through the actual `execute_
+  broadcast_send` code path (with a fake `WhatsAppSender`, the same
+  "real service function, fake external boundary" pattern already
+  established for Razorpay in F4, since no real Meta credentials exist
+  in this environment) against 3 real opted-in customers for a genuine
+  3/3 100% completion row, one left as a real in-flight `scheduled`
+  broadcast, one left as a real untouched draft. Confirmed the real
+  "Send now" action live-transitioning a draft to `scheduled` with the
+  Scheduled KPI updating end-to-end (1→2), with no page reload. Zero
+  console errors, zero horizontal overflow at 1400px and 390px.
+  `tsc --noEmit`, `eslint` (zero warnings), the full 360-test backend
+  suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2857,3 +2918,31 @@ version above:
       works. Zero console errors, zero horizontal overflow. `tsc
       --noEmit`, `eslint` (zero warnings), the unchanged 360-test
       backend suite, and a clean production build all pass.
+- [x] **F32 — Marketing Redesign from a Real Screenshot**: rebuilt
+      around a user-pasted WhatsApp campaign-blasting admin tool
+      screenshot — a genuinely close domain match, since this store's
+      Marketing module already is real WhatsApp broadcast messaging.
+      One real gap flagged and resolved with the user: no delivery/
+      read-receipt tracking exists anywhere in this backend, so
+      Delivered/Delivery Rate/Open Rate were rebuilt around a new, real
+      `Broadcast.target_count` field (the real recipient count a send
+      targeted, captured the moment sending actually begins) instead —
+      `sent_count`/`target_count` give a genuine completion rate, a
+      different but equally real metric. KPI row 1 mirrors the
+      reference directly (Total Campaigns/Completed/In Progress/
+      Scheduled); KPI row 2 and the table's completion column use the
+      new real metric in place of delivery/open numbers. Kept the real
+      two-step send safety property (draft, then a separate explicit
+      send) even though the reference's button implies one immediate
+      action. No Edit/Delete row actions — no such endpoints exist.
+      Real client-side search/status-filter/time-filter/CSV export.
+      Verified live: seeded 3 real broadcasts covering every
+      interesting state, one driven through the actual send code path
+      (a fake WhatsApp sender standing in for real Meta credentials,
+      same pattern as F4's Razorpay boundary) against 3 real opted-in
+      customers for a genuine 3/3 100% completion row; confirmed the
+      real "Send now" action live-transitioning a draft with the
+      Scheduled KPI updating end-to-end, no reload. Zero console
+      errors, zero horizontal overflow. `tsc --noEmit`, `eslint` (zero
+      warnings), the full 360-test backend suite, and a clean
+      production build all pass.

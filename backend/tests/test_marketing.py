@@ -41,6 +41,7 @@ def test_create_broadcast_succeeds_as_draft(db_session):
     )
     assert broadcast.status == BroadcastStatus.DRAFT
     assert broadcast.sent_count == 0
+    assert broadcast.target_count is None  # not yet known — never a fabricated 0
 
 
 def test_list_broadcasts_newest_first(db_session):
@@ -64,6 +65,7 @@ def test_dispatch_broadcast_sends_only_to_opted_in_active_customers(db_session, 
 
     assert broadcast.status == BroadcastStatus.SENT
     assert broadcast.sent_count == 1
+    assert broadcast.target_count == 1  # the one real opted-in, active customer — not the other two seeded
     assert len(fake_whatsapp.sent) == 1
     assert fake_whatsapp.sent[0]["to_phone"] == opted_in.phone
     assert fake_whatsapp.sent[0]["params"]["customer_name"] == "Meena"

@@ -7376,6 +7376,17 @@
             "type": "integer",
             "title": "Sent Count"
           },
+          "target_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Count"
+          },
           "status": {
             "$ref": "#/components/schemas/BroadcastStatus"
           },
@@ -7397,6 +7408,7 @@
           "target_segment",
           "scheduled_at",
           "sent_count",
+          "target_count",
           "status",
           "created_at",
           "updated_at"

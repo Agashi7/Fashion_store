@@ -19,6 +19,7 @@ class BroadcastOut(BaseModel):
     target_segment: BroadcastTargetSegment
     scheduled_at: datetime | None
     sent_count: int
+    target_count: int | None
     status: BroadcastStatus
     created_at: datetime
     updated_at: datetime
