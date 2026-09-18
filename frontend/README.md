@@ -1777,6 +1777,79 @@ pass.
   390px. `tsc --noEmit`, `eslint` (zero warnings), the unchanged
   350-test backend suite, and a clean production build all pass.
 
+### F27 follow-up — exact design match from a real screenshot
+
+The user pasted a real screenshot (a "Front" admin template's "Manage
+reviews" screen) and asked for an exact match. Rebuilt from scratch
+around that reference rather than adapting the shell-style KPI-row
+version above:
+
+- **Summary/rating card** replaces the KPI row: a real average rating +
+  "of N reviews" count + a real "+K this week" badge, plus a real 1–5
+  star count breakdown as horizontal bars. All of it — average, count,
+  per-star counts, and the weekly delta — is computed over **published
+  (approved) reviews only**, matching the screenshot's own "public
+  reputation" framing rather than the whole moderation queue. The "this
+  week" cutoff is captured once as a `fetchedAt` timestamp alongside the
+  real fetch, not called as `Date.now()` inside the summary's `useMemo`
+  during render (React's `react-hooks/purity` rule rejects an impure
+  call there).
+- **3 tabs, not the screenshot's 2 — an explicit call, asked this time
+  rather than carried over.** The screenshot only has Published/Pending;
+  this backend has a real 3rd status (`rejected`) with no home in that
+  shape. Asked the user, who chose adding a "Rejected" tab — the same
+  kind of decision as Orders' F23 extra "Processing" tab, this time
+  confirmed via `AskUserQuestion` up front instead of inherited from an
+  earlier phase.
+- **Reviewer avatar**: the screenshot's is a real photo; this backend
+  never stored one for customers (no avatar upload path exists), so a
+  deterministic colored-initial circle stands in — never a fabricated
+  photo URL. The screenshot's blue checkmark next to the name is kept
+  as a real "Verified purchase" badge on every row, since every review
+  in this system genuinely is one (the `order_item_id` unique
+  constraint plus the delivered-order gate in `reviews/service.py`
+  guarantee it) — not a decorative copy of the screenshot, a true claim
+  about all of this table's data.
+- **Rating filter** ("All ratings"/5★.../1★) stands in for the
+  screenshot's ambiguous "All" dropdown — a real, useful filter over
+  already-fetched data, picked over guessing at unlabelled screenshot
+  intent.
+- **Checkbox selection + Export**, wired the same way as Orders' own
+  screenshot-driven checkbox export (F23 follow-up): exports whatever's
+  checked, or every row matching the current tab/filter/search when
+  nothing is checked, as a real client-side CSV — no backend export
+  endpoint exists for reviews, same as Orders before this.
+- **Per-row kebab menu** (`<details>`/`<summary>`, same mechanism as
+  Orders' Filter popover) replaces the inline Approve/Reject buttons:
+  Pending rows get Approve/Reject, Published rows get a real Unpublish
+  (reject), Rejected rows get a real Publish (approve) — `moderateReview`
+  already supports moving a review to either status regardless of its
+  current one, so this exposes real, already-existing backend capability
+  rather than adding anything. A "View product" link rounds out the
+  menu when the product is resolvable.
+- No fabricated review "title" line: the screenshot shows a bold
+  headline above the review body, but `ReviewOut` only has one text
+  field (`review_text`) — shown as-is rather than inventing a second
+  piece of copy.
+- **No backend changes needed** — still just `ReviewOut`.
+- **Verified live**: seeded a real 5th review (a fresh COD order driven
+  through every real status transition to `delivered`, then a genuine
+  `submit_review` call left unmoderated) to get real coverage of all 3
+  tabs and a fuller star-breakdown chart at once (final state: 3
+  published/1 pending/1 rejected, ratings 5/4/4/2/3). Confirmed the
+  kebab's real Approve action end-to-end (avg 4.33→4.00, count 3→4,
+  Pending badge 1→0, 3-star bar 0→1), the rating filter and search each
+  narrowing to the correct real rows, and checkbox selection driving the
+  Export label/behavior — including one fixed test-script bug of its
+  own: both the mobile card list and the desktop table render every
+  row's `<details>` menu at once (one hidden by `sm:` CSS depending on
+  viewport), so a bare `page.locator("details").first` could resolve to
+  the *hidden* mobile copy; scoped to `page.locator("table details")` to
+  target the visible one. Zero console errors, zero horizontal overflow
+  at 1400px and 390px. `tsc --noEmit`, `eslint` (zero warnings), the
+  unchanged 350-test backend suite, and a clean production build all
+  pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2378,3 +2451,22 @@ pass.
       horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings), the
       unchanged 350-test backend suite, and a clean production build
       all pass.
+- [x] **F27 follow-up — exact design match from a real screenshot**:
+      rebuilt around a user-pasted "Manage reviews" reference — a real
+      rating-summary card (average/count/weekly-delta + a 1–5 star
+      breakdown, computed over published reviews only) replaces the KPI
+      row, a checkbox-driven client-side CSV export and a per-row kebab
+      menu (Approve/Reject/Publish/Unpublish, exposing `moderateReview`'s
+      already-existing bidirectional capability) replace the old inline
+      buttons, and a colored-initial avatar + a real "Verified purchase"
+      badge stand in for a photo the backend never stored. Kept a 3rd
+      "Rejected" tab beyond the screenshot's 2 — asked the user first via
+      `AskUserQuestion` this time, since the backend's real 3-status
+      model has no home for it otherwise. No backend changes needed.
+      Verified live end-to-end: seeded a 5th review through a fresh order
+      driven to `delivered`, confirmed the kebab's Approve action
+      live-updating the summary card (avg 4.33→4.00, Pending 1→0),
+      rating-filter/search narrowing correctly, zero console errors, zero
+      horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings), the
+      unchanged 350-test backend suite, and a clean production build all
+      pass.
