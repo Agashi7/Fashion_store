@@ -2071,6 +2071,67 @@ version above:
   (zero warnings), the full 360-test backend suite, and a clean
   production build all pass.
 
+## Architecture notes (Phase F31 — Content Redesign from a Real Screenshot)
+
+- **Source**: the user pasted a screenshot of Shopify's own visual
+  theme editor — a drag-and-drop section/block builder with a live
+  storefront canvas, undo/redo, and an "Add block" section tree. This
+  store's real Content module (`app/modules/cms`) is flat CRUD with
+  none of that behind it: Banners (image/link/date range), Policy Pages
+  (title + plain-text body in EN/TA, no sections), and Contact Messages
+  — no sections, no blocks, no theme history, no drag-and-drop. Flagged
+  this explicitly to the user before building rather than either
+  faking a page-builder UI with nothing real behind it, or quietly
+  building an entirely new theme/section system far outside a page
+  redesign's scope. The user chose to borrow the reference's real,
+  buildable spirit — a two-pane "pick an item, see it live" layout —
+  while keeping every control a real, working field.
+- **No backend changes needed** — `admin-cms.ts` already covered every
+  field `BannerCreateIn`/`BannerUpdateIn`/`CmsPageCreateIn`/
+  `CmsPageUpdateIn` accept; this phase is presentation-only.
+- **Two new shared components**: `SplitEditorLayout` (list sidebar +
+  editor pane, the shell both two-pane screens below use) and
+  `ContentSubNav` (a tab row for the 3 real sibling pages, replacing
+  each page's own ad hoc "← Banners"/"Contact messages →" text links —
+  same tab convention as Reports' Sales/Returns).
+- **Banners** (`/admin/content`): a real live preview — the exact real
+  image + title overlay a shopper would see (same gradient/white-text
+  treatment the home page's own `HeroPanelCard` uses), updating on every
+  keystroke because it's built straight from the same form state the
+  Title/Image URL fields hold, not a separate rendering path that could
+  drift out of sync. No image yet renders an honest "No image yet"
+  placeholder rather than a broken image or a stock photo.
+- **Policy Pages** (`/admin/content/pages`): the preview renders
+  **exactly** what the storefront's own `(shop)/pages/[slug]` view
+  renders — the identical `font-serif` `h1` + `whitespace-pre-line` body
+  — so editing here shows the real page, not an approximation. Added a
+  real EN/Tamil preview toggle (the backend already resolves either via
+  `?lang=`) with an honest "No Tamil content yet" state rather than
+  silently falling back to English without saying so.
+- **Contact Messages**: no preview concept applies (incoming messages
+  aren't authored content) — kept its real mark-read/delete workflow
+  completely unchanged, just added the shared sub-nav and swapped its
+  own `<h1>` for a small unread-count badge.
+- **Fixed the same duplicate-title bug found in F21's own follow-up**,
+  this time on all 3 Content sub-pages: each still carried its own
+  redundant `<h1>` even though the admin topbar already renders
+  "Content" for every route under it (`getPageTitle`'s longest-prefix
+  match) — never caught before because this run's earlier duplicate-
+  title sweep only covered the pages it touched directly, not every
+  admin route.
+- **Verified live**: real existing seed data (1 banner, 2 policy pages)
+  plus a real contact message submitted through the actual public
+  `POST /contact` endpoint. Confirmed the banner preview's title updates
+  live while typing (screenshotted mid-edit) and the real save actually
+  persists (`GET /banners/admin` re-checked after save); the real
+  Active/Disabled toggle round-tripped correctly; the Policy Pages
+  preview matches the real storefront rendering pixel-for-pixel in
+  structure; the create-banner flow renders a correct empty state with
+  a disabled Create button until required fields are filled. Zero
+  console errors, zero horizontal overflow at 1400px and 390px.
+  `tsc --noEmit`, `eslint` (zero warnings), the unchanged 360-test
+  backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2770,3 +2831,29 @@ version above:
       pages. Zero console errors, zero horizontal overflow. `tsc
       --noEmit`, `eslint` (zero warnings), the full 360-test backend
       suite, and a clean production build all pass.
+- [x] **F31 — Content Redesign from a Real Screenshot**: the reference
+      (Shopify's own drag-and-drop theme editor) had no real backend
+      equivalent in this store's flat Banners/Policy Pages/Contact
+      Messages CRUD — flagged that mismatch to the user up front, who
+      chose to borrow the reference's real, buildable spirit (a
+      two-pane "pick an item, see it live" layout) rather than fake a
+      section builder or build an entirely new theme system. No backend
+      changes needed. New shared `SplitEditorLayout` + `ContentSubNav`
+      components. Banners get a real live preview (the exact image +
+      title overlay a shopper would see, in the same style as the home
+      page's `HeroPanelCard`, updating on every keystroke since it
+      reads the same form state the fields hold). Policy Pages get a
+      preview that renders **exactly** what the storefront's own page
+      view renders (identical serif h1 + whitespace-pre-line body),
+      with a real EN/Tamil toggle. Contact Messages kept its real
+      workflow unchanged, just gained the shared sub-nav. Also fixed
+      the same duplicate-title bug found in F21's own follow-up, this
+      time on all 3 Content sub-pages (never caught before since the
+      earlier sweep only covered the pages it touched directly).
+      Verified live against real seed data plus a real contact message
+      submitted through the actual public endpoint: the banner preview
+      updates live while typing and the save actually persists, the
+      Active toggle round-trips correctly, the Tamil preview toggle
+      works. Zero console errors, zero horizontal overflow. `tsc
+      --noEmit`, `eslint` (zero warnings), the unchanged 360-test
+      backend suite, and a clean production build all pass.

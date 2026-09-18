@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ContentSubNav } from "@/components/admin/ContentSubNav";
 import { deleteContactMessage, listContactMessagesAdmin, setContactMessageRead } from "@/lib/api/admin-cms";
 import type { ContactMessage } from "@/lib/api/admin-cms";
 import { errorMessage } from "@/lib/api/error-message";
@@ -48,15 +48,14 @@ export default function ContactMessagesPage() {
   const unreadCount = messages?.filter((m) => !m.is_read).length ?? 0;
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Content" for
+    // this route and its siblings (lib/admin/nav.ts's getPageTitle).
     <div className="flex max-w-2xl flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-ink">
-          Contact messages{unreadCount > 0 && <span className="ml-2 text-sm font-normal text-accent">{unreadCount} unread</span>}
-        </h1>
-        <Link href="/admin/content" className="text-sm text-accent underline">
-          ← Banners
-        </Link>
-      </div>
+      <ContentSubNav />
+
+      {unreadCount > 0 && (
+        <span className="self-start rounded-full bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent">{unreadCount} unread</span>
+      )}
 
       {error && <p className="text-sm text-danger">{error}</p>}
       {messages === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
