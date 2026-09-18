@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,3 +47,32 @@ class CouponValidationResult(BaseModel):
     reason: str | None = None
     discount_amount: float = 0.0
     coupon: CouponOut | None = None
+
+
+class CouponRedemptionTrendPointOut(BaseModel):
+    date: date
+    redemptions: int
+
+
+class CouponDiscountTypeBreakdownOut(BaseModel):
+    discount_type: DiscountType
+    redemptions: int
+
+
+class TopCouponOut(BaseModel):
+    code: str
+    redemptions: int
+
+
+class CouponAnalyticsOut(BaseModel):
+    """F29 — an honest adaptation of a multi-platform reference's "Revenue
+    Impact"/"Top Platform" KPIs and "Platform Distribution" donut to a
+    single-storefront store with no platform concept: a real total
+    discount given (summed from `Order.discount` on every order that
+    actually redeemed a coupon), the single most-redeemed coupon, and
+    redemptions broken down by discount type instead of by platform."""
+
+    total_discount_given: float
+    top_coupon: TopCouponOut | None
+    redemption_trend: list[CouponRedemptionTrendPointOut]
+    discount_type_breakdown: list[CouponDiscountTypeBreakdownOut]

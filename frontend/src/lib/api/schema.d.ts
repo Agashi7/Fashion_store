@@ -934,6 +934,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/coupons/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Coupon Analytics */
+        get: operations["get_coupon_analytics_api_v1_coupons_analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/coupons/{coupon_id}": {
         parameters: {
             query?: never;
@@ -2591,6 +2608,24 @@ export interface components {
             /** Is Read */
             is_read: boolean;
         };
+        /**
+         * CouponAnalyticsOut
+         * @description F29 — an honest adaptation of a multi-platform reference's "Revenue
+         *     Impact"/"Top Platform" KPIs and "Platform Distribution" donut to a
+         *     single-storefront store with no platform concept: a real total
+         *     discount given (summed from `Order.discount` on every order that
+         *     actually redeemed a coupon), the single most-redeemed coupon, and
+         *     redemptions broken down by discount type instead of by platform.
+         */
+        CouponAnalyticsOut: {
+            /** Total Discount Given */
+            total_discount_given: number;
+            top_coupon: components["schemas"]["TopCouponOut"] | null;
+            /** Redemption Trend */
+            redemption_trend: components["schemas"]["CouponRedemptionTrendPointOut"][];
+            /** Discount Type Breakdown */
+            discount_type_breakdown: components["schemas"]["CouponDiscountTypeBreakdownOut"][];
+        };
         /** CouponCreateIn */
         CouponCreateIn: {
             /** Code */
@@ -2619,6 +2654,12 @@ export interface components {
             /** Product Ids */
             product_ids?: string[];
         };
+        /** CouponDiscountTypeBreakdownOut */
+        CouponDiscountTypeBreakdownOut: {
+            discount_type: components["schemas"]["DiscountType"];
+            /** Redemptions */
+            redemptions: number;
+        };
         /** CouponOut */
         CouponOut: {
             /** Id */
@@ -2645,6 +2686,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** CouponRedemptionTrendPointOut */
+        CouponRedemptionTrendPointOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Redemptions */
+            redemptions: number;
         };
         /** CouponUpdateIn */
         CouponUpdateIn: {
@@ -3974,6 +4025,13 @@ export interface components {
             return_window_days?: number | null;
             /** Default Tax Rate Percent */
             default_tax_rate_percent?: number | null;
+        };
+        /** TopCouponOut */
+        TopCouponOut: {
+            /** Code */
+            code: string;
+            /** Redemptions */
+            redemptions: number;
         };
         /** TopSellingProductOut */
         TopSellingProductOut: {
@@ -6078,6 +6136,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CouponOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_coupon_analytics_api_v1_coupons_analytics_get: {
+        parameters: {
+            query?: {
+                trend_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CouponAnalyticsOut"];
                 };
             };
             /** @description Validation Error */

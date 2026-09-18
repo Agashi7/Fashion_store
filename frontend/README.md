@@ -1913,6 +1913,100 @@ version above:
   390px. `tsc --noEmit`, `eslint` (zero warnings), the full 352-test
   backend suite, and a clean production build all pass.
 
+## Architecture notes (Phase F29 — Coupons Redesign from a Real Screenshot)
+
+- **Source**: the user pasted a real screenshot of a multi-platform
+  loyalty/fintech admin's "Coupon" screen (platforms like "Al Rajhi",
+  "BenefitPay", "Zain Points") and asked for an exact match. Before
+  rebuilding, surfaced the three places that reference genuinely can't
+  map onto a single-storefront store and asked the user how to handle
+  each (`AskUserQuestion`), rather than silently fabricating or silently
+  dropping them:
+  1. **Every platform-specific element removed** — the Platform
+     Distribution donut, the Platforms column/chips, the "All Platform"
+     filter, and the "Top Platform" KPI. No platform concept exists
+     anywhere in this codebase's domain.
+  2. **"Revenue Impact" rebuilt as a real "Total Discount Given"** — the
+     user chose to add the small backend work for it rather than skip
+     it: summed from the real `Order.discount` on every order that
+     actually redeemed a coupon (joined via `CouponRedemption.order_id`),
+     not a guessed percentage of face value.
+  3. **Kebab menu's Delete dropped, Edit built for real** — no delete
+     endpoint exists, and a coupon is tied to real redemption/order
+     history, so removing one outright wasn't added as a UI shortcut.
+     Edit *is* real: `CouponUpdateIn` already accepted min order value/
+     expiry/usage limit/per-customer limit updates, just never exposed
+     from this UI before this phase.
+- **New backend endpoint**: `GET /coupons/analytics?trend_days=7|30` →
+  `CouponAnalyticsOut` (`total_discount_given`, `top_coupon`,
+  `redemption_trend`, `discount_type_breakdown`) — all real aggregation
+  queries over existing `Coupon`/`CouponRedemption`/`Order` rows, no new
+  table. `redemption_trend` reuses the exact same IST-calendar-day
+  bucketing (`ist_last_n_days_utc_bounds`) the F20 customer overview and
+  F21 dashboard trends already use. "Top coupon"/`total_discount_given`
+  are honestly empty/zero (not fabricated) when nothing has been
+  redeemed yet. 5 new tests (355 total): a real redemption's discount
+  sums correctly, `trend_days` is configurable, and the no-redemptions
+  case has no invented top coupon.
+- **Redemption Trends** reuses the existing dependency-free
+  `WeeklyLineChart` (no new charting library, same convention as the
+  Dashboard's own trend chart) with a real 7-day/30-day toggle. Beyond
+  ~10 points the per-point x-axis labels would overlap, so they're
+  thinned to roughly 8 evenly-spaced labels — every real data point
+  still plots, just not every one gets its own label.
+- **Redemptions by Discount Type** is a new `DonutChart` component (also
+  dependency-free, matching `WeeklyLineChart`'s own precedent) replacing
+  the platform donut — 2 real segments (flat/percent redemption counts)
+  instead of a platform breakdown this store has no equivalent of.
+- **Real client-side checkbox selection + CSV export**, same pattern as
+  Orders'/Reviews' own screenshot-driven export: exports whatever's
+  checked, or every row matching the current filter/search when nothing
+  is checked. No backend export endpoint exists for coupons.
+- **Real usage progress bar** when a coupon has a real `usage_limit` set
+  (`used_count`/`usage_limit`, matching the screenshot's bar); a coupon
+  with no limit shows "`N` · No limit" instead of a bar with a fabricated
+  denominator.
+- **Status filter** moved from a visible tab row into a `Filter`
+  popover (`<details>`, same mechanism as Orders' own Filter popover),
+  matching the screenshot's chrome — single-select (All/Active/Expired/
+  Disabled) rather than the screenshot's checkbox multi-select, since
+  our three derived statuses are mutually exclusive by construction; a
+  multi-select would only ever produce nonsensical combinations.
+- **Real Edit form + Active toggle switch inside the row kebab menu** —
+  `CouponRowMenu`, a per-row child component (mirroring the Reviews page's
+  `ReviewActionsMenu`), holds its own busy/error state and patches the
+  one changed row from the server's own response via a `patchCoupon`
+  callback, rather than re-fetching the whole list.
+- **A genuine, reproducible `react-hooks/purity` false positive**,
+  first hit in F28 and confirmed to generalize here too: calling a
+  same-scope reload function that itself calls `Date.now()` from a
+  handler invoked inside a `.map()`-built table/card row trips the
+  compiler's purity check, even though that handler is only ever reached
+  from a real click, never render. The fix carried over from F28 —
+  patch the one changed row from the mutating call's own response
+  instead of reloading — extends cleanly to coupon creation too (the
+  create-panel's `handleCreate` now prepends the real created coupon to
+  local state instead of calling a `load()` that no longer exists).
+- **Kept the existing create-coupon form's fields and category/product
+  scoping picker completely unchanged**, just restyled behind the
+  screenshot's "+ Create New Coupon" button — it already covers every
+  field `CouponCreateIn` accepts. The known, pre-existing backend gap
+  stays disclosed rather than worked around: `CouponOut` still has no
+  `category_ids`/`product_ids`, so a coupon's scope stays write-only
+  from this UI's point of view.
+- **Verified live**: seeded a real redemption (a fresh order driven
+  through `apply_coupon` + `place_order`, actually redeeming `FESTIVE25`
+  for a real ₹625 discount) to get real non-zero KPIs and chart data at
+  once. Confirmed the Redemption Trends chart shows a real spike on the
+  real redemption day, the Discount Type donut shows the real 1
+  percent-type redemption, the Edit form saving a real usage-limit
+  change end-to-end (50→75, patched live), and the Active toggle
+  live-updating the "Active Coupons" KPI (3→2) — all without a full page
+  reload. Zero console errors, zero horizontal overflow at 1400px and
+  390px (confirmed via a direct `scrollWidth` check, not just visual
+  inspection). `tsc --noEmit`, `eslint` (zero warnings), the full
+  355-test backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2559,3 +2653,31 @@ version above:
       page reload. Zero console errors, zero horizontal overflow.
       `tsc --noEmit`, `eslint` (zero warnings), the full 352-test
       backend suite, and a clean production build all pass.
+- [x] **F29 — Coupons Redesign from a Real Screenshot**: rebuilt around
+      a user-pasted multi-platform loyalty admin's "Coupon" screen.
+      Three real domain mismatches surfaced and resolved with the user
+      up front via `AskUserQuestion` rather than assumed: every
+      platform-specific element dropped (no platform concept exists
+      here); "Revenue Impact" rebuilt as a real "Total Discount Given"
+      (`Order.discount` summed across coupon-redeemed orders, via a new
+      `GET /coupons/analytics` endpoint + 5 new tests, 355 total); the
+      kebab menu's Delete dropped (no delete endpoint, and coupons carry
+      real order history) in favor of a real Edit form (the backend
+      already accepted these field updates, just never exposed from
+      this UI). Real Redemption Trends line chart (7/30-day toggle,
+      reusing the existing dependency-free `WeeklyLineChart`) and a new
+      dependency-free `DonutChart` showing real redemptions-by-discount-
+      type in place of the platform breakdown. Real checkbox-driven CSV
+      export, a real usage progress bar, and a Filter popover replacing
+      the previous visible status tabs to match the screenshot's chrome.
+      The `react-hooks/purity` false-positive found in F28 (a same-scope
+      reload calling `Date.now()` from inside a mapped row's handler)
+      recurred and was fixed the same way — patch the one changed row
+      from the mutating call's own response. Verified live: seeded a
+      real coupon redemption (a real order through `apply_coupon` +
+      `place_order`) for real non-zero KPIs/charts at once; confirmed
+      the Edit form and Active toggle each live-updating the page
+      end-to-end with no reload. Zero console errors, zero horizontal
+      overflow (confirmed via a direct `scrollWidth` check). `tsc
+      --noEmit`, `eslint` (zero warnings), the full 355-test backend
+      suite, and a clean production build all pass.

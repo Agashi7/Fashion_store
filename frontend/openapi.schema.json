@@ -3215,6 +3215,56 @@
         ]
       }
     },
+    "/api/v1/coupons/analytics": {
+      "get": {
+        "tags": [
+          "coupons"
+        ],
+        "summary": "Get Coupon Analytics",
+        "operationId": "get_coupon_analytics_api_v1_coupons_analytics_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "trend_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 1,
+              "default": 7,
+              "title": "Trend Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CouponAnalyticsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/coupons/{coupon_id}": {
       "patch": {
         "tags": [
@@ -8466,6 +8516,47 @@
         ],
         "title": "ContactMessageUpdateIn"
       },
+      "CouponAnalyticsOut": {
+        "properties": {
+          "total_discount_given": {
+            "type": "number",
+            "title": "Total Discount Given"
+          },
+          "top_coupon": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopCouponOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "redemption_trend": {
+            "items": {
+              "$ref": "#/components/schemas/CouponRedemptionTrendPointOut"
+            },
+            "type": "array",
+            "title": "Redemption Trend"
+          },
+          "discount_type_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/CouponDiscountTypeBreakdownOut"
+            },
+            "type": "array",
+            "title": "Discount Type Breakdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_discount_given",
+          "top_coupon",
+          "redemption_trend",
+          "discount_type_breakdown"
+        ],
+        "title": "CouponAnalyticsOut",
+        "description": "F29 \u2014 an honest adaptation of a multi-platform reference's \"Revenue\nImpact\"/\"Top Platform\" KPIs and \"Platform Distribution\" donut to a\nsingle-storefront store with no platform concept: a real total\ndiscount given (summed from `Order.discount` on every order that\nactually redeemed a coupon), the single most-redeemed coupon, and\nredemptions broken down by discount type instead of by platform."
+      },
       "CouponCreateIn": {
         "properties": {
           "code": {
@@ -8548,6 +8639,23 @@
           "value"
         ],
         "title": "CouponCreateIn"
+      },
+      "CouponDiscountTypeBreakdownOut": {
+        "properties": {
+          "discount_type": {
+            "$ref": "#/components/schemas/DiscountType"
+          },
+          "redemptions": {
+            "type": "integer",
+            "title": "Redemptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "discount_type",
+          "redemptions"
+        ],
+        "title": "CouponDiscountTypeBreakdownOut"
       },
       "CouponOut": {
         "properties": {
@@ -8633,6 +8741,25 @@
           "created_at"
         ],
         "title": "CouponOut"
+      },
+      "CouponRedemptionTrendPointOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "redemptions": {
+            "type": "integer",
+            "title": "Redemptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "redemptions"
+        ],
+        "title": "CouponRedemptionTrendPointOut"
       },
       "CouponUpdateIn": {
         "properties": {
@@ -12681,6 +12808,24 @@
         },
         "type": "object",
         "title": "StoreSettingsUpdateIn"
+      },
+      "TopCouponOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "redemptions": {
+            "type": "integer",
+            "title": "Redemptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "redemptions"
+        ],
+        "title": "TopCouponOut"
       },
       "TopSellingProductOut": {
         "properties": {

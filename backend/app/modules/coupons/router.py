@@ -4,7 +4,7 @@ The customer-facing "apply this code to my cart" endpoint lives on the
 cart router (`POST /cart/coupon`), since applying a coupon is a cart
 operation; this router owns coupon definitions themselves.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,7 @@ from app.api.deps import get_db, require_any_staff
 from app.modules.audit.service import record_audit
 from app.modules.coupons import service
 from app.modules.coupons.models import Coupon
-from app.modules.coupons.schemas import CouponCreateIn, CouponOut, CouponUpdateIn
+from app.modules.coupons.schemas import CouponAnalyticsOut, CouponCreateIn, CouponOut, CouponUpdateIn
 from app.modules.staff.models import Staff
 
 router = APIRouter(prefix="/coupons", tags=["coupons"])
@@ -21,6 +21,13 @@ router = APIRouter(prefix="/coupons", tags=["coupons"])
 @router.get("", response_model=list[CouponOut], dependencies=[Depends(require_any_staff)])
 def list_coupons(db: Session = Depends(get_db)) -> list[Coupon]:
     return list(db.execute(select(Coupon).order_by(Coupon.created_at.desc())).scalars().all())
+
+
+@router.get("/analytics", response_model=CouponAnalyticsOut, dependencies=[Depends(require_any_staff)])
+def get_coupon_analytics(
+    db: Session = Depends(get_db), trend_days: int = Query(default=7, ge=1, le=90)
+) -> CouponAnalyticsOut:
+    return service.get_coupon_analytics(db, trend_days=trend_days)
 
 
 @router.post("", response_model=CouponOut, status_code=status.HTTP_201_CREATED)

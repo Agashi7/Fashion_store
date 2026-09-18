@@ -19,9 +19,18 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.time import utcnow
+from app.core.time import ist_last_n_days_utc_bounds, utcnow
 from app.modules.coupons.models import Coupon, CouponRedemption, CouponScope, DiscountType
-from app.modules.coupons.schemas import CouponCreateIn, CouponOut, CouponValidationResult
+from app.modules.coupons.schemas import (
+    CouponAnalyticsOut,
+    CouponCreateIn,
+    CouponDiscountTypeBreakdownOut,
+    CouponOut,
+    CouponRedemptionTrendPointOut,
+    CouponValidationResult,
+    TopCouponOut,
+)
+from app.modules.orders.models import Order
 
 
 @dataclass
@@ -133,3 +142,54 @@ def redeem_coupon(db: Session, *, code: str, customer_id: str, order_id: str, ca
     db.add(redemption)
     db.flush()
     return redemption
+
+
+def get_coupon_analytics(db: Session, *, trend_days: int = 7) -> CouponAnalyticsOut:
+    """F29 — real figures behind the Coupons redesign's KPI row/charts:
+    a genuine total discount given (joined to the real `Order.discount`
+    each redemption's order actually carried, not a guessed percentage
+    of face value), the single most-redeemed coupon, a real day-bucketed
+    redemption trend (reusing the same IST-calendar-day boundaries the
+    F20 customer overview and F21 dashboard trends use), and redemptions
+    broken down by discount type in place of a platform breakdown this
+    single-storefront store has no equivalent of."""
+    total_discount_given = db.execute(
+        select(func.coalesce(func.sum(Order.discount), 0))
+        .select_from(CouponRedemption)
+        .join(Order, Order.id == CouponRedemption.order_id)
+    ).scalar_one()
+
+    top_row = db.execute(
+        select(Coupon.code, func.count(CouponRedemption.id).label("redemptions"))
+        .join(CouponRedemption, CouponRedemption.coupon_id == Coupon.id)
+        .group_by(Coupon.id, Coupon.code)
+        .order_by(func.count(CouponRedemption.id).desc())
+        .limit(1)
+    ).first()
+    top_coupon = TopCouponOut(code=top_row.code, redemptions=top_row.redemptions) if top_row else None
+
+    trend: list[CouponRedemptionTrendPointOut] = []
+    for ist_date, day_start, day_end in ist_last_n_days_utc_bounds(trend_days):
+        count = db.execute(
+            select(func.count())
+            .select_from(CouponRedemption)
+            .where(CouponRedemption.created_at >= day_start, CouponRedemption.created_at < day_end)
+        ).scalar_one()
+        trend.append(CouponRedemptionTrendPointOut(date=ist_date, redemptions=count))
+
+    breakdown_rows = db.execute(
+        select(Coupon.discount_type, func.count(CouponRedemption.id))
+        .join(CouponRedemption, CouponRedemption.coupon_id == Coupon.id)
+        .group_by(Coupon.discount_type)
+    ).all()
+    discount_type_breakdown = [
+        CouponDiscountTypeBreakdownOut(discount_type=discount_type, redemptions=count)
+        for discount_type, count in breakdown_rows
+    ]
+
+    return CouponAnalyticsOut(
+        total_discount_given=float(total_discount_given),
+        top_coupon=top_coupon,
+        redemption_trend=trend,
+        discount_type_breakdown=discount_type_breakdown,
+    )

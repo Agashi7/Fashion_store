@@ -21,6 +21,7 @@ export type Coupon = ApiComponents["schemas"]["CouponOut"];
 export type CouponCreateInput = ApiComponents["schemas"]["CouponCreateIn"];
 export type CouponUpdateInput = ApiComponents["schemas"]["CouponUpdateIn"];
 export type DiscountType = ApiComponents["schemas"]["DiscountType"];
+export type CouponAnalytics = ApiComponents["schemas"]["CouponAnalyticsOut"];
 
 export async function listCoupons(): Promise<Coupon[]> {
   const { data } = await staffApi.get<Coupon[]>("/coupons");
@@ -34,5 +35,16 @@ export async function createCoupon(input: CouponCreateInput): Promise<Coupon> {
 
 export async function updateCoupon(couponId: string, input: CouponUpdateInput): Promise<Coupon> {
   const { data } = await staffApi.patch<Coupon>(`/coupons/${couponId}`, input);
+  return data;
+}
+
+// F29 — real figures behind the redesign's KPI row + charts: total
+// discount given (Order.discount on coupon-redeemed orders, not a
+// guessed percentage), the single most-redeemed coupon, a real
+// day-bucketed redemption trend, and redemptions by discount type in
+// place of the reference's platform breakdown (no platform concept
+// exists in this single-storefront store).
+export async function getCouponAnalytics(trendDays: 7 | 30 = 7): Promise<CouponAnalytics> {
+  const { data } = await staffApi.get<CouponAnalytics>("/coupons/analytics", { params: { trend_days: trendDays } });
   return data;
 }
