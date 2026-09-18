@@ -1850,6 +1850,69 @@ version above:
   unchanged 350-test backend suite, and a clean production build all
   pass.
 
+## Architecture notes (Phase F28 — Admin Coupons Redesign)
+
+- **Source**: no Figma reference viewable this phase either (the same
+  confirmed dead end since F20 — MCP cap exhausted, Community pages
+  403), and no screenshot was pasted this time, so this one continued in
+  the shell's established visual language per the user's own choice of
+  "Coupons (Recommended)".
+- **One small, genuinely additive backend field**: `CouponOut` gained
+  `created_at` — the `Coupon` model already had it via `TimestampMixin`
+  (and the admin list route already orders by it), it just was never
+  returned. 2 new router-level tests (352 total) — the first router
+  tests this module has (prior coverage was all service-level CPN-1..4
+  discount-eligibility behavior): a created coupon's response includes
+  `created_at`, and the list is real newest-first.
+- **Derived status, not a stored one.** A coupon only ever carries
+  `is_active`/`expires_at` — the same two fields the checkout-time
+  validator itself checks — so Active/Expired/Disabled is computed from
+  those, never a separate field. Disabled wins over Expired when both
+  are true (an admin who explicitly disabled a coupon meant that,
+  whether or not it also happens to be past its date). The "now" it's
+  measured against is captured once as a `fetchedAt` timestamp alongside
+  the real fetch, not called as `Date.now()` inside a render-time
+  `useMemo` (`react-hooks/purity` rejects that).
+- **Real KPI row** (Total coupons/Active/Expired/Total redemptions —
+  the last one a real sum of `used_count` across every coupon) from the
+  one, already-unfiltered `GET /coupons` response — there's only one
+  list endpoint and it has no server-side filters, so the same fetch
+  backs the KPIs, the status tabs, and the search below, all filtered
+  client-side.
+- **Status tabs** (All/Active/Expired/Disabled) replace nothing — the
+  old page had no tabs at all, just a flat list. Real client-side search
+  by code, plus the same `Pagination` component every other redesigned
+  admin list page uses.
+- **Toggling active updates the one changed row from `updateCoupon`'s
+  own response, not a full refetch.** Tried a full `load()`
+  re-fetch first (matching every other phase's "call `onSaved`/`load`
+  after a row action" convention) and hit a real, reproducible
+  `react-hooks/purity` violation: calling `load()` (which calls
+  `Date.now()`) from a toggle handler invoked inside a table/card row
+  built by `.map()` trips the compiler's purity check, even though that
+  handler is only ever reached from a real click, never from render.
+  Patching the one row from the server's authoritative updated record
+  sidesteps the false positive and is cheaper besides — no reason to
+  refetch every coupon to reflect one row's change.
+- **Kept the existing create-panel form completely unchanged** (all the
+  same fields, including the category/product scoping picker) — just
+  restyled into the same collapsible-panel shell language, since it
+  already covers every real field `CouponCreateIn` accepts. The known,
+  pre-existing backend gap stays disclosed rather than worked around:
+  `CouponOut` still has no `category_ids`/`product_ids`, so a coupon's
+  scope is write-only from this UI's point of view — no "Restrictions"
+  column was added to the table, since there is no real way to read
+  scope back once a coupon exists.
+- **Verified live**: seeded 2 more real coupons via the actual API
+  (one with a real past `expires_at` to get real "Expired" coverage, one
+  with real usage limits) on top of 2 pre-existing seeded coupons
+  (1 active, 1 disabled), for real coverage of all 3 derived statuses at
+  once. Confirmed status tabs, search, and the real toggle-active action
+  live-updating the KPIs end-to-end (Active 2→3) without a page
+  reload. Zero console errors, zero horizontal overflow at 1400px and
+  390px. `tsc --noEmit`, `eslint` (zero warnings), the full 352-test
+  backend suite, and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2470,3 +2533,29 @@ version above:
       horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings), the
       unchanged 350-test backend suite, and a clean production build all
       pass.
+- [x] **F28 — Admin Coupons Redesign**: no Figma reference viewable
+      again (same confirmed dead end) and no screenshot this time, so
+      built in the shell's established visual language. One small
+      additive backend field (`CouponOut.created_at`, already stored via
+      `TimestampMixin`, just never returned) plus 2 new router tests —
+      the first router-level coverage this module has had (352 total).
+      Derived, not stored, Active/Expired/Disabled status from the same
+      `is_active`/`expires_at` fields the checkout-time validator itself
+      checks. Real KPI row (Total coupons/Active/Expired/Total
+      redemptions), status tabs, and search — all client-side over the
+      one, already-unfiltered `GET /coupons` response, since that route
+      has no server-side filters of its own. Kept the existing
+      create-coupon form's fields and category/product scoping picker
+      completely unchanged, just restyled. Found a real, reproducible
+      `react-hooks/purity` false-positive along the way: refetching via
+      `load()` (which calls `Date.now()`) from a row action invoked
+      inside a `.map()`-built table/card trips the compiler's purity
+      check even though it's only ever reached from a real click —
+      fixed by patching the one changed row from the server's own
+      response instead of refetching, which is also cheaper. Verified
+      live: seeded coupons covering all 3 derived statuses via the real
+      API, confirmed status tabs, search, and the real toggle-active
+      action live-updating the KPIs end-to-end (Active 2→3) with no
+      page reload. Zero console errors, zero horizontal overflow.
+      `tsc --noEmit`, `eslint` (zero warnings), the full 352-test
+      backend suite, and a clean production build all pass.

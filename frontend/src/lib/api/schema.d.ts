@@ -2640,6 +2640,11 @@ export interface components {
             used_count: number;
             /** Is Active */
             is_active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** CouponUpdateIn */
         CouponUpdateIn: {

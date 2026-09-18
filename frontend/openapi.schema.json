@@ -8611,6 +8611,11 @@
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
           }
         },
         "type": "object",
@@ -8624,7 +8629,8 @@
           "usage_limit",
           "per_user_limit",
           "used_count",
-          "is_active"
+          "is_active",
+          "created_at"
         ],
         "title": "CouponOut"
       },
@@ -13179,4 +13185,3 @@
     }
   }
 }
-

@@ -39,6 +39,7 @@ class CouponOut(BaseModel):
     per_user_limit: int
     used_count: int
     is_active: bool
+    created_at: datetime
 
 
 class CouponValidationResult(BaseModel):
