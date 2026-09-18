@@ -2418,6 +2418,17 @@ export interface components {
             /** Is Active */
             is_active: boolean;
         };
+        /** CategorySalesOut */
+        CategorySalesOut: {
+            /** Category Id */
+            category_id: string;
+            /** Category Name */
+            category_name: string;
+            /** Order Count */
+            order_count: number;
+            /** Revenue */
+            revenue: number;
+        };
         /** CategoryTreeNode */
         CategoryTreeNode: {
             /** Id */
@@ -3181,6 +3192,13 @@ export interface components {
             /** Opted In */
             opted_in: boolean;
         };
+        /** MonthlyRevenueOut */
+        MonthlyRevenueOut: {
+            /** Month */
+            month: string;
+            /** Revenue */
+            revenue: number;
+        };
         /** MoveToCartIn */
         MoveToCartIn: {
             /**
@@ -3746,6 +3764,20 @@ export interface components {
             date_from: string | null;
             /** Date To */
             date_to: string | null;
+            /** Total Orders */
+            total_orders: number;
+            /** Average Order Value */
+            average_order_value: number;
+            /** Revenue Change Percent */
+            revenue_change_percent: number | null;
+            /** Orders Change Percent */
+            orders_change_percent: number | null;
+            /** Average Order Value Change Percent */
+            average_order_value_change_percent: number | null;
+            /** Monthly Revenue */
+            monthly_revenue: components["schemas"]["MonthlyRevenueOut"][];
+            /** Revenue By Category */
+            revenue_by_category: components["schemas"]["CategorySalesOut"][];
         };
         /** SalesReportRowOut */
         SalesReportRowOut: {

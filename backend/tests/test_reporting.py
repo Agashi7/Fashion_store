@@ -153,6 +153,67 @@ def test_sales_report_csv_export_contains_rows_and_total(db_session):
     assert "150.00" in csv_text
 
 
+def test_sales_report_total_orders_and_average_order_value(db_session):
+    customer = _make_customer(db_session, phone="+919666600007")
+    _, product = _seed_category_product(db_session, "aov", price=200)
+    _place_cod_order(db_session, customer, product, qty=2, pincode="628501")
+    _place_cod_order(db_session, customer, product, qty=1, pincode="628501")
+
+    report = reporting_service.get_sales_report(db_session)
+    assert report.total_orders == 2  # 2 real orders, not 2 rows worth of quantity
+    assert report.total_revenue == 600.0
+    assert report.average_order_value == 300.0
+
+
+def test_sales_report_change_percent_is_none_without_a_date_range(db_session):
+    customer = _make_customer(db_session, phone="+919666600008")
+    _, product = _seed_category_product(db_session, "nodatechange", price=100)
+    _place_cod_order(db_session, customer, product, pincode="628501")
+
+    report = reporting_service.get_sales_report(db_session)  # no date_from/date_to
+    assert report.revenue_change_percent is None
+    assert report.orders_change_percent is None
+    assert report.average_order_value_change_percent is None
+
+
+def test_sales_report_change_percent_compares_adjacent_equal_length_periods(db_session):
+    customer = _make_customer(db_session, phone="+919666600009")
+    _, product = _seed_category_product(db_session, "trendchange", price=100)
+    order = _place_cod_order(db_session, customer, product, pincode="628501")
+
+    today = utcnow().date()
+    # A real order exists only "today" — a 1-day window on it compares
+    # against the 1-day window immediately before, which has none.
+    report = reporting_service.get_sales_report(db_session, date_from=today, date_to=today)
+    assert report.total_revenue == 100.0
+    assert report.revenue_change_percent == 100.0  # 0 -> a real number is a real +100%
+    assert report.orders_change_percent == 100.0
+    assert order.id in {r.order_id for r in report.rows}
+
+
+def test_sales_report_monthly_revenue_covers_the_real_current_year(db_session):
+    customer = _make_customer(db_session, phone="+919666600010")
+    _, product = _seed_category_product(db_session, "monthly", price=500)
+    _place_cod_order(db_session, customer, product, pincode="628501")
+
+    report = reporting_service.get_sales_report(db_session)
+    assert len(report.monthly_revenue) == 12
+    assert all(m.month.startswith(str(utcnow().year)) for m in report.monthly_revenue)
+    assert sum(m.revenue for m in report.monthly_revenue) > 0  # the real order lands in some real month
+
+
+def test_sales_report_revenue_by_category_reflects_a_real_order(db_session):
+    customer = _make_customer(db_session, phone="+919666600011")
+    category, product = _seed_category_product(db_session, "catbreakdown", price=250)
+    _place_cod_order(db_session, customer, product, pincode="628501")
+
+    report = reporting_service.get_sales_report(db_session)
+    match = next((c for c in report.revenue_by_category if c.category_id == category.id), None)
+    assert match is not None
+    assert match.order_count == 1
+    assert match.revenue == 250.0
+
+
 def test_reporting_endpoints_require_owner_role(client, db_session):
     staff_token = _staff_token(db_session, role=StaffRole.STAFF, phone="+919666600007")
     resp = client.get("/api/v1/reporting/dashboard", headers={"Authorization": f"Bearer {staff_token}"})

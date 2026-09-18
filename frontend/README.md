@@ -2007,6 +2007,70 @@ version above:
   inspection). `tsc --noEmit`, `eslint` (zero warnings), the full
   355-test backend suite, and a clean production build all pass.
 
+## Architecture notes (Phase F30 — Reports Redesign from a Real Screenshot)
+
+- **Source**: the user pasted a real screenshot of a "Black Circle"
+  generic e-commerce admin dashboard and asked for an exact match.
+  Adapted honestly rather than copied verbatim: the reference's
+  "+Add Product" button was dropped (a catalog action, not a reporting
+  one, and this page already has no page-level `<h1>` per the
+  established topbar-title convention); the donut's category legend
+  uses this store's own real category tree instead of the reference's
+  generic apparel categories (Dress/Shoes/Bags/T-shirts) this store
+  doesn't sell; the pre-existing Returns tab (which the reference has
+  no equivalent of) was left completely unchanged, since nothing in the
+  screenshot conflicts with or replaces it.
+- **Three new, genuinely additive fields on `SalesReportOut`**, all real
+  aggregation queries over existing rows — no new table:
+  - `total_orders`/`average_order_value` — a real distinct-order count
+    and its average, not the flat per-line-item row count the report
+    already returned.
+  - `revenue_change_percent`/`orders_change_percent`/
+    `average_order_value_change_percent` — real period-over-period
+    trends (`app.core.stats.percent_change`, the same helper the F20/F21
+    KPI cards use) comparing the active filtered report against its own
+    immediately preceding, equal-length period. Deliberately `None` —
+    not a misleading 0%/100% — unless the caller picked a concrete
+    `date_from`/`date_to` range; an unbounded "all time" report has no
+    real baseline to compare against.
+  - `monthly_revenue`/`revenue_by_category` — a real current-calendar-
+    year overview (Jan–Dec revenue, and revenue/order-count grouped by
+    this store's own real categories), independent of whichever
+    date/category/product filter is narrowing the report table below —
+    same "KPI row stays independent of the active filter" convention
+    every other redesigned admin list page this run already follows.
+  6 new backend tests (360 total).
+- **Two new dependency-free chart components**, matching the "no
+  charting library" convention `WeeklyLineChart` already established:
+  `BarChart` (Revenue analytics — real monthly revenue bars, hover
+  tooltip) and `DonutChart` (extended with an optional `legend` prop so
+  the Sales-by-category donut can show a real 2-column Orders/Amount
+  legend table, not just a single value per segment — `Coupons`' own
+  simpler single-value legend keeps working unchanged since the prop is
+  optional).
+- **"Recently Orders"** is a new order-level view built by grouping the
+  existing line-item sales report rows by `order_id` client-side (same
+  real rows the CSV/XLSX export already uses) — multi-item orders show
+  the first product name plus a real "+N more" count rather than a
+  fabricated single product. Responsive card/mobile-list split, matching
+  every other redesigned admin page this run — caught and fixed during
+  my own review: the table initially had no mobile fallback and scrolled
+  internally on a phone width instead of switching to cards, unlike
+  every other admin list page in this app.
+- **Verified live**: real seeded data across 16 orders and 5 categories
+  from prior phases' seeding gave real non-zero figures immediately —
+  Sales total ₹74,086, Average order value ₹4,630, Total orders 16, a
+  real single-month revenue spike (all seed data lands in September), a
+  real 5-category donut (Sarees/Seed Reviews Cat/F25 Returns/Seed Coupon
+  Cat/F21Cat-dash-demo). Confirmed a real date-range filter producing
+  real `↑100%` trend badges (a real number vs. a zero baseline in the
+  preceding empty period), the Returns tab still works unchanged, and
+  "Open Order"/card-tap navigation lands on the real order detail page.
+  Zero console errors, zero horizontal overflow at 1400px and 390px
+  (confirmed via a direct `scrollWidth` check). `tsc --noEmit`, `eslint`
+  (zero warnings), the full 360-test backend suite, and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2680,4 +2744,29 @@ version above:
       end-to-end with no reload. Zero console errors, zero horizontal
       overflow (confirmed via a direct `scrollWidth` check). `tsc
       --noEmit`, `eslint` (zero warnings), the full 355-test backend
+      suite, and a clean production build all pass.
+- [x] **F30 — Reports Redesign from a Real Screenshot**: rebuilt the
+      Sales tab around a user-pasted generic e-commerce dashboard
+      screenshot, keeping the pre-existing Returns tab unchanged (the
+      reference has no equivalent). Three new, real fields on
+      `SalesReportOut` (`total_orders`/`average_order_value`, real
+      period-over-period trend percentages that are honestly `None`
+      without a concrete date range to compare against, and a real
+      current-year `monthly_revenue`/`revenue_by_category` overview
+      independent of the active filters) — 6 new backend tests (360
+      total). Two new dependency-free chart components (`BarChart` for
+      Revenue analytics, `DonutChart` extended with an optional richer
+      legend) matching the existing `WeeklyLineChart` convention — no
+      new charting library. A new "Recently Orders" order-level table
+      built by grouping the existing line-item sales rows by order,
+      with a real responsive card/table split (caught missing on first
+      pass during my own review — the table had no mobile fallback and
+      scrolled internally instead of switching to cards like every
+      other admin list page). The category donut uses this store's own
+      real categories, not the reference's generic apparel ones it
+      doesn't sell. Verified live against real seeded data (16 orders,
+      5 categories) for real non-zero KPIs/charts, a real date-filtered
+      ↑100% trend badge, and working navigation to real order detail
+      pages. Zero console errors, zero horizontal overflow. `tsc
+      --noEmit`, `eslint` (zero warnings), the full 360-test backend
       suite, and a clean production build all pass.

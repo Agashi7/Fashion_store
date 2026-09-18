@@ -83,12 +83,40 @@ class SalesReportRowOut(BaseModel):
     line_total: float
 
 
+class MonthlyRevenueOut(BaseModel):
+    month: str  # "YYYY-MM"
+    revenue: float
+
+
+class CategorySalesOut(BaseModel):
+    category_id: str
+    category_name: str
+    order_count: int
+    revenue: float
+
+
 class SalesReportOut(BaseModel):
     rows: list[SalesReportRowOut]
     total_quantity: int
     total_revenue: float
     date_from: date | None
     date_to: date | None
+
+    # F30 — the Reports redesign's real KPI cards + charts.
+    total_orders: int
+    average_order_value: float
+    # `None` — not a misleading 0%/100% — unless both `date_from` and
+    # `date_to` are set, so there's a real, equal-length immediately
+    # preceding period to compare against.
+    revenue_change_percent: float | None
+    orders_change_percent: float | None
+    average_order_value_change_percent: float | None
+    # Always the real current calendar year, independent of the active
+    # date_from/date_to/category_id/product_id filters above — an
+    # overview, same "stays independent of whatever narrows the table"
+    # convention as every other admin KPI row this project has built.
+    monthly_revenue: list[MonthlyRevenueOut]
+    revenue_by_category: list[CategorySalesOut]
 
 
 class ReturnsReportRowOut(BaseModel):

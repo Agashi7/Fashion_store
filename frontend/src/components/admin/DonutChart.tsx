@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 /** A small dependency-free SVG donut chart, matching the "no charting
  * library" convention `WeeklyLineChart` already established — first
  * built for the Coupons redesign's real discount-type breakdown.
@@ -10,10 +12,15 @@ export function DonutChart({
   segments,
   centerLabel,
   centerValue,
+  legend,
 }: {
   segments: { label: string; value: number; color: string }[];
   centerLabel: string;
   centerValue: string;
+  // Overrides the default label+value list — the Reports page's own
+  // "Sales by categories" legend needs a real 2-column (orders/amount)
+  // table the default single-value list can't express.
+  legend?: ReactNode;
 }) {
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   const size = 160;
@@ -57,15 +64,17 @@ export function DonutChart({
           {centerLabel}
         </text>
       </svg>
-      <ul className="flex flex-col gap-2 text-sm">
-        {segments.map((segment) => (
-          <li key={segment.label} className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} />
-            <span className="text-ink-soft">{segment.label}</span>
-            <span className="font-medium text-ink">{segment.value}</span>
-          </li>
-        ))}
-      </ul>
+      {legend ?? (
+        <ul className="flex flex-col gap-2 text-sm">
+          {segments.map((segment) => (
+            <li key={segment.label} className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} />
+              <span className="text-ink-soft">{segment.label}</span>
+              <span className="font-medium text-ink">{segment.value}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

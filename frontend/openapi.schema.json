@@ -7875,6 +7875,34 @@
         ],
         "title": "CategoryOut"
       },
+      "CategorySalesOut": {
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "title": "Category Id"
+          },
+          "category_name": {
+            "type": "string",
+            "title": "Category Name"
+          },
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "revenue": {
+            "type": "number",
+            "title": "Revenue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category_id",
+          "category_name",
+          "order_count",
+          "revenue"
+        ],
+        "title": "CategorySalesOut"
+      },
       "CategoryTreeNode": {
         "properties": {
           "id": {
@@ -10105,6 +10133,24 @@
         ],
         "title": "MarketingConsentIn"
       },
+      "MonthlyRevenueOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "revenue": {
+            "type": "number",
+            "title": "Revenue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "revenue"
+        ],
+        "title": "MonthlyRevenueOut"
+      },
       "MoveToCartIn": {
         "properties": {
           "quantity": {
@@ -11955,6 +12001,61 @@
               }
             ],
             "title": "Date To"
+          },
+          "total_orders": {
+            "type": "integer",
+            "title": "Total Orders"
+          },
+          "average_order_value": {
+            "type": "number",
+            "title": "Average Order Value"
+          },
+          "revenue_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Change Percent"
+          },
+          "orders_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Change Percent"
+          },
+          "average_order_value_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Order Value Change Percent"
+          },
+          "monthly_revenue": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyRevenueOut"
+            },
+            "type": "array",
+            "title": "Monthly Revenue"
+          },
+          "revenue_by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySalesOut"
+            },
+            "type": "array",
+            "title": "Revenue By Category"
           }
         },
         "type": "object",
@@ -11963,7 +12064,14 @@
           "total_quantity",
           "total_revenue",
           "date_from",
-          "date_to"
+          "date_to",
+          "total_orders",
+          "average_order_value",
+          "revenue_change_percent",
+          "orders_change_percent",
+          "average_order_value_change_percent",
+          "monthly_revenue",
+          "revenue_by_category"
         ],
         "title": "SalesReportOut"
       },

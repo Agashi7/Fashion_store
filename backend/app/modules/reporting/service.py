@@ -18,7 +18,7 @@ from decimal import Decimal
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
-from sqlalchemy import func, select
+from sqlalchemy import extract, func, select
 from sqlalchemy.orm import Session
 
 from app.core.stats import percent_change
@@ -29,9 +29,11 @@ from app.modules.orders import service as orders_service
 from app.modules.orders.models import Order, OrderItem, OrderStatus
 from app.modules.products.models import Category, Product, ProductVariant
 from app.modules.reporting.schemas import (
+    CategorySalesOut,
     DailyDashboardStatsOut,
     DashboardSummaryOut,
     LowStockVariantOut,
+    MonthlyRevenueOut,
     RecentOrderOut,
     ReturnsReportOut,
     ReturnsReportRowOut,
@@ -254,6 +256,50 @@ def _sales_report_query(
     return db.execute(stmt).all()
 
 
+def _current_year_monthly_revenue(db: Session) -> list[MonthlyRevenueOut]:
+    """F30 — the Reports redesign's "Revenue analytics" bar chart: real
+    revenue per calendar month for the current year, the same `Order.
+    total` the F21 dashboard's own daily revenue is built from (not the
+    sales report's line-item revenue below, which excludes tax/shipping/
+    discount). Months with no real orders yet show as a real 0, not
+    omitted — a fresh year renders as a flat set of bars, not a gap."""
+    year = utcnow().year
+    rows = db.execute(
+        select(extract("month", Order.created_at), func.coalesce(func.sum(Order.total), 0))
+        .where(extract("year", Order.created_at) == year, _NON_CANCELLED)
+        .group_by(extract("month", Order.created_at))
+    ).all()
+    revenue_by_month = {int(month): float(revenue) for month, revenue in rows}
+    return [MonthlyRevenueOut(month=f"{year}-{m:02d}", revenue=revenue_by_month.get(m, 0.0)) for m in range(1, 13)]
+
+
+def _current_year_revenue_by_category(db: Session) -> list[CategorySalesOut]:
+    """F30 — the Reports redesign's "Sales by category" donut, an honest
+    adaptation of a reference dashboard's category legend (which named
+    generic apparel categories this store doesn't sell) to this store's
+    own real category tree."""
+    year = utcnow().year
+    stmt = (
+        select(
+            Category.id, Category.name,
+            func.count(func.distinct(Order.id)),
+            func.coalesce(func.sum(OrderItem.price_at_purchase * OrderItem.quantity), 0),
+        )
+        .select_from(Order)
+        .join(OrderItem, OrderItem.order_id == Order.id)
+        .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
+        .join(Product, ProductVariant.product_id == Product.id)
+        .join(Category, Product.category_id == Category.id)
+        .where(extract("year", Order.created_at) == year, _NON_CANCELLED)
+        .group_by(Category.id, Category.name)
+        .order_by(func.sum(OrderItem.price_at_purchase * OrderItem.quantity).desc())
+    )
+    return [
+        CategorySalesOut(category_id=cid, category_name=name, order_count=count, revenue=float(revenue))
+        for cid, name, count, revenue in db.execute(stmt).all()
+    ]
+
+
 def get_sales_report(
     db: Session, *, date_from: date | None = None, date_to: date | None = None,
     category_id: str | None = None, product_id: str | None = None,
@@ -271,12 +317,43 @@ def get_sales_report(
         )
         for order, item, variant, product, category in rows_raw
     ]
+    total_revenue = sum(r.line_total for r in rows)
+    total_orders = len({r.order_id for r in rows})
+    average_order_value = total_revenue / total_orders if total_orders else 0.0
+
+    # A real percent-change baseline only exists when the caller picked a
+    # concrete, equal-length window to compare against its own immediately
+    # preceding period — an unbounded "all time" report has no such
+    # baseline, so the trend is `None` (see MonthlyRevenueOut's docstring
+    # convention) rather than a misleading number.
+    revenue_change_percent = orders_change_percent = average_order_value_change_percent = None
+    if date_from is not None and date_to is not None:
+        period_days = (date_to - date_from).days + 1
+        prev_date_to = date_from - timedelta(days=1)
+        prev_date_from = prev_date_to - timedelta(days=period_days - 1)
+        prev_rows_raw = _sales_report_query(
+            db, date_from=prev_date_from, date_to=prev_date_to, category_id=category_id, product_id=product_id
+        )
+        prev_revenue = sum(float(item.price_at_purchase) * item.quantity for _, item, _, _, _ in prev_rows_raw)
+        prev_orders = len({order.id for order, _, _, _, _ in prev_rows_raw})
+        prev_average_order_value = prev_revenue / prev_orders if prev_orders else 0.0
+        revenue_change_percent = percent_change(total_revenue, prev_revenue)
+        orders_change_percent = percent_change(total_orders, prev_orders)
+        average_order_value_change_percent = percent_change(average_order_value, prev_average_order_value)
+
     return SalesReportOut(
         rows=rows,
         total_quantity=sum(r.quantity for r in rows),
-        total_revenue=sum(r.line_total for r in rows),
+        total_revenue=total_revenue,
         date_from=date_from,
         date_to=date_to,
+        total_orders=total_orders,
+        average_order_value=average_order_value,
+        revenue_change_percent=revenue_change_percent,
+        orders_change_percent=orders_change_percent,
+        average_order_value_change_percent=average_order_value_change_percent,
+        monthly_revenue=_current_year_monthly_revenue(db),
+        revenue_by_category=_current_year_revenue_by_category(db),
     )
 
 
