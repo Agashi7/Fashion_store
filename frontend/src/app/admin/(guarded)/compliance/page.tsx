@@ -1,75 +1,210 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  anonymizeDataRequest,
-  exportDataRequest,
-  listDataRequestsAdmin,
-  rejectDataRequest,
-} from "@/lib/api/admin-compliance";
+import { useEffect, useMemo, useState } from "react";
+import { Pagination } from "@/components/admin/Pagination";
+import { StatCard } from "@/components/admin/StatCard";
+import { anonymizeDataRequest, exportDataRequest, listDataRequestsAdmin, rejectDataRequest } from "@/lib/api/admin-compliance";
 import type { DataRequest, DataRequestStatus } from "@/lib/api/admin-compliance";
 import { getCustomer } from "@/lib/api/admin-customers";
+import type { CustomerDetail } from "@/lib/api/admin-customers";
 import { errorMessage } from "@/lib/api/error-message";
 
 const STATUS_LABEL: Record<DataRequestStatus, string> = { pending: "Pending", completed: "Completed", rejected: "Rejected" };
-const STATUS_OPTIONS: DataRequestStatus[] = ["pending", "completed", "rejected"];
+// Same semantic-color convention as every other admin status pill:
+// neutral/accent while actionable, good once resolved, danger when
+// rejected. A pending-and-overdue request additionally gets its own
+// danger-tinted "· overdue" suffix (DPDP's real 30-day SLA), not a
+// separate status of its own.
+const STATUS_STYLE: Record<DataRequestStatus, string> = {
+  pending: "bg-accent/10 text-accent",
+  completed: "bg-good-soft text-good",
+  rejected: "bg-danger/10 text-danger",
+};
+const STATUS_TABS: (DataRequestStatus | "all")[] = ["all", "pending", "completed", "rejected"];
 const TYPE_LABEL: Record<string, string> = { export: "Data export", deletion: "Account deletion" };
+const PAGE_SIZE = 10;
 
 // Owner-only on the backend (require_owner) — an export hands over a
 // customer's full profile/orders/reviews, and a deletion is a one-way
 // anonymisation.
 export default function CompliancePage() {
-  const [status, setStatus] = useState<DataRequestStatus | "">("pending");
+  const [statusTab, setStatusTab] = useState<DataRequestStatus | "all">("pending");
+  const [typeFilter, setTypeFilter] = useState<"all" | "export" | "deletion">("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+
   const [requests, setRequests] = useState<DataRequest[] | null>(null);
+  // DataRequestOut only carries customer_id — batched once, up front,
+  // into a real name/phone lookup keyed by id, rather than a per-row
+  // fetch on mount (the original page's own approach) or fetching the
+  // entire, separately-paginated customer list for what's usually a
+  // handful of requests.
+  const [customersById, setCustomersById] = useState<Record<string, CustomerDetail>>({});
+  // The "overdue" comparison is measured against — captured once per
+  // real fetch rather than relying on each DataRequestOut's own
+  // `is_overdue` (computed server-side at response time, so it can't
+  // drift as the page sits open, but a client-computed cutoff needs
+  // its own fixed reference point for the same reason every other
+  // redesigned admin page this run captures one).
+  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    setRequests(await listDataRequestsAdmin(status || undefined));
+    const reqs = await listDataRequestsAdmin();
+    setRequests(reqs);
+    setFetchedAt(Date.now());
+    const uniqueIds = Array.from(new Set(reqs.map((r) => r.customer_id)));
+    const customers = await Promise.all(uniqueIds.map((id) => getCustomer(id).catch(() => null)));
+    setCustomersById((prev) => {
+      const next = { ...prev };
+      uniqueIds.forEach((id, i) => {
+        const customer = customers[i];
+        if (customer) next[id] = customer;
+      });
+      return next;
+    });
   }
 
+  // Direct .then()/.catch() chain, not a call to `load()` — calling a
+  // locally-declared async function from an effect trips
+  // react-hooks/set-state-in-effect regardless of it being async.
+  // `load()` stays for reuse from the row actions' onSaved callback.
+  // Always fetches every status (not just the active tab) — the KPI
+  // row below needs real totals across all of them, and status
+  // filtering happens client-side so switching tabs doesn't need a
+  // re-fetch.
   useEffect(() => {
-    listDataRequestsAdmin(status || undefined)
-      .then(setRequests)
+    listDataRequestsAdmin()
+      .then(async (reqs) => {
+        setRequests(reqs);
+        setFetchedAt(Date.now());
+        const uniqueIds = Array.from(new Set(reqs.map((r) => r.customer_id)));
+        const customers = await Promise.all(uniqueIds.map((id) => getCustomer(id).catch(() => null)));
+        const map: Record<string, CustomerDetail> = {};
+        uniqueIds.forEach((id, i) => {
+          const customer = customers[i];
+          if (customer) map[id] = customer;
+        });
+        setCustomersById(map);
+      })
       .catch((err) => setError(errorMessage(err, "Could not load data requests — you may not have permission.")));
-  }, [status]);
+  }, []);
+
+  const kpis = useMemo(() => {
+    if (!requests) return null;
+    const pending = requests.filter((r) => r.status === "pending");
+    return {
+      total: requests.length,
+      pending: pending.length,
+      overdue: pending.filter((r) => r.is_overdue).length,
+      completed: requests.filter((r) => r.status === "completed").length,
+    };
+  }, [requests]);
+
+  const rows = useMemo(() => {
+    if (!requests) return null;
+    let filtered = statusTab === "all" ? requests : requests.filter((r) => r.status === statusTab);
+    if (typeFilter !== "all") filtered = filtered.filter((r) => r.type === typeFilter);
+    const q = search.trim().toLowerCase();
+    if (q) {
+      filtered = filtered.filter((r) => {
+        const customer = customersById[r.customer_id];
+        return (customer?.name ?? "").toLowerCase().includes(q) || (customer?.phone ?? "").toLowerCase().includes(q);
+      });
+    }
+    return filtered;
+  }, [requests, statusTab, typeFilter, search, customersById]);
+
+  // A new tab/filter/search invalidates the current page — adjusted
+  // here, at render time (same pattern as the Customers page's own
+  // search-reset).
+  const pageSignature = `${statusTab}|${typeFilter}|${search}`;
+  const [pagedForSignature, setPagedForSignature] = useState(pageSignature);
+  if (pagedForSignature !== pageSignature) {
+    setPagedForSignature(pageSignature);
+    setPage(0);
+  }
+
+  const totalPages = rows ? Math.max(1, Math.ceil(rows.length / PAGE_SIZE)) : 1;
+  const pageRows = rows?.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [];
 
   return (
+    // No page-level <h1> — the admin topbar already shows "Compliance"
+    // for this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Data &amp; Privacy Requests</h1>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="Total requests" value={kpis ? String(kpis.total) : "…"} />
+        <StatCard label="Pending" value={kpis ? String(kpis.pending) : "…"} />
+        <StatCard label="Overdue" value={kpis ? String(kpis.overdue) : "…"} />
+        <StatCard label="Completed" value={kpis ? String(kpis.completed) : "…"} />
+      </div>
 
-      <select value={status} onChange={(e) => setStatus(e.target.value as DataRequestStatus | "")} className="max-w-xs rounded-md border border-line bg-surface px-2 py-1.5 text-sm">
-        <option value="">All statuses</option>
-        {STATUS_OPTIONS.map((s) => (
-          <option key={s} value={s}>
-            {STATUS_LABEL[s]}
-          </option>
-        ))}
-      </select>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1 rounded-md border border-line bg-surface p-1">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setStatusTab(tab)}
+              className={`rounded px-3 py-1.5 text-xs font-medium ${
+                statusTab === tab ? "bg-accent text-accent-ink" : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              {tab === "all" ? "All" : STATUS_LABEL[tab]}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by customer name or phone…"
+            className="w-64 rounded-md border border-line bg-surface px-3 py-1.5 text-sm"
+          />
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as "all" | "export" | "deletion")} className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm">
+            <option value="all">All types</option>
+            <option value="export">Data export</option>
+            <option value="deletion">Account deletion</option>
+          </select>
+        </div>
+      </div>
 
       {error && <p className="text-sm text-danger">{error}</p>}
-      {requests === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-      {requests?.length === 0 && <p className="text-sm text-ink-soft">No requests match this filter.</p>}
+      {rows === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
+      {rows?.length === 0 && <p className="text-sm text-ink-soft">No requests match this filter.</p>}
 
-      <ul className="flex flex-col gap-3">
-        {requests?.map((r) => (
-          <RequestRow key={r.id} request={r} onSaved={load} />
-        ))}
-      </ul>
+      {rows && rows.length > 0 && fetchedAt != null && (
+        <>
+          {/* Inline export/anonymize/reject actions don't compress into
+              a compact table row — a card list at every width, same
+              choice already made for Returns/Logistics/Reviews. */}
+          <ul className="flex flex-col gap-3">
+            {pageRows.map((request) => (
+              <RequestRow key={request.id} request={request} customer={customersById[request.customer_id]} onSaved={load} />
+            ))}
+          </ul>
+          <div className="rounded-lg border border-line bg-surface">
+            <Pagination page={page} totalPages={totalPages} onChange={setPage} totalItems={rows.length} pageSize={PAGE_SIZE} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-function RequestRow({ request, onSaved }: { request: DataRequest; onSaved: () => Promise<void> }) {
-  const [customerLabel, setCustomerLabel] = useState<string>(request.customer_id);
+function RequestRow({
+  request,
+  customer,
+  onSaved,
+}: {
+  request: DataRequest;
+  customer: CustomerDetail | undefined;
+  onSaved: () => Promise<void>;
+}) {
   const [busy, setBusy] = useState<"export" | "anonymize" | "reject" | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getCustomer(request.customer_id)
-      .then((c) => setCustomerLabel(`${c.name ?? c.phone} (${c.phone})`))
-      .catch(() => {});
-  }, [request.customer_id]);
 
   async function handleExport() {
     setBusy("export");
@@ -114,16 +249,12 @@ function RequestRow({ request, onSaved }: { request: DataRequest; onSaved: () =>
 
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <span className="text-ink">{TYPE_LABEL[request.type]}</span>
-          <span className="text-xs text-ink-soft">{customerLabel}</span>
+          <span className="text-xs text-ink-soft">{customer ? `${customer.name ?? customer.phone} (${customer.phone})` : request.customer_id}</span>
         </div>
-        <span
-          className={`rounded-full px-2.5 py-1 text-xs ${
-            request.is_overdue && request.status === "pending" ? "bg-danger/10 text-danger" : "border border-line text-ink-soft"
-          }`}
-        >
+        <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[request.status]}`}>
           {STATUS_LABEL[request.status]}
           {request.is_overdue && request.status === "pending" ? " · overdue" : ""}
         </span>
@@ -131,7 +262,9 @@ function RequestRow({ request, onSaved }: { request: DataRequest; onSaved: () =>
 
       <div className="flex flex-wrap gap-3 text-xs text-ink-soft">
         <span>Requested {new Date(request.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
-        <span>Due {new Date(request.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
+        <span className={request.is_overdue && request.status === "pending" ? "font-medium text-danger" : ""}>
+          Due {new Date(request.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+        </span>
       </div>
 
       {request.resolution_note && <p className="text-xs text-ink-soft">Note: {request.resolution_note}</p>}
@@ -147,7 +280,12 @@ function RequestRow({ request, onSaved }: { request: DataRequest; onSaved: () =>
               {busy === "anonymize" ? "Anonymizing…" : "Anonymize & complete"}
             </button>
           )}
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Rejection reason" className="flex-1 min-w-[140px] rounded-md border border-line bg-bg px-2 py-1.5 text-xs" />
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Rejection reason"
+            className="w-full min-w-[140px] flex-1 rounded-md border border-line bg-bg px-2 py-1.5 text-xs sm:w-auto"
+          />
           <button type="button" onClick={handleReject} disabled={busy !== null || !reason} className="rounded-md border border-danger px-3 py-1.5 text-xs font-medium text-danger disabled:opacity-50">
             {busy === "reject" ? "Rejecting…" : "Reject"}
           </button>

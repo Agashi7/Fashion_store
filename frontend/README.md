@@ -2193,6 +2193,54 @@ version above:
   `tsc --noEmit`, `eslint` (zero warnings), the full 360-test backend
   suite, and a clean production build all pass.
 
+## Architecture notes (Phase F33 — Compliance Redesign)
+
+- **No reference screenshot was provided this time.** Built in the
+  shell's own established visual language rather than waiting: KPI row,
+  status tabs, search + type filter, `<ul>` of cards (no `<table>` at
+  any width) — matching the Returns/Logistics/Reviews convention, since
+  Compliance's inline "Export & complete" / "Anonymize & complete" /
+  reject-with-reason actions don't compress into table cells any more
+  than theirs do.
+- **No backend changes needed.** `DataRequestOut` already carried
+  everything the redesign needed — `is_overdue` and `due_at` (both
+  computed server-side, fresh on every response, from the module's own
+  `SLA_DAYS = 30` rule) plus `resolution_note` for closed requests — so
+  this phase is frontend-only.
+- **Real KPI row** (Total requests / Pending / Overdue / Completed),
+  always computed from the full unfiltered list so the counts don't
+  drift when a tab or search narrows the visible rows.
+- **New batched customer-lookup pattern.** The original page fetched
+  each row's customer lazily, one `getCustomer()` call per rendered
+  row. That doesn't support real client-side search by customer
+  name/phone, since the data isn't available synchronously when the
+  filtering `useMemo` runs. Replaced it with a single deduplicated
+  batch: collect the unique `customer_id`s across all requests once
+  per fetch, `Promise.all` the individual lookups into one
+  `Record<string, CustomerDetail>` map, and filter/search against that
+  map — no change to the separately-paginated customer-list endpoint,
+  and no per-row fetch waterfall.
+- Kept the existing inline **Export & complete** / **Anonymize &
+  complete** / **Reject** workflow in `RequestRow` completely
+  unchanged — same real endpoints, same behavior, only the surrounding
+  page shell was redesigned.
+- **Verified live**: seeded two real data requests via the real
+  `create_data_request` service call — a genuine pending export (not
+  yet due) and a pending deletion backdated 35 days past the 30-day SLA
+  via direct `requested_at` mutation (no API sets that field directly,
+  same direct-DB-manipulation-for-realistic-test-states pattern used
+  elsewhere this run) to get a truly overdue row rather than a
+  fabricated one. Confirmed the Pending tab correctly separates the
+  non-overdue export from the overdue deletion (red due-date text,
+  "Pending · overdue" pill); confirmed search-by-name narrows to
+  exactly one row; drove the real "Anonymize & complete" action
+  end-to-end and confirmed the KPI row live-updated (Pending 2→1,
+  Overdue 1→0, Completed 2→3) with the row's pill flipping to
+  "Completed" — no page reload. Zero console errors, zero horizontal
+  overflow at 1400px and 390px. `tsc --noEmit`, `eslint` (zero
+  warnings), the full 360-test backend suite (unchanged, no backend
+  edits this phase), and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -2946,3 +2994,23 @@ version above:
       errors, zero horizontal overflow. `tsc --noEmit`, `eslint` (zero
       warnings), the full 360-test backend suite, and a clean
       production build all pass.
+- [x] **F33 — Compliance Redesign**: rebuilt `/admin/compliance` in the
+      shell's own established visual language (no reference screenshot
+      was provided) — KPI row, status tabs, search + type filter, and a
+      card-only `<ul>` list at every width, matching the Returns/
+      Logistics/Reviews convention since inline export/anonymize/reject
+      actions don't compress into table cells. No backend changes
+      needed — `DataRequestOut` already carried `is_overdue`/`due_at`/
+      `resolution_note`. Replaced the original page's per-row lazy
+      `getCustomer()` calls with a batched, deduplicated lookup
+      (`Promise.all` over unique customer IDs into one map), enabling
+      real client-side search by customer name/phone. Kept the real
+      Export & complete / Anonymize & complete / Reject workflow
+      unchanged. Verified live: seeded a genuinely overdue deletion
+      request via direct `requested_at` backdating (no API sets it
+      directly), confirmed the Pending/All tabs and search render real
+      data, and drove the real Anonymize action end-to-end with the KPI
+      row live-updating (Pending 2→1, Overdue 1→0, Completed 2→3) and
+      no reload. Zero console errors, zero horizontal overflow.
+      `tsc --noEmit`, `eslint` (zero warnings), the full 360-test
+      backend suite, and a clean production build all pass.
