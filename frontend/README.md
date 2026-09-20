@@ -2453,6 +2453,19 @@ version above:
   status: str`), but presenting the real domain as options prevents a
   typo'd status from silently never matching anything in
   `orders/service.py`'s comparison.
+- **Follow-up layout fix, caught by looking at the shipped page rather
+  than the code**: Settings was the only admin page still constrained
+  to `max-w-3xl`, so it rendered as a narrow column with a large empty
+  gap to its right while every other redesigned page fills the content
+  area — a leftover from the original F10 single-form page, where the
+  constraint made sense. Removed it; the view grids widen to four
+  columns and the pin-code list wraps into two, cutting the page from
+  ~2070px to ~1510px tall at 1400px with no horizontal overflow. The
+  pin-code grid breaks at `xl`, not `lg`, because these breakpoints
+  measure the viewport while the content area is ~240px narrower (the
+  sidebar): at `lg` each card gets ~370px, too tight for a long area
+  name plus both status pills, which then wrap into ragged uneven
+  rows — verified at 1400/1280/1024/390px.
 - **Verified live** against the real store settings and 16 real
   serviceable pin codes accumulated across this session's own prior
   testing (one already genuinely COD-disabled from earlier work):

@@ -64,7 +64,7 @@ export default function StoreSettingsPage() {
   return (
     // No page-level <h1> — the admin topbar already shows "Settings"
     // for this route (lib/admin/nav.ts's getPageTitle).
-    <div className="flex max-w-3xl flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatCard label="Default GST rate" value={`${settings.default_tax_rate_percent}%`} />
         <StatCard label="Return window" value={`${settings.return_window_days}d`} />
@@ -242,12 +242,12 @@ function BusinessInfoCard({ settings, onSaved }: { settings: StoreSettings; onSa
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <ViewField label="Business name" value={settings.business_name} />
           <ViewField label="GST number" value={settings.gst_number ?? "—"} />
           <ViewField label="Home state" value={settings.home_state} />
           <ViewField label="Default GST rate" value={`${settings.default_tax_rate_percent}%`} />
-          <div className="col-span-2 sm:col-span-3">
+          <div className="col-span-2 sm:col-span-4">
             <ViewField label="Store address" value={settings.store_address ?? "—"} />
           </div>
         </div>
@@ -543,7 +543,14 @@ function PincodesCard({ pincodes, onChanged }: { pincodes: ServiceablePincode[] 
       )}
 
       {pincodes && pincodes.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        // A real store accumulates dozens of these — a single tall
+        // column pushes every card above it off-screen, so they wrap
+        // into two columns once there's genuinely room. The breakpoint
+        // is `xl` rather than `lg` because these measure the viewport
+        // while the content area is ~240px narrower (the sidebar): at
+        // `lg` each card gets ~370px, too tight for a long area name
+        // plus both status pills, which then wrap into ragged rows.
+        <ul className="grid grid-cols-1 gap-2 xl:grid-cols-2">
           {pincodes.map((pin) => (
             <li key={pin.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-sm">
               <div className="flex flex-col gap-0.5">
