@@ -2330,6 +2330,85 @@ version above:
   `eslint` (zero warnings), the full 365-test backend suite, and a
   clean production build all pass.
 
+## Architecture notes (Phase F35 — Team Redesign)
+
+- **Design reference found via web search, not Figma.** This month's
+  Figma MCP quota is exhausted and Figma Community pages 403 to a
+  fetch (both confirmed dead ends earlier this run) — a web search for
+  "admin team members management page UI design" turned up a live,
+  publicly reachable Next.js admin-kit demo page's "Manage Team"
+  screen, screenshotted directly with Playwright rather than guessed
+  from a text description.
+- **One real adaptation, confirmed with the user up front via
+  `AskUserQuestion`**: the reference's "Email Verified" column relies
+  on a verification concept `Staff` accounts don't have — only
+  customers get OTP verification (module 1); a staff account just has
+  an optional email + password, never verified. Replaced with the
+  real, already-existing `is_active` toggle ("Status: Active/
+  Disabled") instead.
+- **Two further adaptations, disclosed rather than asked about since
+  there was no real alternative to weigh**: no delete/remove-from-team
+  endpoint exists (`staff/router.py` has create + list + patch, no
+  DELETE) — deactivating is the real mechanism for "this person
+  shouldn't have access anymore," so the kebab offers that, never a
+  fabricated "Remove." And `last_login_at` — a real field the
+  reference didn't show at all — is surfaced as "Last active" since
+  it's more informative than "Joined At" alone for a small real team.
+- **No backend changes needed** — `StaffOut` already carried
+  everything (`email`, `role`, `is_active`, `last_login_at`,
+  `created_at`); this phase is frontend-only.
+- **Added a client-side self-edit guard the backend itself doesn't
+  enforce.** `update_staff`/`require_role` re-check the DB's current
+  `role`/`is_active` on every request (no stale-JWT risk — a role
+  change or deactivation takes effect on the very next request, not
+  the next login), but nothing stops an owner from deactivating or
+  demoting *themselves* through this UI, which could lock a
+  single-owner store out entirely with no other owner left to undo it.
+  The Role select and Active toggle are disabled on your own row (with
+  an explanatory note), backed by `GET /staff/me`, matching the same
+  self-locking risk in kind (though smaller blast radius) that this
+  session's earlier phases have caught and guarded against elsewhere.
+- **A real, pre-existing bug found and fixed while verifying this
+  page, not specific to Team**: the `<details>`/`<summary>` kebab
+  pattern reused from Coupons/Reviews — an absolutely-positioned panel
+  inside a table wrapped in `overflow-x-auto` — silently clips its own
+  dropdown whenever it's opened on the table's *last* visible row.
+  `overflow-x: auto` forces the paired `overflow-y` to compute to
+  `auto` too (CSS can't have one axis scroll and the other stay
+  visible), and the wrapper's rendered height stops at the last row, so
+  a panel opening downward past that edge is clipped out of view even
+  though it's genuinely present and passes most "is it visible"
+  checks. Reproduced here because Team's own live verification opened
+  a kebab on a genuine last/only row (a 1-result search) — something
+  Coupons/Reviews' own verification apparently never happened to do.
+  Fixed in `StaffRowMenu` with the same portal-to-`document.body`
+  technique already used for the PLP's quick-view dialog (F15) for an
+  analogous problem: a plain trigger `<button>`, `position: fixed`
+  coordinates computed from the trigger's own
+  `getBoundingClientRect()` (recomputed on scroll/resize), and an
+  outside-click/Escape listener to close. Coupons/Reviews carry the
+  same latent bug on their own last row — queued as a separate
+  follow-up task rather than widened into this phase's diff.
+- **`ToggleSwitch` extracted to `components/admin/ToggleSwitch.tsx`**
+  on its second real point of use (first built inline for Coupons,
+  F29) — the established convention this session has followed for
+  every other shared control (`SplitEditorLayout`, `ContentSubNav`,
+  `DonutChart`, `BarChart`).
+- **Verified live** against the real 14 staff accounts accumulated
+  across this entire session's own prior-phase testing, plus 3 fresh
+  ones created through the real `POST /staff` endpoint (varied roles,
+  one deactivated) rather than inserted directly: confirmed the real
+  KPI counts, the role and status filters returned exactly the
+  matching rows, search narrowed correctly, the self-guard genuinely
+  disabled the Role select and Active toggle only on the logged-in
+  owner's own row (verified both the DOM `disabled` attribute and the
+  explanatory note), and the real Active toggle flipped a live account
+  end to end with the KPI row and status pill updating immediately.
+  Zero console errors, zero horizontal overflow at 1400px and 390px.
+  `tsc --noEmit`, `eslint` (zero warnings), the full 365-test backend
+  suite (unchanged, no backend edits this phase), and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3126,3 +3205,28 @@ version above:
       console errors, zero horizontal overflow. `tsc --noEmit`,
       `eslint` (zero warnings), the full 365-test backend suite, and a
       clean production build all pass.
+- [x] **F35 — Team Redesign**: rebuilt `/admin/staff` from a live
+      Next.js admin-kit demo page found via web search (Figma MCP
+      quota exhausted, Figma Community 403s) — KPI row (Total members /
+      Owners / Active / Disabled), role and status filters, search, a
+      table (desktop) / card (mobile) split, and a kebab menu for
+      role-change / active-toggle / edit name-email. One data gap
+      confirmed with the user (AskUserQuestion): no "Email Verified"
+      concept exists for staff, replaced with the real Active/Disabled
+      status. No backend changes needed. Added a client-side guard
+      disabling role/active changes on your own row, since the backend
+      has no protection against an owner locking themselves out.
+      Found and fixed a real, pre-existing dropdown-clipping bug shared
+      with Coupons/Reviews (an `overflow-x-auto` table wrapper silently
+      clips a kebab's dropdown on the table's last row) by portaling
+      the panel to `document.body`, positioned from the trigger's own
+      bounding rect — same technique as the PLP's F15 quick view; a
+      follow-up task was queued to apply the same fix to Coupons and
+      Reviews. Extracted `ToggleSwitch` to `components/admin/` on its
+      second real use. Verified live against the real 14 accumulated
+      staff accounts plus 3 fresh ones created through the real API:
+      real KPI counts, working filters/search, a working self-guard,
+      and a live active-toggle round trip. Zero console errors, zero
+      horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings),
+      the full 365-test backend suite, and a clean production build
+      all pass.

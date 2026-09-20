@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DonutChart } from "@/components/admin/DonutChart";
 import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
+import { ToggleSwitch } from "@/components/admin/ToggleSwitch";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
 import { createCoupon, getCouponAnalytics, listCoupons, updateCoupon } from "@/lib/api/admin-coupons";
 import type { Coupon, CouponAnalytics, CouponCreateInput, CouponUpdateInput, DiscountType } from "@/lib/api/admin-coupons";
@@ -734,24 +735,6 @@ function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated:
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
       </div>
     </details>
-  );
-}
-
-function ToggleSwitch({ checked, onChange, disabled, label }: { checked: boolean; onChange: () => void; disabled?: boolean; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={onChange}
-      disabled={disabled}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 ${checked ? "bg-accent" : "bg-line"}`}
-    >
-      <span
-        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${checked ? "translate-x-4" : "translate-x-0.5"}`}
-      />
-    </button>
   );
 }
 
