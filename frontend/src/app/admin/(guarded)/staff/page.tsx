@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState } from "react";
 import { Pagination } from "@/components/admin/Pagination";
+import { RowMenu } from "@/components/admin/RowMenu";
 import { StaffAvatar } from "@/components/admin/StaffAvatar";
 import { StatCard } from "@/components/admin/StatCard";
 import { ToggleSwitch } from "@/components/admin/ToggleSwitch";
@@ -30,24 +30,11 @@ import { errorMessage } from "@/lib/api/error-message";
 //     surfaced as "Last active" since it's more informative than "Joined
 //     At" alone for a small real team.
 //
-// A real bug found while verifying this page, not a Team-specific one:
-// the kebab dropdown pattern reused from Coupons/Reviews (an absolutely-
-// positioned panel inside a `<details>` inside a `overflow-x-auto`
-// table wrapper) gets silently clipped whenever it's opened on the
-// table's last visible row — `overflow-x: auto` forces the paired
-// `overflow-y` to compute to `auto` too (CSS can't have one axis
-// scroll and the other stay visible), so a panel that opens downward
-// past the wrapper's bottom edge is clipped out of view even though
-// it's genuinely in the DOM and "visible" by every property check.
-// Reproduced here because Team's own kebab is the first one opened on
-// a table's actual last row during this session's own live
-// verification (a 1-row search result). Fixed here with the same
-// portal-to-`document.body` technique already used for the PLP's quick
-// view (F15) for an analogous overflow/clipping problem — the panel is
-// positioned with `position: fixed` from the trigger's own
-// `getBoundingClientRect()`, so no ancestor's overflow can clip it.
-// Coupons/Reviews likely have the same latent bug on their own last
-// row; flagged as a separate follow-up rather than widened into here.
+// The row kebab is the shared `components/admin/RowMenu` — first
+// written inline here (F35) to fix a real clipping bug found while
+// verifying this page, then extracted in F38 once Coupons and Reviews
+// turned out to carry the same one. See that component for why the
+// panel has to be portaled rather than absolutely positioned.
 
 const ROLE_LABEL: Record<StaffRole, string> = { owner: "Owner", staff: "Staff" };
 const PAGE_SIZE = 10;
@@ -367,56 +354,10 @@ function StaffRowMenu({
   onSaved: (updated: Staff) => void;
   variant: "menu" | "card";
 }) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [mode, setMode] = useState<"menu" | "edit">("menu");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: staff.name, email: staff.email ?? "" });
-
-  // Portaled to document.body and positioned in fixed coordinates from
-  // the trigger's own bounding rect — see the file-header note on why
-  // an absolutely-positioned panel inside this table's overflow-x-auto
-  // wrapper gets silently clipped on the last visible row.
-  useEffect(() => {
-    if (!open || variant !== "menu") return;
-    function reposition() {
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (rect) setPos({ top: rect.bottom + 4, left: rect.right - 240 });
-    }
-    reposition();
-    window.addEventListener("scroll", reposition, true);
-    window.addEventListener("resize", reposition);
-    return () => {
-      window.removeEventListener("scroll", reposition, true);
-      window.removeEventListener("resize", reposition);
-    };
-  }, [open, variant]);
-
-  function closeMenu() {
-    setOpen(false);
-    setMode("menu");
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    function handlePointerDown(e: MouseEvent) {
-      const target = e.target as Node;
-      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      closeMenu();
-    }
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") closeMenu();
-    }
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [open]);
 
   function openEdit() {
     setEditForm({ name: staff.name, email: staff.email ?? "" });
@@ -448,12 +389,13 @@ function StaffRowMenu({
     }
   }
 
-  async function handleSaveEdit() {
+  async function handleSaveEdit(close: () => void) {
     setBusy(true);
     setError(null);
     try {
       onSaved(await updateStaff(staff.id, { name: editForm.name, email: editForm.email || null }));
-      closeMenu();
+      setMode("menu");
+      close();
     } catch (err) {
       setError(errorMessage(err, "Could not save these changes."));
     } finally {
@@ -461,8 +403,8 @@ function StaffRowMenu({
     }
   }
 
-  const menuBody =
-    mode === "menu" ? (
+  function renderMenu(close: () => void) {
+    return mode === "menu" ? (
       <div className="flex flex-col gap-1">
         <label className="flex items-center justify-between gap-2 px-1 py-1.5">
           <span className="text-ink">Role</span>
@@ -501,7 +443,7 @@ function StaffRowMenu({
           />
         </label>
         <div className="flex gap-2">
-          <button type="button" onClick={handleSaveEdit} disabled={busy || !editForm.name} className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-50">
+          <button type="button" onClick={() => handleSaveEdit(close)} disabled={busy || !editForm.name} className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-50">
             {busy ? "Saving…" : "Save"}
           </button>
           <button type="button" onClick={() => setMode("menu")} className="rounded-md border border-line px-3 py-1.5 text-xs text-ink-soft">
@@ -510,50 +452,26 @@ function StaffRowMenu({
         </div>
       </div>
     );
+  }
 
   if (variant === "card") {
     return (
       <div className="border-t border-line pt-2">
-        {menuBody}
+        {renderMenu(() => setMode("menu"))}
         {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       </div>
     );
   }
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => (open ? closeMenu() : setOpen(true))}
-        className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-bg"
-      >
-        <MoreIcon />
-      </button>
-      {open &&
-        pos &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            ref={panelRef}
-            style={{ position: "fixed", top: pos.top, left: pos.left }}
-            className="z-50 w-60 rounded-lg border border-line bg-surface p-3 text-sm shadow-lg"
-          >
-            {menuBody}
-            {error && <p className="mt-1 text-xs text-danger">{error}</p>}
-          </div>,
-          document.body
-        )}
-    </>
+    <RowMenu label={`Actions for ${staff.name}`} width={240} onClose={() => setMode("menu")}>
+      {(close) => (
+        <div className="p-3">
+          {renderMenu(close)}
+          {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+        </div>
+      )}
+    </RowMenu>
   );
 }
 
-function MoreIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="5" r="1.6" />
-      <circle cx="12" cy="12" r="1.6" />
-      <circle cx="12" cy="19" r="1.6" />
-    </svg>
-  );
-}

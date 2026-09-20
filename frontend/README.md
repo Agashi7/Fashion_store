@@ -2551,6 +2551,66 @@ version above:
   (zero warnings), the full 368-test backend suite, and a clean
   production build all pass.
 
+## Architecture notes (Phase F38 — Shared RowMenu + clipping fix)
+
+- **`components/admin/RowMenu.tsx`** now backs every admin row kebab
+  (Coupons, Reviews, Team). F35 fixed the clipping bug inline on Team
+  and flagged the other two as a follow-up; doing that follow-up made
+  three copies of the same portal/positioning/outside-click logic, so
+  it was extracted instead — the "extract at the second real point of
+  need" rule this run has followed for `ToggleSwitch`, `DonutChart`,
+  `SplitEditorLayout` and the rest. The duplicated `MoreIcon` (three
+  copies) came along with it.
+- **The original bug**, as described in F35: these tables live inside
+  an `overflow-x-auto` wrapper, and CSS caps the paired axis — if
+  `overflow-x` is `auto`, a `visible` `overflow-y` computes to `auto`
+  too. The wrapper's box ends at the last row, so a panel opening
+  downward past that edge was silently clipped, while still sitting in
+  the DOM and passing every "is it visible" property check. Portaling
+  the panel to `document.body` with `position: fixed` coordinates from
+  the trigger's own rect removes it from any ancestor's overflow.
+- **Two further bugs found here, both in F35's own fix**, and both
+  caught only by measuring what was actually painted rather than
+  trusting `is_visible()` — the same property check that hid the
+  original bug. The real check used: take the panel's centre point and
+  ask `document.elementFromPoint` whether the panel is what's painted
+  there.
+  1. **It opened off the bottom of the window.** On a last row near the
+     viewport bottom the panel ran past it (Coupons 886→980px in a
+     900px window), and because it's `fixed`, scrolling could never
+     bring it back. It now measures itself and flips to open upward
+     when there isn't room below.
+  2. **It didn't re-place itself when its own content resized.**
+     Coupons' menu swaps to a much taller edit form in place; a panel
+     that fitted at 94px tall became 308px and ran to 1064px, putting
+     its own Save/Cancel out of reach. A `ResizeObserver` on the panel
+     now re-runs placement on any content change. This one surfaced as
+     a Playwright click timing out on "element is outside of the
+     viewport" — worth chasing rather than dismissing as flake.
+  To measure the panel before placing it, the panel renders as soon as
+  it's open (hidden for that one pre-placement frame) rather than
+  waiting for a position to exist, and placement runs in a layout
+  effect so nothing visibly jumps.
+- **A pre-existing dead affordance found in passing, deliberately not
+  fixed here**: the Reviews kebab offers Unpublish on approved reviews
+  and Publish on rejected ones, but `moderate_review` rejects anything
+  that isn't `PENDING` with a 409 ("This review has already been
+  approved"), so neither can ever succeed. Reproduced live. The error
+  is at least surfaced in the panel now, but whether to drop the
+  options or make re-moderation genuinely work is a product decision,
+  so it's queued as a separate follow-up rather than widened into this
+  change.
+- **Verified live** on all three pages, opening the kebab on the
+  table's actual last row each time: panel fully inside the viewport,
+  genuinely painted on top, closing on Escape, and — the part a
+  geometry check alone would miss — the actions still writing through
+  (a real coupon active-toggle round trip, a real review moderation
+  call whose 409 surfaced correctly in the panel). Mobile card variants
+  are unaffected by the portal change and still render inline, zero
+  horizontal overflow at 390px on all three. `tsc --noEmit`, `eslint`
+  (zero warnings), the full 368-test backend suite (unchanged — no
+  backend edits this phase), and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3414,5 +3474,24 @@ version above:
       unsurfaced (write-only — `CategoryOut` never returns them and
       nothing reads them), confirmed with the user. 3 new backend tests
       (368 total). Zero console errors, zero horizontal overflow.
+      `tsc --noEmit`, `eslint` (zero warnings), the full 368-test
+      backend suite, and a clean production build all pass.
+- [x] **F38 — Shared RowMenu + clipping fix**: extracted the row kebab
+      into `components/admin/RowMenu.tsx` and moved Coupons, Reviews and
+      Team onto it, completing the follow-up F35 flagged (three copies
+      of the same portal logic became one, taking the triplicated
+      `MoreIcon` with it). Fixed two further bugs in F35's own fix,
+      found by checking what was actually painted (`elementFromPoint`)
+      rather than trusting `is_visible()`: the panel opened off the
+      bottom of the window on a last row and, being `fixed`, could not
+      be scrolled to — it now flips upward when there's no room below;
+      and it never re-placed itself when its own content resized, so
+      Coupons' taller in-place edit form pushed its Save/Cancel out of
+      reach — a `ResizeObserver` now re-runs placement. Also found a
+      pre-existing dead affordance (Reviews offers Publish/Unpublish
+      actions the backend always 409s, since moderation only accepts
+      pending reviews), left as a queued follow-up since the fix is a
+      product decision. Verified live on all three pages' last rows,
+      including real write-through actions and mobile card variants.
       `tsc --noEmit`, `eslint` (zero warnings), the full 368-test
       backend suite, and a clean production build all pass.

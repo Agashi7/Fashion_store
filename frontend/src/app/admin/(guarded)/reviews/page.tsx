@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pagination } from "@/components/admin/Pagination";
+import { RowMenu } from "@/components/admin/RowMenu";
 import { Thumb } from "@/components/admin/Thumb";
 import { listReviews, moderateReview } from "@/lib/api/admin-reviews";
 import type { Review, ReviewStatus } from "@/lib/api/admin-reviews";
@@ -455,78 +456,76 @@ function ReviewActionsMenu({
   product: ProductAdmin | undefined;
   onSaved: () => Promise<void>;
 }) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleModerate(approve: boolean) {
+  async function handleModerate(approve: boolean, close: () => void) {
     setBusy(true);
     setError(null);
     try {
       await moderateReview(review.id, approve);
       await onSaved();
+      close();
     } catch (err) {
       setError(errorMessage(err, "Could not moderate this review."));
     } finally {
       setBusy(false);
-      if (detailsRef.current) detailsRef.current.open = false;
     }
   }
 
   return (
-    <details ref={detailsRef} className="relative">
-      <summary className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md text-ink-soft hover:bg-bg [&::-webkit-details-marker]:hidden">
-        <MoreIcon />
-      </summary>
-      <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-line bg-surface py-1 text-sm shadow-lg">
-        {review.status === "pending" && (
-          <>
+    <RowMenu label={`Actions for ${review.customer_name}'s review`} width={176} onClose={() => setError(null)}>
+      {(close) => (
+        <div className="py-1">
+          {review.status === "pending" && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleModerate(true, close)}
+                className="block w-full px-3 py-1.5 text-left text-ink hover:bg-bg disabled:opacity-50"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleModerate(false, close)}
+                className="block w-full px-3 py-1.5 text-left text-danger hover:bg-bg disabled:opacity-50"
+              >
+                Reject
+              </button>
+            </>
+          )}
+          {review.status === "approved" && (
             <button
               type="button"
               disabled={busy}
-              onClick={() => handleModerate(true)}
-              className="block w-full px-3 py-1.5 text-left text-ink hover:bg-bg disabled:opacity-50"
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleModerate(false)}
+              onClick={() => handleModerate(false, close)}
               className="block w-full px-3 py-1.5 text-left text-danger hover:bg-bg disabled:opacity-50"
             >
-              Reject
+              Unpublish
             </button>
-          </>
-        )}
-        {review.status === "approved" && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleModerate(false)}
-            className="block w-full px-3 py-1.5 text-left text-danger hover:bg-bg disabled:opacity-50"
-          >
-            Unpublish
-          </button>
-        )}
-        {review.status === "rejected" && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleModerate(true)}
-            className="block w-full px-3 py-1.5 text-left text-ink hover:bg-bg disabled:opacity-50"
-          >
-            Publish
-          </button>
-        )}
-        {product && (
-          <Link href={`/admin/catalog/products/${product.id}`} className="block w-full px-3 py-1.5 text-left text-ink-soft hover:bg-bg">
-            View product
-          </Link>
-        )}
-      </div>
-      {error && <p className="absolute right-0 mt-1 w-44 text-[10px] text-danger">{error}</p>}
-    </details>
+          )}
+          {review.status === "rejected" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleModerate(true, close)}
+              className="block w-full px-3 py-1.5 text-left text-ink hover:bg-bg disabled:opacity-50"
+            >
+              Publish
+            </button>
+          )}
+          {product && (
+            <Link href={`/admin/catalog/products/${product.id}`} className="block w-full px-3 py-1.5 text-left text-ink-soft hover:bg-bg">
+              View product
+            </Link>
+          )}
+          {error && <p className="px-3 py-1 text-[10px] text-danger">{error}</p>}
+        </div>
+      )}
+    </RowMenu>
   );
 }
 
@@ -536,16 +535,6 @@ function DownloadIcon() {
       <path d="M12 3v12" />
       <path d="M7 10l5 5 5-5" />
       <path d="M4 21h16" />
-    </svg>
-  );
-}
-
-function MoreIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="5" r="1.6" />
-      <circle cx="12" cy="12" r="1.6" />
-      <circle cx="12" cy="19" r="1.6" />
     </svg>
   );
 }

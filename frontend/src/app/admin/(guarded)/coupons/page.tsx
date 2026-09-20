@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DonutChart } from "@/components/admin/DonutChart";
 import { Pagination } from "@/components/admin/Pagination";
+import { RowMenu } from "@/components/admin/RowMenu";
 import { StatCard } from "@/components/admin/StatCard";
 import { ToggleSwitch } from "@/components/admin/ToggleSwitch";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
@@ -614,7 +615,6 @@ function editFormFor(coupon: Coupon): EditFormState {
 // redemption/order history, so removing one outright isn't safe to add
 // as a UI shortcut.
 function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated: Coupon) => void }) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [mode, setMode] = useState<"menu" | "edit">("menu");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -639,14 +639,14 @@ function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated:
     }
   }
 
-  async function handleSaveEdit() {
+  async function handleSaveEdit(close: () => void) {
     setBusy(true);
     setError(null);
     try {
       const updated = await updateCoupon(coupon.id, editForm);
       onSaved(updated);
       setMode("menu");
-      if (detailsRef.current) detailsRef.current.open = false;
+      close();
     } catch (err) {
       setError(errorMessage(err, "Could not save these changes."));
     } finally {
@@ -655,17 +655,9 @@ function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated:
   }
 
   return (
-    <details
-      ref={detailsRef}
-      className="relative"
-      onToggle={(e) => {
-        if (!(e.target as HTMLDetailsElement).open) setMode("menu");
-      }}
-    >
-      <summary className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md text-ink-soft hover:bg-bg [&::-webkit-details-marker]:hidden">
-        <MoreIcon />
-      </summary>
-      <div className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-line bg-surface p-3 text-sm shadow-lg">
+    <RowMenu label={`Actions for ${coupon.code}`} width={256} onClose={() => setMode("menu")}>
+      {(close) => (
+        <div className="p-3">
         {mode === "menu" ? (
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2 px-1 py-1.5">
@@ -720,7 +712,7 @@ function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated:
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleSaveEdit}
+                onClick={() => handleSaveEdit(close)}
                 disabled={busy}
                 className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-50"
               >
@@ -733,8 +725,9 @@ function CouponRowMenu({ coupon, onSaved }: { coupon: Coupon; onSaved: (updated:
           </div>
         )}
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
-      </div>
-    </details>
+        </div>
+      )}
+    </RowMenu>
   );
 }
 
@@ -756,12 +749,3 @@ function FilterIcon() {
   );
 }
 
-function MoreIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="5" r="1.6" />
-      <circle cx="12" cy="12" r="1.6" />
-      <circle cx="12" cy="19" r="1.6" />
-    </svg>
-  );
-}
