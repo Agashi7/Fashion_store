@@ -61,9 +61,14 @@ def admin_moderate_review(
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
 ) -> ReviewOut:
+    before_status = service.get_review_status(db, review_id)
     review = service.moderate_review(db, review_id, approve=payload.approve)
     record_audit(
+        # `before` matters now that moderation is reversible (F39): the
+        # audit trail has to show an approved -> rejected takedown as
+        # something distinct from a first-time rejection.
         db, staff=acting_staff, action="review.moderate", entity_type="review", entity_id=review.id,
+        before={"status": before_status},
         after={"status": review.status.value},
     )
     db.commit()

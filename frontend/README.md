@@ -2611,6 +2611,48 @@ version above:
   (zero warnings), the full 368-test backend suite (unchanged — no
   backend edits this phase), and a clean production build all pass.
 
+## Architecture notes (Phase F39 — Reversible review moderation)
+
+- **Closes the dead affordance F38 found.** The admin Reviews kebab has
+  always offered Unpublish on approved reviews and Publish on rejected
+  ones, but `moderate_review` rejected anything that wasn't still
+  `PENDING` with a 409 ("This review has already been approved"), so
+  neither could ever complete. The guard is gone; moderation is now
+  reversible in both directions.
+- **This was more than a cosmetic gap.** `reviews_auto_publish` (F10's
+  store setting) can approve a review the moment it's submitted,
+  without a human ever seeing it. Combined with the PENDING-only guard,
+  a review that went straight to the storefront could never be taken
+  down through any UI or endpoint the app exposes.
+- **The cache invalidation had to change with it, and that's the
+  subtle part.** `get_product_reviews` is cached under the shared
+  `products` version counter, and the old code bumped that counter only
+  on approve — reasoning, in its own comment, that "a rejection never
+  was, and never will be, shown". True only while an approved review
+  could never be un-approved. Now the counter is bumped whenever public
+  visibility actually flips, in either direction (`was_public !=
+  approve`); without that, an unpublished review stays live on the PDP
+  until the counter happens to move for some unrelated reason.
+- **The audit trail records `before` as well as `after`**, so an
+  approved -> rejected takedown reads as something distinct from a
+  first-time rejection — it's the same row and action name otherwise.
+- **No frontend change was needed**: the menu already offered exactly
+  these two actions, and F38 had already made their errors visible.
+  They simply succeed now.
+- **Verified live, end to end, with a real Redis running** — the cache
+  behavior is the whole risk, and the tests use `fakeredis`, so a
+  green suite alone wouldn't have proved the storefront updates.
+  Unpublished a genuinely approved review through the admin UI and
+  watched the public `GET /products/{slug}/reviews` drop from 1 review
+  (avg 4.0) to 0 (avg null), then republished and watched it come
+  back; the Rejected tab count tracked 1 -> 2 -> 1 alongside. Also
+  confirmed the new regression test is load-bearing by temporarily
+  restoring the old bump-on-approve-only logic and watching it fail,
+  then pass again once reverted. 2 new backend tests, 1 replaced (the
+  old test pinned the 409 this phase deliberately removes); 369 total.
+  `tsc --noEmit`, `eslint` (zero warnings), and a clean production
+  build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3495,3 +3537,21 @@ version above:
       including real write-through actions and mobile card variants.
       `tsc --noEmit`, `eslint` (zero warnings), the full 368-test
       backend suite, and a clean production build all pass.
+- [x] **F39 — Reversible review moderation**: removed the PENDING-only
+      guard in `moderate_review`, so the admin Reviews kebab's Unpublish
+      and Publish actions finally do what they say instead of always
+      returning 409 (the dead affordance F38 found). This mattered
+      beyond cosmetics: with `reviews_auto_publish` on, a review could
+      reach the storefront without human review and then never be taken
+      down. Bumped the shared products cache counter whenever public
+      visibility flips in either direction, not just on approve — the
+      old comment's "a rejection never was, and never will be, shown"
+      only held while moderation was irreversible. Added `before` to the
+      audit row so a takedown is distinguishable from a first-time
+      rejection. No frontend change needed. Verified live against a real
+      Redis: the public reviews endpoint went 1 -> 0 -> 1 across an
+      unpublish/republish round trip driven through the admin UI, and
+      the new regression test was confirmed load-bearing by temporarily
+      restoring the old cache logic and watching it fail. 369 backend
+      tests, `tsc --noEmit`, `eslint`, and a clean production build all
+      pass.

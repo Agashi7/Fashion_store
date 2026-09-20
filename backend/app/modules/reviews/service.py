@@ -87,20 +87,40 @@ def list_reviews_admin(db: Session, *, status_filter: ReviewStatus | None = None
     return list(db.execute(stmt).scalars().all())
 
 
+def get_review_status(db: Session, review_id: str) -> str | None:
+    """The review's current status, for the audit trail's `before` side.
+    None when it doesn't exist — `moderate_review` raises the 404."""
+    review = db.get(Review, review_id)
+    return review.status.value if review is not None else None
+
+
 def moderate_review(db: Session, review_id: str, *, approve: bool) -> Review:
     """Module 6.2. Does not commit — the caller (reviews/router.py) pairs
-    this with its own audit_log row (RBAC-3 pattern)."""
+    this with its own audit_log row (RBAC-3 pattern).
+
+    Moderation is reversible (F39). It used to 409 on anything that
+    wasn't still PENDING, which made the admin UI's own Unpublish
+    (approved -> rejected) and Publish (rejected -> approved) actions
+    impossible to ever complete — and, worse, left a review approved by
+    mistake publicly visible with no way to take it down, since
+    `reviews_auto_publish` can approve a review the moment it's
+    submitted without a human ever seeing it first.
+    """
     review = db.get(Review, review_id)
     if review is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Review not found")
-    if review.status != ReviewStatus.PENDING:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"This review has already been {review.status.value}")
 
+    was_public = review.status == ReviewStatus.APPROVED
     review.status = ReviewStatus.APPROVED if approve else ReviewStatus.REJECTED
     db.flush()
-    if approve:
-        # Only approval changes what's publicly visible — a rejection
-        # never was, and never will be, shown.
+    # Bump whenever public visibility actually flips, in either
+    # direction. The old code bumped only on approve, on the reasoning
+    # that "a rejection never was, and never will be, shown" — true only
+    # while an approved review could never be un-approved. Now that it
+    # can, un-publishing has to invalidate the cached product reviews
+    # too, or the review stays live on the PDP until the counter happens
+    # to move for some unrelated reason.
+    if was_public != approve:
         bump_products_cache_version()
     return review
 

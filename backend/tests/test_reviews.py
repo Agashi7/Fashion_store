@@ -174,9 +174,13 @@ def test_moderate_reject_stays_hidden(db_session):
     assert out.review_count == 0
 
 
-def test_cannot_moderate_already_moderated_review(db_session):
+def test_moderation_is_reversible_and_updates_public_visibility(db_session):
+    """F39: moderation used to 409 on anything not still PENDING, which
+    made the admin UI's Unpublish/Publish impossible and left a review
+    approved by mistake (or auto-approved by `reviews_auto_publish`)
+    publicly visible with no way to take it down."""
     customer = _make_customer(db_session, phone="+919222300009")
-    _, variant = _seed_variant(db_session, slug="rev8")
+    product, variant = _seed_variant(db_session, slug="rev8")
     order = _place_and_deliver(db_session, customer, variant, pincode="631009")
     review = review_service.submit_review(
         db_session, customer_id=customer.id,
@@ -184,10 +188,27 @@ def test_cannot_moderate_already_moderated_review(db_session):
     )
     review_service.moderate_review(db_session, review.id, approve=True)
     db_session.commit()
+    assert review_service.get_product_reviews(db_session, product.id).review_count == 1
 
+    # Unpublish — the case that was impossible before.
+    review_service.moderate_review(db_session, review.id, approve=False)
+    db_session.commit()
+    assert review.status == ReviewStatus.REJECTED
+    # The cached aggregate has to drop it too, not just the DB row —
+    # bumping the cache only on approve would leave it live on the PDP.
+    assert review_service.get_product_reviews(db_session, product.id).review_count == 0
+
+    # And back again.
+    review_service.moderate_review(db_session, review.id, approve=True)
+    db_session.commit()
+    assert review.status == ReviewStatus.APPROVED
+    assert review_service.get_product_reviews(db_session, product.id).review_count == 1
+
+
+def test_moderating_a_missing_review_still_404s(db_session):
     with pytest.raises(HTTPException) as exc_info:
-        review_service.moderate_review(db_session, review.id, approve=False)
-    assert exc_info.value.status_code == 409
+        review_service.moderate_review(db_session, "no-such-review-id", approve=True)
+    assert exc_info.value.status_code == 404
 
 
 def test_fit_feedback_aggregate_percentages(db_session):
