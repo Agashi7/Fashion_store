@@ -1515,6 +1515,37 @@
                 }
             }
         },
+        "/api/v1/categories/admin": {
+            "get": {
+                "tags": [
+                    "catalog"
+                ],
+                "summary": "Category Tree Admin",
+                "description": "Every category, active or not (F37).\n\n`/categories/tree` hardcodes `is_active` at every level \u2014 correct for\nthe storefront, but it meant the admin Categories page (which reads\nthat same endpoint *and* offers a deactivate toggle) made a category\nvanish the moment it was disabled, with no way left to re-enable it.\nSame one-way-door shape as the `GET /products` gap `GET\n/products/admin` closed in F7.",
+                "operationId": "category_tree_admin_api_v1_categories_admin_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/CategoryTreeNode"
+                                    },
+                                    "type": "array",
+                                    "title": "Response Category Tree Admin Api V1 Categories Admin Get"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ]
+            }
+        },
         "/api/v1/categories": {
             "post": {
                 "tags": [

@@ -46,9 +46,13 @@ from app.modules.staff.models import Staff
 router = APIRouter(tags=["catalog"])
 
 
-def _build_tree_node(category: Category) -> CategoryTreeNode:
+def _build_tree_node(category: Category, *, include_inactive: bool = False) -> CategoryTreeNode:
     node = CategoryTreeNode.model_validate(category)
-    node.children = [_build_tree_node(c) for c in category.children if c.is_active]
+    node.children = [
+        _build_tree_node(c, include_inactive=include_inactive)
+        for c in category.children
+        if include_inactive or c.is_active
+    ]
     return node
 
 
@@ -58,6 +62,27 @@ def _build_tree_node(category: Category) -> CategoryTreeNode:
 @router.get("/categories/tree", response_model=list[CategoryTreeNode])
 def category_tree(db: Session = Depends(get_db)) -> list[CategoryTreeNode]:
     return [_build_tree_node(c) for c in service.get_category_tree(db)]
+
+
+# Registered as its own literal path rather than a flag on the public
+# tree above, which any shopper can call — a hidden category's very
+# existence is staff-only information.
+@router.get(
+    "/categories/admin",
+    response_model=list[CategoryTreeNode],
+    dependencies=[Depends(require_any_staff)],
+)
+def category_tree_admin(db: Session = Depends(get_db)) -> list[CategoryTreeNode]:
+    """Every category, active or not (F37).
+
+    `/categories/tree` hardcodes `is_active` at every level — correct for
+    the storefront, but it meant the admin Categories page (which reads
+    that same endpoint *and* offers a deactivate toggle) made a category
+    vanish the moment it was disabled, with no way left to re-enable it.
+    Same one-way-door shape as the `GET /products` gap `GET
+    /products/admin` closed in F7.
+    """
+    return [_build_tree_node(c, include_inactive=True) for c in service.get_category_tree_admin(db)]
 
 
 @router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)

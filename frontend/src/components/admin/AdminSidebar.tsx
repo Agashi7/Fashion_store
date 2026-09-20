@@ -29,8 +29,20 @@ const ICONS: Record<string, ReactNode> = {
   "/admin/staff": <IconUsers />,
 };
 
-function isNavItemActive(pathname: string, href: string): boolean {
-  return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+/** The single nav link that best matches the current path — longest
+ * prefix wins, mirroring `getPageTitle`'s own rule.
+ *
+ * A plain per-item `startsWith` lit up two entries at once on every
+ * nested route: `/admin/catalog/categories` starts with `/admin/catalog`
+ * too, so Catalog and Categories were both highlighted (F37).
+ */
+function activeNavHref(pathname: string, links: NavLink[]): string | null {
+  let best: string | null = null;
+  for (const { href } of links) {
+    const matches = href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+    if (matches && (best === null || href.length > best.length)) best = href;
+  }
+  return best;
 }
 
 export function AdminSidebar({
@@ -49,6 +61,9 @@ export function AdminSidebar({
   const sections: NavLink[][] =
     staff?.role === "owner" ? [MAIN_MENU, CATALOG_MENU, OWNER_MENU] : [MAIN_MENU, CATALOG_MENU];
   const sectionLabels = ["Main menu", "Catalog", "Admin"];
+  // Resolved across every visible section, not per item, so exactly one
+  // link can ever be highlighted.
+  const activeHref = activeNavHref(pathname, sections.flat());
 
   return (
     <>
@@ -91,7 +106,7 @@ export function AdminSidebar({
               </span>
             )}
             {items.map((item) => {
-              const active = isNavItemActive(pathname, item.href);
+              const active = item.href === activeHref;
               return (
                 <Link
                   key={item.href}

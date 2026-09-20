@@ -25,6 +25,17 @@ export async function getCategoryTree(): Promise<CategoryTree[]> {
   return data;
 }
 
+/** Every category, active or not (F37). `/categories/tree` hardcodes
+ * `is_active` at every level — right for the storefront, but it meant
+ * a category deactivated from the admin Categories page vanished from
+ * the only list that page could see, with no way left to re-enable it.
+ * Use this anywhere staff need to *manage* categories; keep
+ * `getCategoryTree()` for pickers that should only offer live ones. */
+export async function getAdminCategoryTree(): Promise<CategoryTree[]> {
+  const { data } = await staffApi.get<CategoryTree[]>("/categories/admin");
+  return data;
+}
+
 /** Shared by every admin page that needs a flat, indent-depth-aware
  * list for a <select> or a nested list — `children` is optional in the
  * generated type (openapi-typescript doesn't know the recursive default

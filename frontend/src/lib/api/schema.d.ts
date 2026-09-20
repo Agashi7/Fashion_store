@@ -527,6 +527,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/categories/admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Category Tree Admin
+         * @description Every category, active or not (F37).
+         *
+         *     `/categories/tree` hardcodes `is_active` at every level — correct for
+         *     the storefront, but it meant the admin Categories page (which reads
+         *     that same endpoint *and* offers a deactivate toggle) made a category
+         *     vanish the moment it was disabled, with no way left to re-enable it.
+         *     Same one-way-door shape as the `GET /products` gap `GET
+         *     /products/admin` closed in F7.
+         */
+        get: operations["category_tree_admin_api_v1_categories_admin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/categories": {
         parameters: {
             query?: never;
@@ -5332,6 +5359,26 @@ export interface operations {
         };
     };
     category_tree_api_v1_categories_tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryTreeNode"][];
+                };
+            };
+        };
+    };
+    category_tree_admin_api_v1_categories_admin_get: {
         parameters: {
             query?: never;
             header?: never;

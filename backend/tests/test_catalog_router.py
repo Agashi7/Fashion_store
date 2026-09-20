@@ -55,3 +55,66 @@ def test_full_catalog_flow_via_http(client, db_session):
 def test_catalog_mutation_requires_staff_auth(client):
     resp = client.post("/api/v1/categories", json={"name": "Women", "slug": "women"})
     assert resp.status_code == 401
+
+
+def test_admin_category_tree_includes_deactivated_categories(client, db_session):
+    """F37 regression: `/categories/tree` filters `is_active` at every
+    level, so the admin Categories page — which read that endpoint *and*
+    offered a deactivate toggle — made a category vanish the moment it
+    was disabled, leaving no way to re-enable it. `/categories/admin`
+    is what closes that one-way door.
+    """
+    token = _staff_token(db_session)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    parent = client.post("/api/v1/categories", json={"name": "Sarees", "slug": "sarees-f37"}, headers=headers).json()
+    child = client.post(
+        "/api/v1/categories",
+        json={"name": "Silk Sarees", "slug": "silk-sarees-f37", "parent_id": parent["id"]},
+        headers=headers,
+    ).json()
+
+    client.patch(f"/api/v1/categories/{parent['id']}", json={"is_active": False}, headers=headers)
+    client.patch(f"/api/v1/categories/{child['id']}", json={"is_active": False}, headers=headers)
+
+    public = client.get("/api/v1/categories/tree").json()
+    assert all(c["id"] != parent["id"] for c in public)  # correctly hidden from shoppers
+
+    admin = client.get("/api/v1/categories/admin", headers=headers).json()
+    admin_parent = next((c for c in admin if c["id"] == parent["id"]), None)
+    assert admin_parent is not None, "a deactivated category must stay visible to staff"
+    assert admin_parent["is_active"] is False
+    # the deactivated *child* has to survive too, or a nested category
+    # becomes just as unreachable as its parent was
+    assert [c["id"] for c in admin_parent["children"]] == [child["id"]]
+
+
+def test_admin_category_tree_is_staff_only(client, db_session):
+    assert client.get("/api/v1/categories/admin").status_code == 401
+
+
+def test_category_cannot_become_its_own_ancestor(client, db_session):
+    """F37: `parent_id` is a plain self-FK with no DB guard — a cycle
+    detaches the whole branch from the tree (unreachable from any root,
+    and no longer a root itself), and a reachable cycle blows the stack
+    in the recursive tree builder."""
+    token = _staff_token(db_session)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    parent = client.post("/api/v1/categories", json={"name": "P", "slug": "p-cycle-f37"}, headers=headers).json()
+    child = client.post(
+        "/api/v1/categories", json={"name": "C", "slug": "c-cycle-f37", "parent_id": parent["id"]}, headers=headers
+    ).json()
+
+    # self-parent
+    resp = client.patch(f"/api/v1/categories/{parent['id']}", json={"parent_id": parent["id"]}, headers=headers)
+    assert resp.status_code == 400, resp.text
+
+    # parent pointed at its own descendant
+    resp = client.patch(f"/api/v1/categories/{parent['id']}", json={"parent_id": child["id"]}, headers=headers)
+    assert resp.status_code == 400, resp.text
+
+    # the legitimate direction still works: detach the child to a root
+    resp = client.patch(f"/api/v1/categories/{child['id']}", json={"parent_id": None}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["parent_id"] is None

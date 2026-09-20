@@ -2480,6 +2480,77 @@ version above:
   `eslint` (zero warnings), the full 365-test backend suite (unchanged,
   no backend edits this phase), and a clean production build all pass.
 
+## Architecture notes (Phase F37 — Categories Redesign)
+
+- **No usable design reference this time.** Searches for a categories/
+  tree admin screen returned design-system articles and gated template
+  galleries rather than a live page to work from (unlike F35's and
+  F36's demos), so this one is built in the shell's own established
+  language: KPI row, search, a nested list, inline edit.
+- **Three real bugs found and fixed while building, all reproduced
+  against a live server before being touched:**
+  1. **A one-way door on deactivation.** `/categories/tree` hardcodes
+     `is_active` at every level — correct for the storefront, but this
+     page read that same endpoint *and* offered a deactivate toggle, so
+     disabling a category made it vanish from the only list the page
+     could see, with no way left to re-enable it. Reproduced by
+     creating a category, disabling it, and watching it drop out of the
+     tree. Exactly the shape of the `GET /products` gap F7 closed with
+     `GET /products/admin`, and closed the same way: a new staff-gated
+     `GET /categories/admin` returning every category, active or not.
+     It's a separate literal path rather than a flag on the public
+     tree, because a hidden category's very existence is staff-only.
+  2. **`update_category` set `parent_id` with no cycle check.** This
+     page newly exposes re-parenting for *every* category (the old one
+     only set a parent at creation), which would have made the hazard
+     reachable. Proven live, by accident, against a server still
+     running the pre-fix code: pointing "Sarees" at its own child
+     silently detached the entire branch — the admin tree went from 10
+     roots to 9 and the whole subtree became unreachable, since those
+     rows are no longer roots and no longer descend from one either. A
+     cycle that *is* reachable from a root instead recurses until the
+     tree builder blows the stack. Guarded server-side now
+     (`_assert_no_parent_cycle` walks the ancestor chain, 400 on self
+     or descendant), and the parent picker refuses to offer a
+     category's own subtree, so the UI can't propose what the API
+     would reject.
+  3. **Two sidebar items highlighted at once.** `AdminSidebar` marked
+     an item active with a per-item `pathname.startsWith(href)`, so on
+     `/admin/catalog/categories` both Catalog and Categories lit up —
+     visible in this phase's own first screenshot. Replaced with the
+     longest-prefix-wins rule `getPageTitle` already used, resolved
+     once across every visible section so exactly one link can be
+     active. Verified on nested and top-level routes alike.
+- **Real per-category product counts**, one `limit=1` call each read
+  off the paginated endpoint's own `total` — the same cheap-count trick
+  F24's Catalog KPI row uses, and exact regardless of catalog size,
+  unlike counting a single fetched page client-side.
+- **The Tamil columns are deliberately not surfaced**, confirmed with
+  the user: `CategoryCreateIn`/`CategoryUpdateIn` accept `name_ta`/
+  `description_ta` and the DB stores them, but `CategoryOut` never
+  returns them and nothing on the storefront reads them (only *product*
+  name/description are localized, via `localize_product_detail`).
+  Editing a field that can never be read back or displayed would be
+  worse than leaving the real write-only asymmetry visible — recorded
+  here as a known gap rather than papered over.
+- **Search deliberately flattens the hierarchy**: a name match deep in
+  the tree should be findable without expanding its ancestors, so
+  matched rows render at depth 0 rather than hiding under parents that
+  didn't match.
+- **Verified live** against the real 12 categories accumulated across
+  this session (plus a genuine 3-deep branch created through the real
+  API to exercise nesting at all): confirmed the KPI row, real product
+  counts (25 for the F24 bulk-import category, 3 for Sarees), the
+  `└`-marked nesting, and search. Drove the full deactivate → still
+  visible → re-enable round trip through the UI, which is precisely
+  what was impossible before fix #1. Confirmed the parent picker
+  offered 9 options and none of the 3 ids in the edited category's own
+  subtree, and that the API rejects all three cycle shapes (self,
+  child, grandchild) with clean 400s. Zero console errors, zero
+  horizontal overflow at 1400px and 390px. `tsc --noEmit`, `eslint`
+  (zero warnings), the full 368-test backend suite, and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3323,3 +3394,25 @@ version above:
       console errors, zero horizontal overflow. `tsc --noEmit`,
       `eslint` (zero warnings), the full 365-test backend suite, and a
       clean production build all pass.
+- [x] **F37 — Categories Redesign**: rebuilt `/admin/catalog/categories`
+      in the shell's own language (no usable reference turned up) — KPI
+      row (Total / Top level / Active / Disabled), search, a `└`-marked
+      nested list with real per-category product counts, inline edit
+      covering every real field, and a working active toggle. Found and
+      fixed three real bugs, each reproduced live first: (1)
+      `/categories/tree` filters `is_active` at every level, so
+      deactivating a category removed it from the only list this page
+      could see — a one-way door, closed with a new staff-gated
+      `GET /categories/admin` (same shape as F7's `GET /products/admin`);
+      (2) `update_category` set `parent_id` with no cycle check, which
+      this page's new re-parenting would have made reachable — proven by
+      accidentally detaching the whole Sarees branch (10 roots → 9)
+      against a pre-fix server, now guarded server-side and in the
+      parent picker; (3) `AdminSidebar` highlighted two items at once on
+      nested routes, fixed with the longest-prefix rule `getPageTitle`
+      already used. Tamil `name_ta`/`description_ta` deliberately left
+      unsurfaced (write-only — `CategoryOut` never returns them and
+      nothing reads them), confirmed with the user. 3 new backend tests
+      (368 total). Zero console errors, zero horizontal overflow.
+      `tsc --noEmit`, `eslint` (zero warnings), the full 368-test
+      backend suite, and a clean production build all pass.

@@ -54,11 +54,39 @@ def create_category(db: Session, payload: CategoryCreateIn) -> Category:
     return category
 
 
+def _assert_no_parent_cycle(db: Session, category: Category, new_parent_id: str | None) -> None:
+    """A category may not become its own ancestor (F37).
+
+    `parent_id` is a plain self-FK with no DB-level guard, so pointing a
+    category at itself — or at one of its own descendants — detaches that
+    whole branch: the rows are no longer roots, and they are no longer
+    reachable from any root either, so they vanish from the category tree
+    with no way back. Worse, a cycle reachable from a root makes the
+    recursive tree builder recurse until it blows the stack.
+    """
+    if new_parent_id is None:
+        return
+    if new_parent_id == category.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A category cannot be its own parent")
+    seen = {category.id}
+    cursor = db.get(Category, new_parent_id)
+    if cursor is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Parent category not found")
+    while cursor is not None:
+        if cursor.id in seen:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "That parent would create a category cycle")
+        seen.add(cursor.id)
+        cursor = db.get(Category, cursor.parent_id) if cursor.parent_id else None
+
+
 def update_category(db: Session, category_id: str, payload: CategoryUpdateIn) -> Category:
     category = db.get(Category, category_id)
     if category is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Category not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "parent_id" in data:
+        _assert_no_parent_cycle(db, category, data["parent_id"])
+    for field, value in data.items():
         setattr(category, field, value)
     db.commit()
     db.refresh(category)
@@ -72,6 +100,13 @@ def get_category_tree(db: Session) -> list[Category]:
     stmt = select(Category).where(Category.parent_id.is_(None), Category.is_active.is_(True)).order_by(
         Category.sort_order
     )
+    return list(db.execute(stmt).scalars().all())
+
+
+def get_category_tree_admin(db: Session) -> list[Category]:
+    """Same roots, without the `is_active` filter — staff need to see a
+    disabled category to be able to re-enable it (F37)."""
+    stmt = select(Category).where(Category.parent_id.is_(None)).order_by(Category.sort_order)
     return list(db.execute(stmt).scalars().all())
 
 
