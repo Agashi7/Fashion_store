@@ -220,6 +220,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit-log/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit Log Stats */
+        get: operations["audit_log_stats_api_v1_audit_log_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit-log/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit Log Facets */
+        get: operations["audit_log_facets_api_v1_audit_log_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers/otp/request": {
         parameters: {
             query?: never;
@@ -2089,6 +2123,13 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** AuditLogFacetsOut */
+        AuditLogFacetsOut: {
+            /** Entity Types */
+            entity_types: string[];
+            /** Actions */
+            actions: string[];
+        };
         /** AuditLogOut */
         AuditLogOut: {
             /** Id */
@@ -2110,6 +2151,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** AuditLogStatsOut */
+        AuditLogStatsOut: {
+            /** Total Logs */
+            total_logs: number;
+            /** Today Logs */
+            today_logs: number;
+            /** Delete Operations */
+            delete_operations: number;
+            /** Active Users 7D */
+            active_users_7d: number;
         };
         /** BankDetailsIn */
         BankDetailsIn: {
@@ -4659,6 +4711,7 @@ export interface operations {
             query?: {
                 entity_type?: string | null;
                 entity_id?: string | null;
+                action?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -4684,6 +4737,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_log_stats_api_v1_audit_log_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogStatsOut"];
+                };
+            };
+        };
+    };
+    audit_log_facets_api_v1_audit_log_facets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogFacetsOut"];
                 };
             };
         };

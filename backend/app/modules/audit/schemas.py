@@ -14,3 +14,15 @@ class AuditLogOut(BaseModel):
     before_value_json: str | None
     after_value_json: str | None
     created_at: datetime
+
+
+class AuditLogStatsOut(BaseModel):
+    total_logs: int
+    today_logs: int
+    delete_operations: int
+    active_users_7d: int
+
+
+class AuditLogFacetsOut(BaseModel):
+    entity_types: list[str]
+    actions: list[str]

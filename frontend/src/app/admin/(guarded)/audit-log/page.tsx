@@ -1,12 +1,49 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { listAuditLog } from "@/lib/api/admin-audit";
-import type { AuditLogEntry } from "@/lib/api/admin-audit";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { Pagination } from "@/components/admin/Pagination";
+import { StatCard } from "@/components/admin/StatCard";
+import { getAuditLogFacets, getAuditLogStats, listAuditLog } from "@/lib/api/admin-audit";
+import type { AuditLogEntry, AuditLogFacets, AuditLogStats } from "@/lib/api/admin-audit";
 import { listStaff } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 15;
+// The list endpoint caps a single request at 200 rows (le=200) — plenty
+// for this store today, but the one genuinely unbounded list in the
+// admin app (every write, forever, across every module). A disclosed
+// cap beats silently truncating.
+const FETCH_LIMIT = 200;
+
+type Operation = "Create" | "Update" | "Delete" | "Other";
+
+function operationOf(action: string): Operation {
+  if (action.endsWith(".create")) return "Create";
+  if (action.endsWith(".update")) return "Update";
+  if (action.endsWith(".delete")) return "Delete";
+  return "Other"; // most of this trail — review.moderate, wallet.adjust, order.status_update, ... — isn't create/update/delete shaped
+}
+
+const OPERATION_STYLE: Record<Operation, string> = {
+  Create: "bg-good-soft text-good",
+  Update: "bg-warn-soft text-warn",
+  Delete: "bg-danger/10 text-danger",
+  Other: "bg-line/40 text-ink-soft",
+};
+
+function csvCell(value: string): string {
+  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+function parseJsonSafe(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatJson(raw: string | null): string | null {
   if (!raw) return null;
@@ -17,19 +54,43 @@ function formatJson(raw: string | null): string | null {
   }
 }
 
-// Owner-only on the backend (require_owner) — a read-only trail of every
-// staff-attributed write across the app (coupon changes, store settings,
-// order status transitions, ...), each already recorded via
-// record_audit(...) in the relevant service; this is just the first place
-// to read it back.
+// AuditLog stores only entity_type + a raw entity_id, no generic
+// display-name field, and building id→name lookups for the dozen-plus
+// entity types this trail spans (coupon, order, product, banner,
+// cms_page, staff, review, return, broadcast, store_settings,
+// pincode, ...) would be a large, brittle undertaking for one view.
+// Instead: read the row's own real before/after JSON snapshot — data
+// the write itself already recorded — for a familiar display field,
+// falling back to the raw ID rather than inventing one.
+const LABEL_KEYS = ["name", "title", "code", "slug"] as const;
+function resourceLabel(entry: AuditLogEntry): string {
+  for (const raw of [entry.after_value_json, entry.before_value_json]) {
+    const obj = parseJsonSafe(raw);
+    if (!obj) continue;
+    for (const key of LABEL_KEYS) {
+      const value = obj[key];
+      if (typeof value === "string" && value.trim()) return value;
+    }
+  }
+  return entry.entity_id;
+}
+
+// Owner-only on the backend (require_owner) — a read-only trail of
+// every staff-attributed write across the admin app (coupon changes,
+// store settings, order status transitions, banner/CMS edits, COD
+// remittances, returns, reviews, broadcasts, DPDP requests, ...), each
+// already recorded via record_audit(...) in the relevant service.
 export default function AuditLogPage() {
   const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
+  const [stats, setStats] = useState<AuditLogStats | null>(null);
+  const [facets, setFacets] = useState<AuditLogFacets | null>(null);
   const [staffNames, setStaffNames] = useState<Record<string, string>>({});
-  const [entityType, setEntityType] = useState("");
-  const [entityId, setEntityId] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [entityTypeFilter, setEntityTypeFilter] = useState("");
+  const [actionFilter, setActionFilter] = useState("");
+  const [page, setPage] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     // Owner-only too, but a 403 here just means the name column falls
@@ -37,114 +98,291 @@ export default function AuditLogPage() {
     listStaff()
       .then((staff) => setStaffNames(Object.fromEntries(staff.map((s) => [s.id, s.name]))))
       .catch(() => {});
+    getAuditLogStats().then(setStats).catch(() => {});
+    getAuditLogFacets().then(setFacets).catch(() => {});
   }, []);
 
+  // entityTypeFilter/actionFilter are real server-side filters (a
+  // fresh fetch on change); search is client-side over the fetched
+  // batch — see FETCH_LIMIT above for why this trail is fetched as one
+  // capped batch rather than paginated server-side like everything
+  // else in this app.
   useEffect(() => {
-    listAuditLog({ entityType: entityType || undefined, entityId: entityId || undefined, limit: PAGE_SIZE, offset })
+    listAuditLog({ entityType: entityTypeFilter || undefined, action: actionFilter || undefined, limit: FETCH_LIMIT })
       .then((data) => {
         setEntries(data);
         setError(null);
       })
       .catch((err) => setError(errorMessage(err, "Could not load the audit log — you may not have permission.")));
-  }, [entityType, entityId, offset]);
+  }, [entityTypeFilter, actionFilter]);
 
-  function applyFilters(nextType: string, nextId: string) {
-    setEntityType(nextType);
-    setEntityId(nextId);
-    setOffset(0); // a new filter always restarts from the newest entries
+  const rows = useMemo(() => {
+    if (!entries) return null;
+    const q = search.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((entry) => {
+      const staffName = staffNames[entry.staff_id] ?? entry.staff_id;
+      return (
+        staffName.toLowerCase().includes(q) ||
+        entry.action.toLowerCase().includes(q) ||
+        entry.entity_type.toLowerCase().includes(q) ||
+        entry.entity_id.toLowerCase().includes(q) ||
+        resourceLabel(entry).toLowerCase().includes(q)
+      );
+    });
+  }, [entries, search, staffNames]);
+
+  // A new filter/search invalidates the current page — adjusted here,
+  // at render time (same pattern as the Customers page's own
+  // search-reset).
+  const pageSignature = `${entityTypeFilter}|${actionFilter}|${search}`;
+  const [pagedForSignature, setPagedForSignature] = useState(pageSignature);
+  if (pagedForSignature !== pageSignature) {
+    setPagedForSignature(pageSignature);
+    setPage(0);
+  }
+
+  const totalPages = rows ? Math.max(1, Math.ceil(rows.length / PAGE_SIZE)) : 1;
+  const pageRows = rows?.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [];
+  const hitFetchCap = entries != null && entries.length >= FETCH_LIMIT;
+
+  // Exports every row currently matching the active filters/search
+  // (not just this page) — same client-side pattern as Reviews/Orders;
+  // no backend export endpoint exists for the audit trail.
+  function handleExport() {
+    if (!rows || rows.length === 0) return;
+    const header = ["Time", "Staff", "Action", "Resource Type", "Resource", "Entity ID"];
+    const csvRows = rows.map((entry) => [
+      new Date(entry.created_at).toISOString(),
+      staffNames[entry.staff_id] ?? entry.staff_id,
+      entry.action,
+      entry.entity_type,
+      resourceLabel(entry),
+      entry.entity_id,
+    ]);
+    const csv = [header, ...csvRows].map((row) => row.map(csvCell).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
-    // No page-level <h1> — the admin topbar already shows "Audit log" for
-    // this route (lib/admin/nav.ts's getPageTitle).
+    // No page-level <h1> — the admin topbar already shows "Audit log"
+    // for this route (lib/admin/nav.ts's getPageTitle).
     <div className="flex flex-col gap-4">
-
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-xs text-ink-soft">
-          Entity type
-          <input
-            value={entityType}
-            onChange={(e) => applyFilters(e.target.value, entityId)}
-            placeholder="e.g. coupon, store_settings, order"
-            className="w-48 rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-soft">
-          Entity ID
-          <input
-            value={entityId}
-            onChange={(e) => applyFilters(entityType, e.target.value)}
-            placeholder="exact ID"
-            className="w-64 rounded-md border border-line bg-surface px-2 py-1.5 text-sm font-mono"
-          />
-        </label>
-        {(entityType || entityId) && (
-          <button type="button" onClick={() => applyFilters("", "")} className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-soft">
-            Clear filters
-          </button>
-        )}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="Total logs" value={stats ? String(stats.total_logs) : "…"} />
+        <StatCard label="Today's logs" value={stats ? String(stats.today_logs) : "…"} />
+        {/* No "Failed Operations" — record_audit() only ever runs after
+            its mutation already succeeded (RBAC-3: the audit row and
+            the mutation commit or roll back together), so a failed
+            write is never logged and that number would be a permanent,
+            uninformative 0. Delete-count is the real "risk to watch"
+            figure in its place. */}
+        <StatCard label="Delete operations" value={stats ? String(stats.delete_operations) : "…"} />
+        <StatCard label="Active users (7d)" value={stats ? String(stats.active_users_7d) : "…"} />
       </div>
 
-      {error && <p className="text-sm text-danger">{error}</p>}
-      {entries === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-      {entries?.length === 0 && <p className="text-sm text-ink-soft">No matching entries.</p>}
-
-      <ul className="flex flex-col gap-2">
-        {entries?.map((entry) => {
-          const before = formatJson(entry.before_value_json);
-          const after = formatJson(entry.after_value_json);
-          const isExpanded = expandedId === entry.id;
-          return (
-            <li key={entry.id} className="rounded-lg border border-line bg-surface text-sm">
-              <button
-                type="button"
-                onClick={() => setExpandedId(isExpanded ? null : entry.id)}
-                disabled={!before && !after}
-                className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-left disabled:cursor-default"
-              >
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-ink">
-                    <span className="font-medium">{staffNames[entry.staff_id] ?? entry.staff_id}</span> — {entry.action}
-                  </span>
-                  <span className="text-xs text-ink-soft">
-                    {entry.entity_type} · <span className="font-mono">{entry.entity_id}</span>
-                  </span>
-                </div>
-                <span className="text-xs text-ink-soft">
-                  {new Date(entry.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                  {(before || after) && <span className="ml-2">{isExpanded ? "▲" : "▼"}</span>}
-                </span>
-              </button>
-              {isExpanded && (before || after) && (
-                <div className="grid grid-cols-1 gap-3 border-t border-line p-3 sm:grid-cols-2">
-                  <div>
-                    <p className="mb-1 text-xs font-medium text-ink-soft">Before</p>
-                    <pre className="overflow-x-auto rounded-md bg-bg p-2 text-xs text-ink-soft">{before ?? "—"}</pre>
-                  </div>
-                  <div>
-                    <p className="mb-1 text-xs font-medium text-ink-soft">After</p>
-                    <pre className="overflow-x-auto rounded-md bg-bg p-2 text-xs text-ink">{after ?? "—"}</pre>
-                  </div>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} disabled={offset === 0} className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-soft disabled:opacity-50">
-          ← Newer
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by staff, action, or resource…"
+            className="w-72 rounded-md border border-line bg-surface px-3 py-1.5 text-sm"
+          />
+          <select
+            value={entityTypeFilter}
+            onChange={(e) => setEntityTypeFilter(e.target.value)}
+            className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
+          >
+            <option value="">All resource types</option>
+            {facets?.entity_types.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <select
+            value={actionFilter}
+            onChange={(e) => setActionFilter(e.target.value)}
+            className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
+          >
+            <option value="">All actions</option>
+            {facets?.actions.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </div>
         <button
           type="button"
-          onClick={() => setOffset(offset + PAGE_SIZE)}
-          disabled={!entries || entries.length < PAGE_SIZE}
+          onClick={handleExport}
+          disabled={!rows || rows.length === 0}
           className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-soft disabled:opacity-50"
         >
-          Older →
+          Export CSV
         </button>
       </div>
+
+      {hitFetchCap && (
+        <p className="text-xs text-ink-soft">
+          Showing the most recent {FETCH_LIMIT} matching records — narrow with a filter to see older ones.
+        </p>
+      )}
+
+      {error && <p className="text-sm text-danger">{error}</p>}
+      {rows === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
+      {rows?.length === 0 && <p className="text-sm text-ink-soft">No matching entries.</p>}
+
+      {rows && rows.length > 0 && (
+        <div className="rounded-lg border border-line bg-surface">
+          {/* Below sm: a real table doesn't fit a phone screen without
+              horizontal scrolling — a card per entry reads better
+              there. sm and up: the table, matching the reference
+              screenshot. The only per-row action is expand-to-view-diff
+              on both. */}
+          <ul className="flex flex-col gap-2 p-3 sm:hidden">
+            {pageRows.map((entry) => (
+              <AuditRowCard
+                key={entry.id}
+                entry={entry}
+                staffName={staffNames[entry.staff_id] ?? entry.staff_id}
+                isExpanded={expandedId === entry.id}
+                onToggle={() => setExpandedId(expandedId === entry.id ? null : entry.id)}
+              />
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[880px] text-left text-sm">
+              <thead className="border-b border-line bg-bg text-xs text-ink-soft">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Time</th>
+                  <th className="px-4 py-3 font-medium">Staff</th>
+                  <th className="px-4 py-3 font-medium">Action</th>
+                  <th className="px-4 py-3 font-medium">Resource Type</th>
+                  <th className="px-4 py-3 font-medium">Resource</th>
+                  <th className="w-8 px-4 py-3" />
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map((entry) => {
+                  const before = formatJson(entry.before_value_json);
+                  const after = formatJson(entry.after_value_json);
+                  const isExpanded = expandedId === entry.id;
+                  const hasDiff = Boolean(before || after);
+                  const op = operationOf(entry.action);
+                  return (
+                    <Fragment key={entry.id}>
+                      <tr
+                        onClick={() => hasDiff && setExpandedId(isExpanded ? null : entry.id)}
+                        className={`border-b border-line last:border-0 ${hasDiff ? "cursor-pointer hover:bg-bg" : ""}`}
+                      >
+                        <td className="px-4 py-3 text-ink-soft">
+                          {new Date(entry.created_at).toLocaleString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td className="px-4 py-3 text-ink">{staffNames[entry.staff_id] ?? entry.staff_id}</td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${OPERATION_STYLE[op]}`}>
+                            {entry.action}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-ink-soft">{entry.entity_type}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col">
+                            <span className="text-ink">{resourceLabel(entry)}</span>
+                            <span className="font-mono text-[11px] text-ink-soft">{entry.entity_id}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-ink-soft">{hasDiff ? (isExpanded ? "▲" : "▼") : ""}</td>
+                      </tr>
+                      {isExpanded && hasDiff && (
+                        <tr className="border-b border-line bg-bg last:border-0">
+                          <td colSpan={6} className="p-3">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <div>
+                                <p className="mb-1 text-xs font-medium text-ink-soft">Before</p>
+                                <pre className="overflow-x-auto rounded-md bg-surface p-2 text-xs text-ink-soft">{before ?? "—"}</pre>
+                              </div>
+                              <div>
+                                <p className="mb-1 text-xs font-medium text-ink-soft">After</p>
+                                <pre className="overflow-x-auto rounded-md bg-surface p-2 text-xs text-ink">{after ?? "—"}</pre>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} totalItems={rows.length} pageSize={PAGE_SIZE} />
+        </div>
+      )}
     </div>
+  );
+}
+
+function AuditRowCard({
+  entry,
+  staffName,
+  isExpanded,
+  onToggle,
+}: {
+  entry: AuditLogEntry;
+  staffName: string;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const before = formatJson(entry.before_value_json);
+  const after = formatJson(entry.after_value_json);
+  const hasDiff = Boolean(before || after);
+  const op = operationOf(entry.action);
+
+  return (
+    <li className="rounded-lg border border-line text-sm">
+      <button type="button" onClick={onToggle} disabled={!hasDiff} className="flex w-full flex-col gap-1.5 p-3 text-left disabled:cursor-default">
+        <div className="flex items-center justify-between gap-2">
+          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${OPERATION_STYLE[op]}`}>{entry.action}</span>
+          {hasDiff && <span className="text-xs text-ink-soft">{isExpanded ? "▲" : "▼"}</span>}
+        </div>
+        <span className="text-ink">{resourceLabel(entry)}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
+          <span>
+            {staffName} · {entry.entity_type}
+          </span>
+          <span>
+            {new Date(entry.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+          </span>
+        </div>
+      </button>
+      {isExpanded && hasDiff && (
+        <div className="grid grid-cols-1 gap-3 border-t border-line p-3">
+          <div>
+            <p className="mb-1 text-xs font-medium text-ink-soft">Before</p>
+            <pre className="overflow-x-auto rounded-md bg-bg p-2 text-xs text-ink-soft">{before ?? "—"}</pre>
+          </div>
+          <div>
+            <p className="mb-1 text-xs font-medium text-ink-soft">After</p>
+            <pre className="overflow-x-auto rounded-md bg-bg p-2 text-xs text-ink">{after ?? "—"}</pre>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }

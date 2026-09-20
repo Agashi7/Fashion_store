@@ -2241,6 +2241,95 @@ version above:
   warnings), the full 360-test backend suite (unchanged, no backend
   edits this phase), and a clean production build all pass.
 
+## Architecture notes (Phase F34 — Audit Log Redesign)
+
+- **The reference screenshot (a generic AI-agent admin panel's Audit
+  Logs page) needed three honest adaptations before it could map onto
+  this store's real audit trail** — flagged to the user via
+  `AskUserQuestion` before building, each with a recommended
+  honest-adaptation option, all three accepted:
+  - **No "Failed Operations" concept exists.** `record_audit()`
+    (`audit/service.py`) only ever stages its row after the mutation it
+    documents has already succeeded — the row and the mutation commit
+    or roll back together (RBAC-3) — so a failed write is never logged
+    and that KPI would be a permanent, uninformative 0. Replaced with
+    **Delete operations**, a real count of destructive actions (any
+    `action` ending in `.delete`), keeping the same "risk to watch"
+    signal with real data behind it.
+  - **No Success/Failed axis exists**, for the same reason — dropped
+    the design's Status column and "Filter by Status" control entirely
+    rather than render an always-identical pill.
+  - **No IP address is captured per action, and `AuditLog` has no
+    generic display-name field** — only `entity_type` + a raw
+    `entity_id`. The search box searches real fields instead (staff
+    name, action, entity type, entity ID) plus a derived resource
+    label (see below).
+- **Backend additions**: `GET /audit-log/stats`
+  (`AuditLogStatsOut`: `total_logs`, `today_logs`, `delete_operations`,
+  `active_users_7d`) and `GET /audit-log/facets`
+  (`AuditLogFacetsOut`: real distinct `entity_type`/`action` values
+  seen so far, powering the two filter dropdowns without a hardcoded
+  list that would drift as new modules start calling `record_audit()`)
+  — both owner-only, both computed with real aggregate queries in
+  `audit/service.py` (`get_stats`/`get_facets`), reusing
+  `ist_today_utc_bounds()` for "today" and a real 7-day window for
+  active users, the same IST-calendar convention every other
+  "today"/"this week" figure in this app already uses. The existing
+  `GET /audit-log` list endpoint gained an `action` query filter
+  alongside its existing `entity_type`/`entity_id`. 5 new router tests
+  in `tests/test_audit_log.py` (365 total suite).
+- **Resource Name is derived from the row's own real data, not a new
+  lookup service.** Building id→name resolvers for the dozen-plus
+  entity types this trail spans (coupon, order, product, banner,
+  cms_page, staff, review, return, broadcast, store_settings,
+  pincode, ...) would be a large, brittle undertaking for one view.
+  Instead, `resourceLabel()` reads the row's own `after_value_json`
+  (falling back to `before_value_json`) — the real snapshot the write
+  itself already recorded — for a `name`/`title`/`code`/`slug` field,
+  falling back to the raw entity ID when none of those keys are
+  present. No invented data: every label shown is either a real field
+  from that exact write, or the real ID.
+- **"Operation" is a color folded into the real Action text, not a
+  separate invented category column.** Our `action` strings
+  (`coupon.update`, `review.moderate`, `wallet.adjust`, ...) don't map
+  cleanly onto a generic Create/Update/Delete taxonomy the way the
+  reference's "Update Agent"/"Create Agent" labels did — most of this
+  trail is neither (`order.status_update`, `cod_remittance.collect`,
+  `data_request.export`, `catalog.import`, ...). Rather than force a
+  fake category label, the pill shows the real action string, colored
+  by verb suffix when it genuinely is `.create`/`.update`/`.delete`,
+  neutral otherwise.
+- **The one truly unbounded list in this app, handled with a disclosed
+  cap rather than true keyset pagination.** Every other redesigned
+  admin list fetches its whole (naturally bounded) dataset and
+  paginates/searches client-side; the audit trail grows forever. This
+  phase fetches up to the list endpoint's own cap (`limit=200`) with
+  the real `entity_type`/`action` filters applied server-side, then
+  searches and paginates that batch client-side — with a visible note
+  ("Showing the most recent 200 matching records — narrow with a
+  filter to see older ones") the moment a fetch actually hits the cap,
+  rather than silently truncating.
+- **Kept the table's expand-to-diff interaction from the original
+  page**, restyled into the shared table (desktop, `sm:` and up) /
+  card (`sm:hidden`) split — Orders/Catalog/Coupons/Marketing/Reports'
+  convention, not Returns/Compliance's card-only one, since the only
+  per-row action here is "view," not an inline form.
+- **Verified live** against the real audit trail accumulated across
+  this entire session's own prior-phase verification (72 real rows on
+  disk before this phase's own testing), plus a fresh batch of genuine
+  actions driven through the real API (category/coupon/banner
+  create+update+delete) rather than inserted directly: confirmed the
+  KPI row's real counts, filtered by resource type and by action and
+  got exactly the matching rows back, searched by staff name and got
+  exactly that staff member's 6 real actions from today, expanded a
+  real `coupon.update` row and saw its genuine `{"is_active": false}`
+  after-diff, and confirmed derived resource labels (`Diwali Dhamaka`,
+  `AUDIT2026`, `Festive Sarees`) render correctly alongside entries
+  with no derivable label (falling back to the raw ID). Zero console
+  errors, zero horizontal overflow at 1440px and 390px. `tsc --noEmit`,
+  `eslint` (zero warnings), the full 365-test backend suite, and a
+  clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3014,3 +3103,26 @@ version above:
       no reload. Zero console errors, zero horizontal overflow.
       `tsc --noEmit`, `eslint` (zero warnings), the full 360-test
       backend suite, and a clean production build all pass.
+- [x] **F34 — Audit Log Redesign**: rebuilt `/admin/audit-log` from a
+      pasted AI-agent admin panel reference, adapted onto the real
+      trail — KPI row (Total logs / Today's logs / Delete operations /
+      Active users), real filter-populated resource-type and action
+      dropdowns, free-text search, and a table (desktop) / card
+      (mobile) split with the original expand-to-diff interaction kept.
+      Flagged and honestly adapted three data gaps before building
+      (all via AskUserQuestion, all recommended options accepted): no
+      "Failed Operations"/Status axis exists (record_audit only ever
+      runs after success) — replaced with a real delete-operations
+      count and dropped Status entirely; no IP address or generic
+      resource-name field exists — search covers real fields plus a
+      resource label derived from the row's own real before/after JSON
+      snapshot. New backend: `GET /audit-log/stats` and
+      `GET /audit-log/facets` (both owner-only, real aggregate
+      queries), plus an `action` filter on the existing list endpoint.
+      Verified live against the real 72-row trail accumulated across
+      this session plus a fresh batch of genuine API-driven actions:
+      real KPI counts, working type/action filters, staff-name search,
+      a real coupon-update diff, and correct derived labels. Zero
+      console errors, zero horizontal overflow. `tsc --noEmit`,
+      `eslint` (zero warnings), the full 365-test backend suite, and a
+      clean production build all pass.
