@@ -2409,6 +2409,64 @@ version above:
   suite (unchanged, no backend edits this phase), and a clean
   production build all pass.
 
+## Architecture notes (Phase F36 — Settings Redesign)
+
+- **Design reference found via web search, not Figma** (this month's
+  Figma MCP quota is exhausted and Figma Community pages 403 to a
+  fetch — both confirmed dead ends earlier this run): a search for
+  "admin dashboard store settings page UI design" led to a live,
+  publicly reachable TailAdmin demo's "User Profile" page — no live
+  demo of a store-settings page specifically turned up, but this
+  screen's pattern (a card per section, each read-only with an "Edit"
+  button that swaps the card into a form) generalizes cleanly and was
+  screenshotted directly with Playwright rather than guessed from a
+  description.
+- **The pattern maps onto `StoreSettingsOut` almost exactly as-is** —
+  no data gaps to ask about this phase. The single settings row splits
+  naturally into four cards (Business info, Order & review policies,
+  Cash on delivery policy, Payout bank details) plus the pre-existing
+  serviceable-pincodes list, each independently editable rather than
+  one long form with one save button as the original page had.
+- **No backend changes needed** — every field was already exposed by
+  `StoreSettingsOut`/`StoreSettingsUpdateIn` (F10); this phase is
+  frontend-only.
+- **A new KPI row, added for consistency with every other redesigned
+  admin page this run even though the reference didn't have one**:
+  Default GST rate / Return window / Serviceable pin codes / COD-
+  enabled pin codes — real values read straight off the same
+  `StoreSettingsOut`/pincode-list responses every card below already
+  uses, not a separate fetch.
+- **Bank details keeps its write-only shape.** `StoreSettingsOut` only
+  ever returns a masked account number — the Edit form is always blank
+  (there's nothing real to prefill it with), same as the original
+  page's dedicated always-blank sub-form, just now living inside the
+  same card-with-Edit-button shell as every other section instead of
+  looking structurally different from its neighbors.
+- **`ToggleSwitch` (extracted in F35) gets its third real use** here,
+  for both the reviews auto-publish and COD-token-advance-required
+  toggles — no further extraction needed, it already lives in
+  `components/admin/`.
+- **The self-service cancellation cutoff field is now a real `<select>`
+  of every actual `OrderStatus` value** (`placed`/`confirmed`/`packed`/
+  .../`returned`) instead of a free-text input — the backend doesn't
+  constrain this field to an enum server-side (`cancellation_cutoff_
+  status: str`), but presenting the real domain as options prevents a
+  typo'd status from silently never matching anything in
+  `orders/service.py`'s comparison.
+- **Verified live** against the real store settings and 16 real
+  serviceable pin codes accumulated across this session's own prior
+  testing (one already genuinely COD-disabled from earlier work):
+  edited and saved Business info (GST rate 5%→6%) and confirmed the
+  KPI row updated immediately; toggled and saved the COD token-advance
+  requirement; filled in and saved real payout bank details for the
+  first time this session and confirmed the masked summary rendered
+  correctly (`********9012`, `IDIB0001234`); toggled a real pin code's
+  COD flag off; added a genuinely new pin code and confirmed both the
+  list and the KPI row's count updated to 17. Zero console errors,
+  zero horizontal overflow at 1400px and 390px. `tsc --noEmit`,
+  `eslint` (zero warnings), the full 365-test backend suite (unchanged,
+  no backend edits this phase), and a clean production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3230,3 +3288,25 @@ version above:
       horizontal overflow. `tsc --noEmit`, `eslint` (zero warnings),
       the full 365-test backend suite, and a clean production build
       all pass.
+- [x] **F36 — Settings Redesign**: rebuilt `/admin/settings` from a
+      live TailAdmin demo page found via web search (Figma MCP quota
+      exhausted, Figma Community 403s) — a card-per-section, read-only-
+      with-Edit-button pattern that maps directly onto the real
+      `StoreSettingsOut` shape: Business info, Order & review policies,
+      Cash on delivery policy, and Payout bank details as four
+      independently editable cards, plus the pre-existing serviceable-
+      pincodes list. No data gaps this phase, no backend changes
+      needed. Added a KPI row (Default GST rate / Return window /
+      Serviceable pin codes / COD-enabled pin codes) for consistency
+      with every other redesigned admin page. Bank details keeps its
+      write-only, always-blank form shape. `ToggleSwitch` (F35) gets
+      its third real use. The cancellation-cutoff field is now a real
+      `<select>` of every actual `OrderStatus` value instead of free
+      text. Verified live against the real accumulated store settings
+      and 16 pin codes: edited and saved every card with the KPI row
+      updating immediately, saved real bank details for the first time
+      this session and confirmed the masked summary, toggled a pin
+      code's COD flag, and added a genuinely new pin code. Zero
+      console errors, zero horizontal overflow. `tsc --noEmit`,
+      `eslint` (zero warnings), the full 365-test backend suite, and a
+      clean production build all pass.

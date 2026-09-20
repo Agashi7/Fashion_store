@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { StatCard } from "@/components/admin/StatCard";
+import { ToggleSwitch } from "@/components/admin/ToggleSwitch";
 import {
   createServiceablePincode,
   getStoreSettings,
@@ -9,234 +11,501 @@ import {
   updateServiceablePincode,
   updateStoreSettings,
 } from "@/lib/api/admin-settings";
-import type { BankDetailsInput, ServiceablePincode, StoreSettings } from "@/lib/api/admin-settings";
+import type { BankDetailsInput, ServiceablePincode, StoreSettings, StoreSettingsUpdateInput } from "@/lib/api/admin-settings";
 import { errorMessage } from "@/lib/api/error-message";
 
+// Design reference: a web-searched live TailAdmin demo's "User Profile"
+// page (Figma MCP quota exhausted, Figma Community 403s — both
+// confirmed dead ends earlier this session) — a real, publicly
+// reachable page screenshotted directly rather than guessed from a
+// description. Its pattern (a card per section, each read-only with an
+// "Edit" button that swaps the card into a form) maps cleanly onto the
+// real `StoreSettingsOut` shape, which already splits naturally into
+// business info / policies / COD policy / bank details, plus the
+// pre-existing serviceable-pincodes list below.
+//
+// No backend changes needed — every field here was already exposed by
+// `StoreSettingsOut`/`StoreSettingsUpdateIn` (F10); this phase is
+// frontend-only.
+
+const CANCELLATION_STATUSES = ["placed", "confirmed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled", "returned"];
+const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+
 const EMPTY_BANK: BankDetailsInput = { account_holder_name: "", account_number: "", ifsc_code: "", bank_name: "" };
-const EMPTY_PINCODE = { pincode: "", area_name: "", is_active: true, cod_enabled: true, cod_max_order_value_override: null as number | null, standard_delivery_days: 3 };
+const EMPTY_PINCODE = {
+  pincode: "",
+  area_name: "",
+  is_active: true,
+  cod_enabled: true,
+  cod_max_order_value_override: null as number | null,
+  standard_delivery_days: 3,
+};
 
 // Owner-only on the backend (require_owner) throughout — store-wide
-// business/tax/COD/return-policy configuration and payout bank details,
-// not day-to-day fulfillment work.
+// business/tax/COD/return-policy configuration and payout bank
+// details, not day-to-day fulfillment work.
 export default function StoreSettingsPage() {
   const [settings, setSettings] = useState<StoreSettings | null>(null);
-  const [form, setForm] = useState<StoreSettings | null>(null);
+  const [pincodes, setPincodes] = useState<ServiceablePincode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     getStoreSettings()
-      .then((s) => {
-        setSettings(s);
-        setForm(s);
-      })
+      .then(setSettings)
       .catch((err) => setError(errorMessage(err, "Could not load store settings — you may not have permission.")));
+    listServiceablePincodes()
+      .then(setPincodes)
+      .catch(() => {});
   }, []);
 
-  async function handleSave() {
-    if (!form) return;
-    setIsSaving(true);
+  if (error && !settings) return <p className="text-sm text-danger">{error}</p>;
+  if (!settings) return <p className="text-sm text-ink-soft">Loading…</p>;
+
+  return (
+    // No page-level <h1> — the admin topbar already shows "Settings"
+    // for this route (lib/admin/nav.ts's getPageTitle).
+    <div className="flex max-w-3xl flex-col gap-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="Default GST rate" value={`${settings.default_tax_rate_percent}%`} />
+        <StatCard label="Return window" value={`${settings.return_window_days}d`} />
+        <StatCard label="Serviceable pin codes" value={pincodes ? String(pincodes.length) : "…"} />
+        <StatCard label="COD-enabled pin codes" value={pincodes ? String(pincodes.filter((p) => p.cod_enabled).length) : "…"} />
+      </div>
+
+      <BusinessInfoCard settings={settings} onSaved={setSettings} />
+      <PolicyCard settings={settings} onSaved={setSettings} />
+      <CodPolicyCard settings={settings} onSaved={setSettings} />
+      <BankDetailsCard settings={settings} onSaved={setSettings} />
+      <PincodesCard pincodes={pincodes} onChanged={setPincodes} />
+    </div>
+  );
+}
+
+function SettingsCard({
+  title,
+  editing,
+  onEdit,
+  onCancel,
+  onSave,
+  canSave,
+  isSaving,
+  saved,
+  error,
+  children,
+}: {
+  title: string;
+  editing: boolean;
+  onEdit: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+  canSave: boolean;
+  isSaving: boolean;
+  saved: boolean;
+  error: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-line bg-surface p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        {editing ? (
+          <div className="flex items-center gap-2">
+            {saved && !error && <span className="text-xs text-good">Saved.</span>}
+            <button type="button" onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-xs text-ink-soft">
+              Cancel
+            </button>
+            <button type="button" onClick={onSave} disabled={isSaving || !canSave} className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-50">
+              {isSaving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={onEdit} className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-accent hover:text-accent">
+            Edit
+          </button>
+        )}
+      </div>
+      {children}
+      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
+    </div>
+  );
+}
+
+function ViewField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-ink-soft">{label}</span>
+      <span className="text-sm text-ink">{value}</span>
+    </div>
+  );
+}
+
+function EditField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs text-ink-soft">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+const inputClass = "rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink";
+
+function BusinessInfoCard({ settings, onSaved }: { settings: StoreSettings; onSaved: (updated: StoreSettings) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    business_name: settings.business_name,
+    gst_number: settings.gst_number ?? "",
+    home_state: settings.home_state,
+    store_address: settings.store_address ?? "",
+    default_tax_rate_percent: settings.default_tax_rate_percent,
+  });
+
+  function startEdit() {
+    setForm({
+      business_name: settings.business_name,
+      gst_number: settings.gst_number ?? "",
+      home_state: settings.home_state,
+      store_address: settings.store_address ?? "",
+      default_tax_rate_percent: settings.default_tax_rate_percent,
+    });
     setError(null);
     setSaved(false);
+    setEditing(true);
+  }
+
+  async function handleSave() {
+    setBusy(true);
+    setError(null);
     try {
-      const updated = await updateStoreSettings({
+      const payload: StoreSettingsUpdateInput = {
         business_name: form.business_name,
-        gst_number: form.gst_number,
+        gst_number: form.gst_number || null,
         home_state: form.home_state,
-        store_address: form.store_address,
-        cancellation_cutoff_status: form.cancellation_cutoff_status,
-        cod_max_order_value: form.cod_max_order_value,
-        cod_token_advance_enabled: form.cod_token_advance_enabled,
-        cod_token_advance_amount: form.cod_token_advance_amount,
-        reviews_auto_publish: form.reviews_auto_publish,
-        return_window_days: form.return_window_days,
+        store_address: form.store_address || null,
         default_tax_rate_percent: form.default_tax_rate_percent,
-      });
-      setSettings(updated);
-      setForm(updated);
+      };
+      onSaved(await updateStoreSettings(payload));
       setSaved(true);
+      setEditing(false);
     } catch (err) {
-      setError(errorMessage(err, "Could not save store settings."));
+      setError(errorMessage(err, "Could not save business info."));
     } finally {
-      setIsSaving(false);
+      setBusy(false);
     }
   }
 
-  if (error && !settings) return <p className="text-sm text-danger">{error}</p>;
-  if (!form) return <p className="text-sm text-ink-soft">Loading…</p>;
-
   return (
-    <div className="flex max-w-2xl flex-col gap-8">
-      <div className="flex flex-col gap-4">
-        <h1 className="text-lg font-semibold text-ink">Store settings</h1>
-
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Business name
-            <input value={form.business_name} onChange={(e) => setForm({ ...form, business_name: e.target.value })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            GST number
-            <input value={form.gst_number ?? ""} onChange={(e) => setForm({ ...form, gst_number: e.target.value || null })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Home state
-            <input value={form.home_state} onChange={(e) => setForm({ ...form, home_state: e.target.value })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          {/* F19 — the storefront Contact page's address text and the
-              query for its real Google Maps embed both read this. */}
-          <label className="col-span-2 flex flex-col gap-1.5 text-sm text-ink">
-            Store address (shown on the Contact page + its map)
-            <input
-              value={form.store_address ?? ""}
-              onChange={(e) => setForm({ ...form, store_address: e.target.value || null })}
-              placeholder="e.g. 12 Weavers Street, Kovilpatti, Tamil Nadu 628501"
-              className="rounded-md border border-line bg-surface px-3 py-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Default GST rate (%)
-            <input type="number" min={0} step={0.5} value={form.default_tax_rate_percent} onChange={(e) => setForm({ ...form, default_tax_rate_percent: Number(e.target.value) })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Self-service cancellation cutoff status
-            <input value={form.cancellation_cutoff_status} onChange={(e) => setForm({ ...form, cancellation_cutoff_status: e.target.value })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Return window (days)
-            <input type="number" min={0} value={form.return_window_days} onChange={(e) => setForm({ ...form, return_window_days: Number(e.target.value) })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            COD max order value (blank = no cap)
+    <SettingsCard
+      title="Business info"
+      editing={editing}
+      onEdit={startEdit}
+      onCancel={() => setEditing(false)}
+      onSave={handleSave}
+      canSave={Boolean(form.business_name && form.home_state)}
+      isSaving={busy}
+      saved={saved}
+      error={error}
+    >
+      {editing ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <EditField label="Business name">
+            <input value={form.business_name} onChange={(e) => setForm({ ...form, business_name: e.target.value })} className={inputClass} />
+          </EditField>
+          <EditField label="GST number">
+            <input value={form.gst_number} onChange={(e) => setForm({ ...form, gst_number: e.target.value })} className={inputClass} />
+          </EditField>
+          <EditField label="Home state">
+            <input value={form.home_state} onChange={(e) => setForm({ ...form, home_state: e.target.value })} className={inputClass} />
+          </EditField>
+          <EditField label="Default GST rate (%)">
             <input
               type="number"
               min={0}
-              value={form.cod_max_order_value ?? ""}
-              onChange={(e) => setForm({ ...form, cod_max_order_value: e.target.value ? Number(e.target.value) : null })}
-              className="rounded-md border border-line bg-surface px-3 py-2"
+              step={0.5}
+              value={form.default_tax_rate_percent}
+              onChange={(e) => setForm({ ...form, default_tax_rate_percent: Number(e.target.value) })}
+              className={inputClass}
             />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm text-ink">
-            COD token advance amount
-            <input type="number" min={0} value={form.cod_token_advance_amount} onChange={(e) => setForm({ ...form, cod_token_advance_amount: Number(e.target.value) })} className="rounded-md border border-line bg-surface px-3 py-2" />
-          </label>
+          </EditField>
+          <div className="sm:col-span-2">
+            <EditField label="Store address (shown on the Contact page + its map)">
+              <input
+                value={form.store_address}
+                onChange={(e) => setForm({ ...form, store_address: e.target.value })}
+                placeholder="e.g. 12 Weavers Street, Kovilpatti, Tamil Nadu 628501"
+                className={inputClass}
+              />
+            </EditField>
+          </div>
         </div>
-
-        <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={form.cod_token_advance_enabled} onChange={(e) => setForm({ ...form, cod_token_advance_enabled: e.target.checked })} />
-          Require a token advance for COD orders
-        </label>
-        <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={form.reviews_auto_publish} onChange={(e) => setForm({ ...form, reviews_auto_publish: e.target.checked })} />
-          Auto-publish reviews (skip the moderation queue)
-        </label>
-
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={handleSave} disabled={isSaving} className="self-start rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50">
-            {isSaving ? "Saving…" : "Save settings"}
-          </button>
-          {saved && !error && <span className="text-sm text-good">Saved.</span>}
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <ViewField label="Business name" value={settings.business_name} />
+          <ViewField label="GST number" value={settings.gst_number ?? "—"} />
+          <ViewField label="Home state" value={settings.home_state} />
+          <ViewField label="Default GST rate" value={`${settings.default_tax_rate_percent}%`} />
+          <div className="col-span-2 sm:col-span-3">
+            <ViewField label="Store address" value={settings.store_address ?? "—"} />
+          </div>
         </div>
-        {error && <p className="text-sm text-danger">{error}</p>}
-      </div>
-
-      <BankDetailsForm
-        currentMasked={form.bank_details ?? null}
-        onSaved={(updated) => {
-          setSettings(updated);
-          setForm(updated);
-        }}
-      />
-      <PincodesSection />
-    </div>
+      )}
+    </SettingsCard>
   );
 }
 
-function BankDetailsForm({
-  currentMasked,
-  onSaved,
-}: {
-  currentMasked: StoreSettings["bank_details"];
-  onSaved: (updated: StoreSettings) => void;
-}) {
-  const [form, setForm] = useState<BankDetailsInput>(EMPTY_BANK);
-  const [isSaving, setIsSaving] = useState(false);
+function PolicyCard({ settings, onSaved }: { settings: StoreSettings; onSaved: (updated: StoreSettings) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    cancellation_cutoff_status: settings.cancellation_cutoff_status,
+    return_window_days: settings.return_window_days,
+    reviews_auto_publish: settings.reviews_auto_publish,
+  });
 
-  async function handleSave() {
-    setIsSaving(true);
+  function startEdit() {
+    setForm({
+      cancellation_cutoff_status: settings.cancellation_cutoff_status,
+      return_window_days: settings.return_window_days,
+      reviews_auto_publish: settings.reviews_auto_publish,
+    });
     setError(null);
     setSaved(false);
+    setEditing(true);
+  }
+
+  async function handleSave() {
+    setBusy(true);
+    setError(null);
     try {
-      const updated = await updateBankDetails(form);
-      setForm(EMPTY_BANK);
-      onSaved(updated);
+      onSaved(await updateStoreSettings(form));
       setSaved(true);
+      setEditing(false);
     } catch (err) {
-      setError(errorMessage(err, "Could not save bank details."));
+      setError(errorMessage(err, "Could not save these policies."));
     } finally {
-      setIsSaving(false);
+      setBusy(false);
     }
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
-      <h2 className="text-sm font-semibold text-ink">Payout bank details</h2>
-      <p className="text-xs text-ink-soft">
-        {currentMasked
-          ? `Currently on file: ${currentMasked.bank_name} · ${currentMasked.account_number_masked} · ${currentMasked.ifsc_code} — stored encrypted, never shown in full. Fill in the form below to replace it.`
-          : "No bank details on file yet."}
-      </p>
-      <div className="grid grid-cols-2 gap-3">
-        <input value={form.account_holder_name} onChange={(e) => setForm({ ...form, account_holder_name: e.target.value })} placeholder="Account holder name" className="rounded-md border border-line bg-bg px-3 py-2 text-sm" />
-        <input value={form.bank_name} onChange={(e) => setForm({ ...form, bank_name: e.target.value })} placeholder="Bank name" className="rounded-md border border-line bg-bg px-3 py-2 text-sm" />
-        <input value={form.account_number} onChange={(e) => setForm({ ...form, account_number: e.target.value })} placeholder="Account number" className="rounded-md border border-line bg-bg px-3 py-2 text-sm" />
-        <input value={form.ifsc_code} onChange={(e) => setForm({ ...form, ifsc_code: e.target.value.toUpperCase() })} placeholder="IFSC code" className="rounded-md border border-line bg-bg px-3 py-2 text-sm" />
-      </div>
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={isSaving || !form.account_holder_name || !form.account_number || !form.ifsc_code || !form.bank_name}
-          className="self-start rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
-        >
-          {isSaving ? "Saving…" : "Update bank details"}
-        </button>
-        {saved && !error && <span className="text-sm text-good">Saved.</span>}
-      </div>
-      {error && <p className="text-xs text-danger">{error}</p>}
-    </div>
+    <SettingsCard title="Order & review policies" editing={editing} onEdit={startEdit} onCancel={() => setEditing(false)} onSave={handleSave} canSave isSaving={busy} saved={saved} error={error}>
+      {editing ? (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <EditField label="Self-service cancellation cutoff status">
+              <select
+                value={form.cancellation_cutoff_status}
+                onChange={(e) => setForm({ ...form, cancellation_cutoff_status: e.target.value })}
+                className={inputClass}
+              >
+                {CANCELLATION_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </EditField>
+            <EditField label="Return window (days)">
+              <input
+                type="number"
+                min={0}
+                value={form.return_window_days}
+                onChange={(e) => setForm({ ...form, return_window_days: Number(e.target.value) })}
+                className={inputClass}
+              />
+            </EditField>
+          </div>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-bg px-3 py-2">
+            <span className="text-sm text-ink">Auto-publish reviews (skip the moderation queue)</span>
+            <ToggleSwitch checked={form.reviews_auto_publish} onChange={() => setForm({ ...form, reviews_auto_publish: !form.reviews_auto_publish })} label="Auto-publish reviews" />
+          </label>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <ViewField label="Cancellation cutoff status" value={settings.cancellation_cutoff_status} />
+          <ViewField label="Return window" value={`${settings.return_window_days} days`} />
+          <ViewField label="Auto-publish reviews" value={settings.reviews_auto_publish ? "On" : "Off"} />
+        </div>
+      )}
+    </SettingsCard>
   );
 }
 
-function PincodesSection() {
-  const [pincodes, setPincodes] = useState<ServiceablePincode[] | null>(null);
+function CodPolicyCard({ settings, onSaved }: { settings: StoreSettings; onSaved: (updated: StoreSettings) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    cod_max_order_value: settings.cod_max_order_value,
+    cod_token_advance_enabled: settings.cod_token_advance_enabled,
+    cod_token_advance_amount: settings.cod_token_advance_amount,
+  });
+
+  function startEdit() {
+    setForm({
+      cod_max_order_value: settings.cod_max_order_value,
+      cod_token_advance_enabled: settings.cod_token_advance_enabled,
+      cod_token_advance_amount: settings.cod_token_advance_amount,
+    });
+    setError(null);
+    setSaved(false);
+    setEditing(true);
+  }
+
+  async function handleSave() {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await updateStoreSettings(form));
+      setSaved(true);
+      setEditing(false);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the COD policy."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SettingsCard title="Cash on delivery policy" editing={editing} onEdit={startEdit} onCancel={() => setEditing(false)} onSave={handleSave} canSave isSaving={busy} saved={saved} error={error}>
+      {editing ? (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <EditField label="COD max order value (blank = no cap)">
+              <input
+                type="number"
+                min={0}
+                value={form.cod_max_order_value ?? ""}
+                onChange={(e) => setForm({ ...form, cod_max_order_value: e.target.value ? Number(e.target.value) : null })}
+                className={inputClass}
+              />
+            </EditField>
+            <EditField label="Token advance amount">
+              <input
+                type="number"
+                min={0}
+                value={form.cod_token_advance_amount}
+                onChange={(e) => setForm({ ...form, cod_token_advance_amount: Number(e.target.value) })}
+                className={inputClass}
+              />
+            </EditField>
+          </div>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-bg px-3 py-2">
+            <span className="text-sm text-ink">Require a token advance for COD orders</span>
+            <ToggleSwitch
+              checked={form.cod_token_advance_enabled}
+              onChange={() => setForm({ ...form, cod_token_advance_enabled: !form.cod_token_advance_enabled })}
+              label="Require COD token advance"
+            />
+          </label>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <ViewField label="COD max order value" value={settings.cod_max_order_value != null ? INR.format(settings.cod_max_order_value) : "No cap"} />
+          <ViewField label="Token advance required" value={settings.cod_token_advance_enabled ? "Yes" : "No"} />
+          <ViewField label="Token advance amount" value={INR.format(settings.cod_token_advance_amount)} />
+        </div>
+      )}
+    </SettingsCard>
+  );
+}
+
+function BankDetailsCard({ settings, onSaved }: { settings: StoreSettings; onSaved: (updated: StoreSettings) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState<BankDetailsInput>(EMPTY_BANK);
+
+  function startEdit() {
+    setForm(EMPTY_BANK);
+    setError(null);
+    setSaved(false);
+    setEditing(true);
+  }
+
+  async function handleSave() {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await updateBankDetails(form));
+      setForm(EMPTY_BANK);
+      setSaved(true);
+      setEditing(false);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save bank details."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const masked = settings.bank_details;
+
+  return (
+    <SettingsCard
+      title="Payout bank details"
+      editing={editing}
+      onEdit={startEdit}
+      onCancel={() => setEditing(false)}
+      onSave={handleSave}
+      canSave={Boolean(form.account_holder_name && form.account_number && form.ifsc_code && form.bank_name)}
+      isSaving={busy}
+      saved={saved}
+      error={error}
+    >
+      {editing ? (
+        <div className="flex flex-col gap-3">
+          {/* bank_details is write-only from the API — StoreSettingsOut
+              only ever returns a masked account number, so there's
+              nothing real to prefill this form with; it's always blank. */}
+          <p className="text-xs text-ink-soft">Stored encrypted, never shown in full. Filling this in replaces whatever is currently on file.</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <EditField label="Account holder name">
+              <input value={form.account_holder_name} onChange={(e) => setForm({ ...form, account_holder_name: e.target.value })} className={inputClass} />
+            </EditField>
+            <EditField label="Bank name">
+              <input value={form.bank_name} onChange={(e) => setForm({ ...form, bank_name: e.target.value })} className={inputClass} />
+            </EditField>
+            <EditField label="Account number">
+              <input value={form.account_number} onChange={(e) => setForm({ ...form, account_number: e.target.value })} className={inputClass} />
+            </EditField>
+            <EditField label="IFSC code">
+              <input value={form.ifsc_code} onChange={(e) => setForm({ ...form, ifsc_code: e.target.value.toUpperCase() })} className={inputClass} />
+            </EditField>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <ViewField label="Bank" value={masked?.bank_name ?? "—"} />
+          <ViewField label="Account number" value={masked?.account_number_masked ?? "No bank details on file yet"} />
+          <ViewField label="IFSC code" value={masked?.ifsc_code ?? "—"} />
+        </div>
+      )}
+    </SettingsCard>
+  );
+}
+
+function PincodesCard({ pincodes, onChanged }: { pincodes: ServiceablePincode[] | null; onChanged: (pincodes: ServiceablePincode[]) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_PINCODE);
   const [isSaving, setIsSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  async function load() {
-    setPincodes(await listServiceablePincodes());
-  }
-
-  useEffect(() => {
-    listServiceablePincodes()
-      .then(setPincodes)
-      .catch((err) => setError(errorMessage(err)));
-  }, []);
-
   async function handleAdd() {
     setIsSaving(true);
     setError(null);
     try {
-      await createServiceablePincode(form);
+      const created = await createServiceablePincode(form);
+      onChanged([...(pincodes ?? []), created]);
       setForm(EMPTY_PINCODE);
       setIsAdding(false);
-      await load();
     } catch (err) {
       setError(errorMessage(err, "Could not add this pin code — check it isn't already listed."));
     } finally {
@@ -247,8 +516,8 @@ function PincodesSection() {
   async function handleToggle(pin: ServiceablePincode, field: "is_active" | "cod_enabled") {
     setBusyId(pin.id);
     try {
-      await updateServiceablePincode(pin.id, { [field]: !pin[field] });
-      await load();
+      const updated = await updateServiceablePincode(pin.id, { [field]: !pin[field] });
+      onChanged((pincodes ?? []).map((p) => (p.id === updated.id ? updated : p)));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -257,55 +526,86 @@ function PincodesSection() {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <h2 className="text-sm font-semibold text-ink">Serviceable pin codes</h2>
-      {error && <p className="text-sm text-danger">{error}</p>}
+    <div className="rounded-lg border border-line bg-surface p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">Serviceable pin codes</h2>
+        {!isAdding && (
+          <button type="button" onClick={() => setIsAdding(true)} className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-accent hover:text-accent">
+            + Add pin code
+          </button>
+        )}
+      </div>
+
+      {error && <p className="mb-2 text-xs text-danger">{error}</p>}
       {pincodes === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-      {pincodes?.length === 0 && <p className="text-sm text-ink-soft">No pin codes added yet — checkout serviceability will fail for every address until at least one is added.</p>}
+      {pincodes?.length === 0 && !isAdding && (
+        <p className="text-sm text-ink-soft">No pin codes added yet — checkout serviceability will fail for every address until at least one is added.</p>
+      )}
 
-      <ul className="flex flex-col gap-2">
-        {pincodes?.map((pin) => (
-          <li key={pin.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3 text-sm">
-            <div className="flex flex-col gap-0.5">
-              <span className="font-mono text-ink">{pin.pincode}</span>
-              <span className="text-xs text-ink-soft">
-                {pin.area_name ?? "—"} · {pin.standard_delivery_days}-day delivery
-                {pin.cod_max_order_value_override != null ? ` · COD capped at ${INR.format(pin.cod_max_order_value_override)}` : ""}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => handleToggle(pin, "cod_enabled")} disabled={busyId === pin.id} className={`rounded-full px-2.5 py-1 text-xs ${pin.cod_enabled ? "bg-good-soft text-good" : "border border-line text-ink-soft"}`}>
-                {pin.cod_enabled ? "COD on" : "COD off"}
-              </button>
-              <button type="button" onClick={() => handleToggle(pin, "is_active")} disabled={busyId === pin.id} className={`rounded-full px-2.5 py-1 text-xs ${pin.is_active ? "bg-good-soft text-good" : "bg-danger/10 text-danger"}`}>
-                {pin.is_active ? "Serviceable" : "Disabled"}
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {pincodes && pincodes.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {pincodes.map((pin) => (
+            <li key={pin.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-sm">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-mono text-ink">{pin.pincode}</span>
+                <span className="text-xs text-ink-soft">
+                  {pin.area_name ?? "—"} · {pin.standard_delivery_days}-day delivery
+                  {pin.cod_max_order_value_override != null ? ` · COD capped at ${INR.format(pin.cod_max_order_value_override)}` : ""}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggle(pin, "cod_enabled")}
+                  disabled={busyId === pin.id}
+                  className={`rounded-full px-2.5 py-1 text-xs ${pin.cod_enabled ? "bg-good-soft text-good" : "border border-line text-ink-soft"}`}
+                >
+                  {pin.cod_enabled ? "COD on" : "COD off"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggle(pin, "is_active")}
+                  disabled={busyId === pin.id}
+                  className={`rounded-full px-2.5 py-1 text-xs ${pin.is_active ? "bg-good-soft text-good" : "bg-danger/10 text-danger"}`}
+                >
+                  {pin.is_active ? "Serviceable" : "Disabled"}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      {isAdding ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+      {isAdding && (
+        <div className="mt-3 flex flex-col gap-3 rounded-lg border border-line bg-bg p-4">
           <div className="flex gap-2">
-            <input value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })} placeholder="Pin code" maxLength={6} className="w-32 rounded-md border border-line bg-bg px-3 py-2 text-sm font-mono" />
-            <input value={form.area_name ?? ""} onChange={(e) => setForm({ ...form, area_name: e.target.value })} placeholder="Area name (optional)" className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm" />
+            <input value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })} placeholder="Pin code" maxLength={6} className="w-32 rounded-md border border-line bg-surface px-3 py-2 text-sm font-mono" />
+            <input
+              value={form.area_name ?? ""}
+              onChange={(e) => setForm({ ...form, area_name: e.target.value })}
+              placeholder="Area name (optional)"
+              className="flex-1 rounded-md border border-line bg-surface px-3 py-2 text-sm"
+            />
           </div>
           <div className="flex gap-2">
-            <label className="flex flex-1 flex-col gap-1 text-xs text-ink-soft">
-              Standard delivery (days)
-              <input type="number" min={1} value={form.standard_delivery_days} onChange={(e) => setForm({ ...form, standard_delivery_days: Number(e.target.value) })} className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm" />
-            </label>
-            <label className="flex flex-1 flex-col gap-1 text-xs text-ink-soft">
-              COD cap override (optional)
+            <EditField label="Standard delivery (days)">
+              <input
+                type="number"
+                min={1}
+                value={form.standard_delivery_days}
+                onChange={(e) => setForm({ ...form, standard_delivery_days: Number(e.target.value) })}
+                className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink"
+              />
+            </EditField>
+            <EditField label="COD cap override (optional)">
               <input
                 type="number"
                 min={0}
                 value={form.cod_max_order_value_override ?? ""}
                 onChange={(e) => setForm({ ...form, cod_max_order_value_override: e.target.value ? Number(e.target.value) : null })}
-                className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
+                className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink"
               />
-            </label>
+            </EditField>
           </div>
           <label className="flex items-center gap-2 text-sm text-ink">
             <input type="checkbox" checked={form.cod_enabled} onChange={(e) => setForm({ ...form, cod_enabled: e.target.checked })} />
@@ -320,13 +620,7 @@ function PincodesSection() {
             </button>
           </div>
         </div>
-      ) : (
-        <button type="button" onClick={() => setIsAdding(true)} className="self-start rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent">
-          + Add pin code
-        </button>
       )}
     </div>
   );
 }
-
-const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
