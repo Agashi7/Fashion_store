@@ -30,7 +30,14 @@ router = APIRouter(prefix="/cart", tags=["cart"])
 def get_current_cart(
     db: Session = Depends(get_db),
     customer: Customer | None = Depends(get_optional_customer),
-    x_guest_cart_token: str | None = Header(default=None),
+    # `max_length` mirrors `Cart.guest_session_token`'s column width
+    # (models.py). A pentest pass found this header went straight into
+    # a String(64) INSERT unchecked — an over-length value crashed
+    # GET/POST /cart, the store's single most-hit endpoint, with a raw
+    # unauthenticated 500 instead of a clean 422. A real client's own
+    # token is always exactly `_new_guest_token()`'s length, so nothing
+    # legitimate is ever rejected here.
+    x_guest_cart_token: str | None = Header(default=None, max_length=64),
 ) -> Cart:
     return service.get_or_create_cart(db, customer=customer, guest_session_token=x_guest_cart_token)
 

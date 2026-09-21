@@ -64,6 +64,36 @@ def test_login_rate_limit_is_keyed_per_email():
     customer_service._check_and_bump_login_rate_limit("second@example.com")
 
 
+def test_login_rate_limit_resets_on_successful_login(client, db_session):
+    """A follow-up pass found the limiter never cleared on success — a
+    real user logging in 6 times in 10 minutes (several devices, a
+    flaky network retry, ...) would get locked out of their own,
+    correctly-typed password. The budget exists to stop guessing, so a
+    successful login should free it up again."""
+    customer = Customer(
+        name="Regular", email="regular-login@example.com", phone="+919000000499",
+        password_hash=hash_password("realpassword123"), is_guest=False, is_verified=True,
+    )
+    db_session.add(customer)
+    db_session.commit()
+
+    for _ in range(4):
+        resp = client.post(
+            "/api/v1/customers/login",
+            json={"email": "regular-login@example.com", "password": "realpassword123"},
+        )
+        assert resp.status_code == 200
+
+    # A 5th and 6th successful login would have tripped a limiter that
+    # never resets (5 max per window) — both must still succeed.
+    for _ in range(2):
+        resp = client.post(
+            "/api/v1/customers/login",
+            json={"email": "regular-login@example.com", "password": "realpassword123"},
+        )
+        assert resp.status_code == 200
+
+
 # --- HIGH: OTP rate limiting was bypassable via phone-string formatting -----
 
 
@@ -79,6 +109,24 @@ def test_normalize_phone_collapses_format_variants_to_the_same_string():
     assert customer_service.normalize_phone("9000000501") == canonical
     assert customer_service.normalize_phone(" +919000000501") == canonical
     assert customer_service.normalize_phone("+919000000501 ") == canonical
+
+
+def test_normalize_phone_does_not_pass_through_unicode_digits():
+    """A follow-up pentest pass found the first fix's own bug: `\\D`
+    runs in unicode mode, so it left non-ASCII decimal digits (Arabic-
+    Indic, Bengali, ...) untouched — each unicode spelling of the same
+    real number normalized to a *different* string, reopening the exact
+    rate-limit-bypass/identity-fragmentation bug the fix was meant to
+    close. Every non-ASCII-digit input must collapse away rather than
+    survive into the "canonical" phone string."""
+    canonical = "+919000000501"
+    arabic_indic = "٩٠٠٠٠٠٠٥٠١"  # 9000000501
+    bengali = "৯০০০০০০৫০১"  # 9000000501
+    assert customer_service.normalize_phone(arabic_indic) != canonical
+    assert customer_service.normalize_phone(bengali) != canonical
+    assert customer_service.normalize_phone("+91900000050١") != canonical
+    for c in customer_service.normalize_phone(arabic_indic):
+        assert c in "+0123456789"
 
 
 def test_otp_rate_limit_cannot_be_bypassed_by_phone_formatting(db_session):

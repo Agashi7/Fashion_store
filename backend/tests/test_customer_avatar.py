@@ -73,3 +73,42 @@ def test_new_customer_has_no_avatar_by_default(client, db_session):
     resp = client.get("/api/v1/customers/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["avatar_url"] is None
+
+
+# --- A pentest pass found no content-type/size check before reading the ----
+# --- whole upload into memory (DoS-shaped; hardened, not exploited). -------
+
+
+def test_upload_avatar_rejects_non_image_content_type(client, db_session, monkeypatch):
+    customer, token = _customer_with_token(db_session, phone="+919555700004")
+    monkeypatch.setattr(
+        "app.modules.customers.router.upload_image",
+        lambda file_bytes, *, folder: "https://res.cloudinary.com/test/avatar.jpg",
+    )
+    resp = client.post(
+        "/api/v1/customers/me/avatar",
+        files={"file": ("payload.exe", b"MZ-not-an-image", "application/x-msdownload")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+    db_session.refresh(customer)
+    assert customer.avatar_url is None
+
+
+def test_upload_avatar_rejects_oversized_file(client, db_session, monkeypatch):
+    customer, token = _customer_with_token(db_session, phone="+919555700005")
+    monkeypatch.setattr(
+        "app.modules.customers.router.upload_image",
+        lambda file_bytes, *, folder: "https://res.cloudinary.com/test/avatar.jpg",
+    )
+    from app.modules.customers.router import _MAX_AVATAR_SIZE_BYTES
+
+    oversized = b"\x00" * (_MAX_AVATAR_SIZE_BYTES + 1)
+    resp = client.post(
+        "/api/v1/customers/me/avatar",
+        files={"file": ("huge.jpg", oversized, "image/jpeg")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 413
+    db_session.refresh(customer)
+    assert customer.avatar_url is None

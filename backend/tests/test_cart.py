@@ -90,3 +90,18 @@ def test_IDN_2_guest_to_account_merge_combines_quantities_up_to_stock(db_session
     from app.modules.cart.models import Cart
 
     assert db_session.get(Cart, guest_cart.id) is None
+
+
+def test_overlong_guest_cart_token_header_rejected_cleanly_not_a_500(client):
+    """A pentest pass found `X-Guest-Cart-Token` went straight into a
+    `Cart.guest_session_token` String(64) INSERT with no length check —
+    an over-length header crashed GET /cart, the store's single most-hit
+    endpoint, with a raw *unauthenticated* 500 instead of a 422."""
+    resp = client.get("/api/v1/cart", headers={"X-Guest-Cart-Token": "A" * 5000})
+    assert resp.status_code == 422
+
+
+def test_guest_cart_token_at_the_limit_still_works(client):
+    """The 64-char bound must not reject a real client's own token."""
+    resp = client.get("/api/v1/cart", headers={"X-Guest-Cart-Token": "A" * 64})
+    assert resp.status_code == 200

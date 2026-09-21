@@ -39,6 +39,13 @@ from app.tasks.notification_tasks import send_whatsapp_template
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 
+# A pentest pass found the avatar upload had no content-type or size
+# check before reading the whole body into memory — DoS-shaped, not
+# exploited, but worth closing cheaply. 5MB comfortably fits a phone
+# photo; `file.read(n)` reads at most n+1 bytes rather than the whole
+# upload, so an oversized file never gets fully buffered just to reject it.
+_MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024
+
 
 @router.post("/otp/request", status_code=status.HTTP_204_NO_CONTENT)
 def otp_request(payload: OTPRequestIn, db: Session = Depends(get_db)) -> None:
@@ -135,7 +142,11 @@ async def upload_avatar(
     """F17 — same Cloudinary wrapper the product image editor already
     uses (app/core/media.py), scoped to this customer's own folder so
     one shopper's upload can never collide with or overwrite another's."""
-    contents = await file.read()
+    if file.content_type is None or not file.content_type.startswith("image/"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "File must be an image")
+    contents = await file.read(_MAX_AVATAR_SIZE_BYTES + 1)
+    if len(contents) > _MAX_AVATAR_SIZE_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Image must be 5MB or smaller")
     customer.avatar_url = upload_image(contents, folder=f"customers/{customer.id}/avatar")
     db.commit()
     db.refresh(customer)

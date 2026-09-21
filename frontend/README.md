@@ -2845,6 +2845,68 @@ version above:
   after regenerating the OpenAPI schema and API types from the fixed
   server.
 
+## Architecture notes (Phase F43 — Customers module pentest, round 2)
+
+- **A second, deeper adversarial pass on request**, going past the
+  surface F42 covered into the OAuth/token/guest-cart identity
+  plumbing — and, deliberately, into F42's own fix code, on the theory
+  that a security fix deserves the same hostile read as the bug it
+  closes.
+- **HIGH — regression: F42's own phone-normalization fix had a unicode
+  bypass, reopening the HIGH it was meant to close.**
+  `normalize_phone()` stripped non-digits with `\D`, which runs in
+  Python 3's default *unicode* mode and does not match unicode decimal
+  digits — Arabic-Indic `٩٠٠٠٠٠٠٥٠١` and Bengali `৯০০০০০০৫০১` (both
+  "9000000501") each normalized to a different string than the ASCII
+  version, so the OTP rate-limit-bypass/identity-fragmentation bug F42
+  reported as fixed was, for any unicode-digit input, still open.
+  Fixed by matching the explicit ASCII class `[^0-9]` instead of `\D` —
+  every non-ASCII-digit input now collapses to the same non-deliverable
+  value rather than minting its own distinct "phone number". The
+  lesson generalizes: a security fix needs the same live-server,
+  re-run-the-exploit verification as the finding it closes, not just a
+  unit test that only checks the inputs the finding used.
+- **MEDIUM — unauthenticated 500 on `GET`/`POST /cart` via an
+  over-length `X-Guest-Cart-Token` header.** The guest-cart identity
+  header went straight into a `Cart.guest_session_token` `String(64)`
+  INSERT with no length check — a 5,000-byte header crashed the app's
+  single most-hit endpoint, no auth required, with a raw
+  `StringDataRightTruncation` 500. Fixed with `max_length=64` on the
+  FastAPI `Header(...)` parameter itself, so a real client's own token
+  (always exactly `_new_guest_token()`'s length) is never affected and
+  an over-length one now gets a clean 422 before the service layer
+  even runs.
+- **LOW — the F42 login rate limiter never reset on success.** A real
+  shopper logging in 6 times in 10 minutes (a few devices, a flaky
+  retry) would hit the same 429 meant for a guesser. Fixed by clearing
+  the Redis key on a successful login — the budget exists to stop
+  guessing, not to lock out someone who kept typing their own password
+  correctly.
+- **INFO, hardened**: `OTPVerifyIn.phone` had no `max_length` (unlike
+  `OTPRequestIn.phone`) — harmless today since it only ever reaches a
+  `SELECT`, but inconsistent for no reason; matched to the same bound.
+  `POST /customers/me/avatar` (flagged in F42, not fixed then) now
+  rejects a non-`image/*` content type and reads at most 5MB via
+  `file.read(n)` rather than buffering an unbounded upload before
+  checking it.
+- **Verified live, no bug found**: a logged-in attacker who supplies a
+  victim's `guest_session_token` at login does absorb that victim's
+  unclaimed guest cart — confirmed by design, not a vulnerability,
+  since the token is a 32-byte random bearer secret (same trust model
+  as a session cookie) and only exploitable with a separate leak.
+  Google Sign-In's server-stored, single-use signup token and its
+  email-mismatch 409 on phone-claim held up under the same hostile
+  read.
+- **Fixed, tested, and re-verified live.** 6 new regression tests
+  across `tests/test_customers_security.py`, `tests/test_cart.py`, and
+  `tests/test_customer_avatar.py`, plus every exploit re-run by hand
+  against a freshly-restarted server — including confirming the
+  unicode-digit inputs no longer interfere with the real ASCII
+  number's own rate-limit budget. 409 backend tests (403 + 6 new),
+  `tsc --noEmit`, `eslint`, and a clean production build all pass
+  after regenerating the OpenAPI schema and API types from the fixed
+  server.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3806,3 +3868,25 @@ version above:
       (`tests/test_customers_security.py`) plus every original exploit
       re-run by hand against the fixed server. 403 backend tests,
       `tsc --noEmit`, `eslint`, and a clean production build all pass.
+- [x] **F43 — Customers module pentest, round 2**: a deeper pass, going
+      past F42 into the OAuth/token/guest-cart plumbing and — on
+      purpose — into F42's own fix code. Found that fix had a real
+      regression: `normalize_phone()`'s `\D` regex runs in unicode
+      mode, so unicode decimal digits (Arabic-Indic, Bengali) sailed
+      through untouched, silently reopening the exact HIGH rate-limit-
+      bypass F42 reported closed. Fixed with an explicit `[^0-9]`
+      class. Also found: an unauthenticated raw 500 on `GET`/
+      `POST /cart` via an over-length `X-Guest-Cart-Token` header
+      (MEDIUM, fixed with `max_length=64` on the header param — the
+      store's single most-hit endpoint was one crafted header away
+      from crashing for anyone); F42's own login rate limiter never
+      reset on success, so a real user logging in from a few devices
+      could get locked out of their own correct password (LOW, fixed
+      by clearing the Redis key on success); and two INFO items from
+      F42 (`OTPVerifyIn.phone`'s missing bound, the avatar upload's
+      missing content-type/size check) hardened while in the area.
+      Guest-cart takeover by a leaked token and the Google Sign-In flow
+      were both attacked and held up — no bug. 6 new regression tests
+      plus every exploit re-run by hand against a freshly-restarted
+      server. 409 backend tests, `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.

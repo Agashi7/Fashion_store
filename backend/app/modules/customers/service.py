@@ -33,7 +33,7 @@ _GOOGLE_SIGNUP_PREFIX = "google_signup:"
 _GOOGLE_SIGNUP_TTL_SECONDS = 600  # 10 minutes to type in a phone number
 _LOGIN_RATE_PREFIX = "login_rate:"
 
-_PHONE_NON_DIGITS_RE = re.compile(r"\D")
+_PHONE_NON_ASCII_DIGITS_RE = re.compile(r"[^0-9]")
 
 
 def normalize_phone(phone: str) -> str:
@@ -50,8 +50,18 @@ def normalize_phone(phone: str) -> str:
     "a verified OTP claims your guest order history" design this module
     documents elsewhere (IDN-1/IDN-3). Called at every entry point that
     receives a raw phone string before it touches Redis or the DB.
+
+    A follow-up pass then found the first fix's own bug: `\\D` runs in
+    Python 3's default unicode mode, so it does NOT strip unicode decimal
+    digits (Arabic-Indic ٩٠٠٠٠٠٠٥٠١, Bengali ৯০০০০০০৫০১, ...) — each
+    unicode spelling of the same number normalized to a *different*
+    string, reopening the exact rate-limit-bypass/identity-fragmentation
+    bug this function exists to close. Matching `[^0-9]` (an explicit
+    ASCII class, not unicode-aware `\\D`) instead means every non-ASCII-
+    digit input collapses to the same non-deliverable value rather than
+    silently minting its own distinct "phone number".
     """
-    digits = _PHONE_NON_DIGITS_RE.sub("", phone)
+    digits = _PHONE_NON_ASCII_DIGITS_RE.sub("", phone)
     if len(digits) == 10:
         digits = "91" + digits
     return f"+{digits}"
@@ -194,6 +204,10 @@ def authenticate_email_password(db: Session, *, email: str, password: str) -> Cu
     customer = db.execute(select(Customer).where(Customer.email == email)).scalar_one_or_none()
     if customer is None or not customer.password_hash or not verify_password(password, customer.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+    # A successful login clears the budget — the limit exists to stop
+    # guessing, not to lock out a real user who logs in from several
+    # devices/sessions within the same window.
+    get_redis().delete(f"{_LOGIN_RATE_PREFIX}{email.lower()}")
     return customer
 
 

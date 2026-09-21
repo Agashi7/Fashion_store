@@ -2775,7 +2775,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -2829,7 +2830,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -2902,7 +2904,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -2973,7 +2976,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -3027,7 +3031,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -3089,7 +3094,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -3144,7 +3150,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -3199,7 +3206,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -3444,7 +3452,8 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 64
                                 },
                                 {
                                     "type": "null"
@@ -10375,10 +10384,13 @@
                 "properties": {
                     "phone": {
                         "type": "string",
+                        "maxLength": 20,
+                        "minLength": 10,
                         "title": "Phone"
                     },
                     "otp": {
                         "type": "string",
+                        "maxLength": 20,
                         "title": "Otp"
                     },
                     "guest_session_token": {

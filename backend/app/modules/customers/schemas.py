@@ -8,8 +8,13 @@ class OTPRequestIn(BaseModel):
 
 
 class OTPVerifyIn(BaseModel):
-    phone: str
-    otp: str
+    # Same bound as OTPRequestIn.phone — the two used to be inconsistent
+    # (this one was an unconstrained `str`), which was harmless today
+    # only because this value never reaches an INSERT, but there's no
+    # reason for the two request/verify halves of the same flow to
+    # accept different input shapes.
+    phone: str = Field(..., min_length=10, max_length=20)
+    otp: str = Field(..., max_length=20)
     guest_session_token: str | None = None  # merges that guest cart into the account cart (IDN-2)
 
 
