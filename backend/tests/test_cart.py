@@ -105,3 +105,69 @@ def test_guest_cart_token_at_the_limit_still_works(client):
     """The 64-char bound must not reject a real client's own token."""
     resp = client.get("/api/v1/cart", headers={"X-Guest-Cart-Token": "A" * 64})
     assert resp.status_code == 200
+
+
+# --- MEDIUM: PATCH bypassed the stock cap POST enforces ----------------------
+
+
+def test_update_item_quantity_caps_at_available_stock(db_session):
+    """The exploit as actually run: POST /cart/items with quantity=999999
+    against a stock-1 variant correctly stored 1 — then PATCH quantity=99999
+    on that same line stored 99999 outright, no cap at all. Must now cap
+    the same way `add_item` does."""
+    product = _make_product(db_session, slug="saree-patch-cap")
+    variant = product.variants[0]  # stock_qty=5
+    cart = cart_service.get_or_create_cart(db_session, customer=None, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+    item_id = cart.items[0].id
+
+    cart = cart_service.update_item_quantity(db_session, cart, item_id, 99999)
+    detail = cart_service.get_cart_detail(db_session, cart)
+    assert detail.items[0].quantity == 5  # capped at stock, not 99999
+
+
+def test_update_item_quantity_rejects_out_of_int4_range_at_the_api(client, db_session):
+    """`cart_items.quantity` is a Postgres int4; `quantity=2**31` used to
+    bypass Pydantic (no upper bound) and hit `NumericValueOutOfRange` as
+    a raw, unauthenticated 500."""
+    product = _make_product(db_session, slug="saree-overflow")
+    variant = product.variants[0]
+    resp = client.post("/api/v1/cart/items", json={"variant_id": variant.id, "quantity": 1})
+    cart = resp.json()
+    item_id = cart["items"][0]["id"]
+    headers = {"X-Guest-Cart-Token": cart["guest_session_token"]}
+
+    resp = client.patch(f"/api/v1/cart/items/{item_id}", json={"quantity": 2**31}, headers=headers)
+    assert resp.status_code == 422
+
+
+# --- MEDIUM: an over-length coupon code crashed with a raw 500 --------------
+
+
+def test_overlong_coupon_code_rejected_cleanly_not_a_500(client):
+    """`carts.coupon_code` is String(50); a 5000-char code used to bypass
+    Pydantic (no `max_length`) and crash `POST /cart/coupon` with a raw
+    500 on the write, before validation even ran."""
+    resp = client.post("/api/v1/cart/coupon", json={"code": "A" * 5000})
+    assert resp.status_code == 422
+
+
+# --- Deactivated variant now surfaces a warning instead of staying silent ---
+
+
+def test_deactivated_variant_surfaces_a_cart_warning(db_session):
+    """A variant staff deactivated after it was added to the cart used to
+    show no warning at all (the old check only looked at
+    `quantity > stock_qty`), so it looked like a perfectly normal line
+    right up until checkout rejected it outright."""
+    product = _make_product(db_session, slug="saree-deactivated")
+    variant = product.variants[0]
+    cart = cart_service.get_or_create_cart(db_session, customer=None, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+
+    variant.is_active = False
+    db_session.commit()
+
+    detail = cart_service.get_cart_detail(db_session, cart)
+    assert detail.items[0].stock_warning == "No longer available"
+    assert detail.has_stock_warnings is True

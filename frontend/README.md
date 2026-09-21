@@ -2907,6 +2907,77 @@ version above:
   after regenerating the OpenAPI schema and API types from the fixed
   server.
 
+## Architecture notes (Phase F44 — Cart module pentest)
+
+- **A third module pentested with the same methodology**, on request:
+  read `app/modules/cart/{models,schemas,service,router,checkout}.py`
+  adversarially, then attacked the live API with real HTTP requests —
+  chaining findings into real cart state, checking whether they reach
+  an order, not just noting "bad input is accepted."
+- **MEDIUM — `PATCH /cart/items/{id}` bypassed the stock cap
+  `POST /cart/items` enforces.** `add_item` caps at
+  `min(quantity, max(stock_qty, 1))`; `update_item_quantity` just
+  wrote `quantity` straight through. Proven live: `POST` with
+  `quantity=999999` against a stock-1 variant correctly stored 1, then
+  `PATCH quantity=99999` on that same line stored 99999 outright — the
+  exact same asymmetry-between-sibling-routes pattern the products
+  (F41) and customers (F42) pentests each found once. The checkout
+  quote's stock gate meant this never reached a real order, but the
+  cart itself held a quantity the app calls impossible. Fixed by
+  applying the identical cap in `update_item_quantity`.
+- **MEDIUM — unauthenticated 500 via integer overflow on the same
+  route.** `UpdateItemIn.quantity` had `ge=1` and no upper bound;
+  `cart_items.quantity` is a Postgres `Integer` (int4).
+  `PATCH {"quantity": 2147483648}` → `NumericValueOutOfRange` → a raw,
+  no-auth-required 500. Fixed with `le=999` on both `AddItemIn` and
+  `UpdateItemIn` — far beyond any real single-line purchase, and a
+  quantity that large would already 422 as a stock-cap violation
+  either way now.
+- **MEDIUM — unauthenticated 500 via an over-length coupon code.**
+  `ApplyCouponIn.code` had no `max_length`; `carts.coupon_code` is
+  `String(50)`. `POST /cart/coupon` with a 5,000-char code crashed
+  with `StringDataRightTruncation` — `apply_coupon` writes the code
+  and commits *before* validating it, so the crash lands on the write.
+  Fixed with `max_length=50` mirroring the column.
+- **LOW, verified but not fixed — a guest cart's coupon preview skips
+  the per-customer usage limit.** `validate_coupon`'s per-user check is
+  gated behind `if customer_id is not None:`, so an anonymous cart
+  shows a coupon the same shopper already exhausted as freely
+  reusable. Traced end-to-end: this can't be closed at cart/coupon-
+  apply time because a guest isn't identified by phone until order
+  placement — but `place_order` resolves the real customer from
+  `guest_phone` *before* calling `get_cart_detail`/`redeem_coupon`
+  again, under a `FOR UPDATE` lock, so the discount that actually
+  reaches payment is always correctly gated. The bug is a misleading
+  preview number, not a money-losing one; left as a documented
+  limitation of the guest-identity design rather than patched.
+- **INFO, hardened while in the area — a variant deactivated after
+  being added to the cart showed no warning at all.** `_item_out`'s
+  `stock_warning` only ever compared `quantity` to `stock_qty`, so a
+  variant with plenty of stock left but `is_active=False` (a staff
+  pull) looked like a perfectly normal line until checkout/order
+  placement rejected it outright with no advance notice. Fixed by
+  surfacing `"No longer available"` the same way an out-of-stock line
+  already does — also means the checkout quote's stock-warning gate
+  now correctly blocks it earlier than order placement's own check.
+- **INFO, verified as intended, not a bug**: a sold-out variant can
+  still be added at quantity 1 (`add_item`'s cap floor is
+  `max(stock_qty, 1)`) — surfaced as a warning and blocked at
+  checkout, matching the same "show it, don't silently refuse it"
+  pattern the rest of the cart uses for stock problems.
+- **Verified live, no bug found**: cross-cart item IDOR (an attacker's
+  guest token gets a clean 404 on both `PATCH` and `DELETE` of another
+  cart's item id), the checkout quote's stock/coupon gates, order
+  placement's row-locked stock deduction and coupon redemption, and
+  the DB pool recovering cleanly after every induced 500.
+- **Fixed, tested, and re-verified live.** 4 new regression tests in
+  `tests/test_cart.py`, plus every exploit re-run by hand against a
+  freshly-restarted server, including the deactivated-variant warning
+  end-to-end (add while active, deactivate, re-fetch the same cart).
+  413 backend tests (409 + 4 new), `tsc --noEmit`, `eslint`, and a
+  clean production build all pass after regenerating the OpenAPI
+  schema and API types from the fixed server.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3890,3 +3961,30 @@ version above:
       plus every exploit re-run by hand against a freshly-restarted
       server. 409 backend tests, `tsc --noEmit`, `eslint`, and a clean
       production build all pass.
+- [x] **F44 — Cart module pentest**: same adversarial pass, a third
+      module. 3 MEDIUM findings fixed: `PATCH /cart/items/{id}`
+      bypassed the stock cap `POST /cart/items` enforces (the same
+      asymmetric-sibling-routes pattern found once each in F41 and
+      F42 — proved live with `POST quantity=999999` correctly capping
+      at stock 1, then `PATCH quantity=99999` on the same line writing
+      99999 straight through; fixed by capping `update_item_quantity`
+      the same way `add_item` does); an unauthenticated raw 500 via
+      integer overflow on that same route (`cart_items.quantity` is a
+      Postgres int4, `UpdateItemIn.quantity` had no upper bound; fixed
+      with `le=999` on both quantity fields); and an unauthenticated
+      raw 500 via a 5000-char coupon code against `carts.coupon_code`'s
+      `String(50)` (fixed with `max_length=50`). One LOW verified end-
+      to-end and left as a documented design limitation rather than
+      patched: a guest cart's coupon preview skips the per-customer
+      usage-limit check (no phone identity yet), but `place_order`
+      re-resolves the real customer and re-validates under a row lock
+      before payment, so the gap is a misleading preview number, never
+      a money-losing one. One INFO hardened while in the area: a
+      variant deactivated after being cart-added showed no warning at
+      all; now surfaces `"No longer available"` the same way an
+      out-of-stock line does. Cross-cart item IDOR, the checkout
+      quote's gates, and order placement's locked stock/coupon
+      re-validation were all attacked and held up — no bug. 4 new
+      regression tests plus every exploit re-run by hand against a
+      freshly-restarted server. 413 backend tests, `tsc --noEmit`,
+      `eslint`, and a clean production build all pass.

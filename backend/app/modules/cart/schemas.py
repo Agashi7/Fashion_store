@@ -3,15 +3,26 @@ from pydantic import BaseModel, Field
 
 class AddItemIn(BaseModel):
     variant_id: str
-    quantity: int = Field(default=1, ge=1)
+    # `le` — a pentest pass found `UpdateItemIn.quantity` had no upper
+    # bound at all and overflowed `cart_items.quantity` (a Postgres
+    # int4) into a raw 500; `AddItemIn` was never exploitable the same
+    # way (`add_item` already caps to stock before the value reaches
+    # the DB) but gets the same bound for consistency between the two
+    # "how many of this" inputs. 999 is far beyond any real single-line
+    # purchase.
+    quantity: int = Field(default=1, ge=1, le=999)
 
 
 class UpdateItemIn(BaseModel):
-    quantity: int = Field(..., ge=1)
+    quantity: int = Field(..., ge=1, le=999)
 
 
 class ApplyCouponIn(BaseModel):
-    code: str
+    # `max_length` mirrors `carts.coupon_code`'s column width
+    # (models.py) — without it, a 5000-char code bypassed Pydantic and
+    # crashed `POST /cart/coupon` with a raw 500 at the DB's own length
+    # constraint instead of a clean 422.
+    code: str = Field(..., max_length=50)
 
 
 class CartItemOut(BaseModel):

@@ -84,7 +84,15 @@ def update_item_quantity(db: Session, cart: Cart, item_id: str, quantity: int) -
     item = db.get(CartItem, item_id)
     if item is None or item.cart_id != cart.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cart item not found")
-    item.quantity = quantity
+    # A pentest pass found this route wrote `quantity` straight through
+    # with no cap, unlike `add_item`'s `min(quantity, max(stock_qty, 1))`
+    # — `POST /cart/items` correctly capped a 999999 request at the
+    # variant's real stock, but a follow-up `PATCH` on that same line
+    # then set it to whatever was asked, cart-side-of-checkout blocked
+    # but still a cart record the app itself calls impossible. Same cap
+    # here closes the asymmetry.
+    variant = db.get(ProductVariant, item.variant_id)
+    item.quantity = min(quantity, max(variant.stock_qty, 1)) if variant is not None else quantity
     cart.updated_at = utcnow()
     db.commit()
     db.refresh(cart)
@@ -153,7 +161,14 @@ def _primary_image_url(product: Product) -> str | None:
 def _item_out(item: CartItem, variant: ProductVariant, product: Product) -> CartItemOut:
     in_stock_qty = max(variant.stock_qty, 0)
     warning = None
-    if item.quantity > in_stock_qty:
+    # A pentest pass found a variant a staff member deactivated after it
+    # was added stayed silent in the cart — `stock_warning` only ever
+    # looked at `quantity > stock_qty`, so a deactivated variant with
+    # plenty of stock left showed no warning at all until checkout
+    # rejected it outright with no advance notice.
+    if not variant.is_active:
+        warning = "No longer available"
+    elif item.quantity > in_stock_qty:
         warning = (
             f"Only {in_stock_qty} left in stock"
             if in_stock_qty > 0
