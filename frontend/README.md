@@ -2653,6 +2653,55 @@ version above:
   `tsc --noEmit`, `eslint` (zero warnings), and a clean production
   build all pass.
 
+## Architecture notes (Phase F40 — Final polish sweep)
+
+- **A sweep, not a redesign**: every admin page (18 routes) and every
+  storefront page, at 1400px and 390px, checked for horizontal
+  overflow, console errors, images that failed to load, and text
+  clipped by its own box — then the screenshots actually looked at.
+  Overflow and console errors came back clean everywhere, first pass.
+- **One real bug, found the same way twice.** Every image in the app
+  already had a graceful "no image" state — but only for a *missing*
+  URL. A URL that was present and failed to load fell through to the
+  raw `<img>`, so the card rendered the browser's broken-image glyph
+  with its alt text spilling out beside it. On the admin Catalog that
+  meant one row showing a broken icon and a clipped "F25" where every
+  other row showed a tidy dash; on the PLP, four product cards looking
+  broken among twenty tidy "No image yet" panels.
+- **It isn't a seed-data artifact.** The sandbox can't reach the
+  external hosts the seed rows point at, which is what surfaced it —
+  but the same thing happens in production whenever a Cloudinary asset
+  is deleted, a CSV import carries a typo'd URL, or a banner points at
+  an external host that goes away. The failure mode is "shop looks
+  broken", not "photo missing".
+- **Fixed with one shared client component**,
+  `components/ImageWithFallback.tsx`: a `next/image` that renders a
+  real fallback when the URL is absent *or* fails, so both cases look
+  identical to a shopper. Failure is tracked by URL rather than as a
+  boolean, so a changed `src` retries — these render inside lists,
+  where React reuses a component instance as rows paginate or re-sort.
+  Applied to `Thumb` (admin Orders/Catalog/Reviews), `ProductCard`
+  (PLP + home grid), the home hero panels and deal-of-the-month, and
+  the Contact and Login promo banners. Where a panel already sits on a
+  gradient or a solid fill with text over it, that fill *is* the
+  fallback, so no placeholder node is passed.
+- **The admin banner preview got the same treatment inline**, since it
+  deliberately uses a plain `<img>` (arbitrary staff-entered CDN hosts,
+  not `next/image`'s allowlist). It matters most there: a staff member
+  pastes the URL by hand, and the preview exists precisely to show them
+  what shoppers will get — "No image yet" tells them the URL doesn't
+  resolve, where a broken glyph looks like the preview is broken.
+- **One finding deliberately not "fixed"**: the PLP's "Minimum price"/
+  "Maximum price" labels report as clipped, because they're `sr-only` —
+  visually-hidden accessibility labels are *supposed* to be clipped to
+  a 1px box, and they're correctly giving the two number inputs their
+  accessible names. A false positive in the detector, left alone.
+- **Verified** by re-running the whole sweep after the change: zero
+  broken images, zero overflow, zero console errors across all 23
+  pages at both widths, with the screenshots re-checked by eye. 369
+  backend tests, `tsc --noEmit`, `eslint` (zero warnings) and a clean
+  production build all pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3555,3 +3604,21 @@ version above:
       restoring the old cache logic and watching it fail. 369 backend
       tests, `tsc --noEmit`, `eslint`, and a clean production build all
       pass.
+- [x] **F40 — Final polish sweep**: swept every admin and storefront
+      page at 1400px and 390px for overflow, console errors, broken
+      images and clipped text. Overflow and console errors were clean
+      everywhere. Found one real bug: images degraded gracefully only
+      when the URL was *absent* — a URL that was present and failed to
+      load rendered the browser's broken-image glyph with alt text
+      spilling beside it (a tidy dash became a broken icon on admin
+      Catalog; four PLP cards looked broken among twenty tidy ones).
+      Not a seed-data artifact: the same happens when a Cloudinary
+      asset is deleted or a CSV import carries a typo'd URL. Fixed with
+      a shared `ImageWithFallback` client component (failure tracked by
+      URL so a changed `src` retries) applied across admin thumbnails,
+      product cards, the home hero and deal panels, and the Contact and
+      Login banners, plus the same handling inline on the admin banner
+      preview's deliberate plain `<img>`. Re-swept to confirm: zero
+      broken images, zero overflow, zero console errors on all 23 pages
+      at both widths. 369 backend tests, `tsc --noEmit`, `eslint`, and
+      a clean production build all pass.

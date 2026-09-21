@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { ImageWithFallback } from "@/components/ImageWithFallback";
 import Link from "next/link";
 import { ContactForm } from "@/components/shop/ContactForm";
 import { StoreMapEmbed } from "@/components/shop/StoreMapEmbed";
@@ -64,7 +64,9 @@ export default async function ContactPage() {
           href={promoBanner.link_url ?? "/products"}
           className="group relative flex min-h-[220px] items-center overflow-hidden rounded-lg bg-ink"
         >
-          <Image
+          {/* Falls back to the panel's own dark fill, which the
+              overlaid title and CTA already read against (F40). */}
+          <ImageWithFallback
             src={promoBanner.image_url}
             alt=""
             fill

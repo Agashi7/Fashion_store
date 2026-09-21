@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { ImageWithFallback } from "@/components/ImageWithFallback";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Countdown } from "@/components/shop/Countdown";
@@ -154,15 +154,15 @@ function HeroPanelCard({ panel, tint, className = "" }: { panel: HeroPanel; tint
       href={panel.href}
       className={`group relative h-[27.5rem] overflow-hidden rounded-xl bg-gradient-to-br ${tint} ${className}`}
     >
-      {panel.imageUrl && (
-        <Image
-          src={panel.imageUrl}
-          alt={panel.caption}
-          fill
-          sizes="(min-width: 640px) 30vw, 100vw"
-          className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
-      )}
+      {/* No fallback node: the panel's own gradient tint is the
+          fallback, for a missing URL and now a dead one alike (F40). */}
+      <ImageWithFallback
+        src={panel.imageUrl}
+        alt={panel.caption}
+        fill
+        sizes="(min-width: 640px) 30vw, 100vw"
+        className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+      />
       <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent p-4 text-[11px] tracking-wide text-white">
         {panel.caption}
       </span>
@@ -219,15 +219,13 @@ function DealOfTheMonth({ product, blurb }: { product: ProductListItem; blurb: s
           </Link>
         </div>
         <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-gradient-to-br from-[#6E1B1B] to-accent">
-          {product.primary_image_url && (
-            <Image
-              src={product.primary_image_url}
-              alt={product.name}
-              fill
-              sizes="(min-width: 640px) 50vw, 100vw"
-              className="object-cover"
-            />
-          )}
+          <ImageWithFallback
+            src={product.primary_image_url}
+            alt={product.name}
+            fill
+            sizes="(min-width: 640px) 50vw, 100vw"
+            className="object-cover"
+          />
           <span className="absolute left-4 top-4 rounded-full bg-danger px-3 py-1.5 text-xs font-bold text-white">
             {Math.round(product.max_discount_percent)}% OFF
           </span>

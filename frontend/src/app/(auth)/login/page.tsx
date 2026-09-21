@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { ImageWithFallback } from "@/components/ImageWithFallback";
 import Link from "next/link";
 import { Suspense } from "react";
 import { listActiveBanners } from "@/lib/api/banners";
@@ -53,16 +53,16 @@ export default async function LoginPage() {
       </div>
 
       <div className="relative hidden flex-1 bg-ink lg:block">
-        {photo && (
-          <Image
-            src={photo.imageUrl}
-            alt=""
-            fill
-            sizes="50vw"
-            className="object-cover"
-            priority
-          />
-        )}
+        {/* Falls back to the panel's own dark fill, which the
+            overlaid headline already reads against (F40). */}
+        <ImageWithFallback
+          src={photo?.imageUrl}
+          alt=""
+          fill
+          sizes="50vw"
+          className="object-cover"
+          priority
+        />
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 p-10">
           <p className="font-serif text-3xl font-semibold leading-tight text-white">

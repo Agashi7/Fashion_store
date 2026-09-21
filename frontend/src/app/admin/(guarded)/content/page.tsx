@@ -140,14 +140,22 @@ export default function ContentBannersPage() {
 }
 
 function BannerPreview({ title, imageUrl }: { title: string; imageUrl: string }) {
+  // A staff member pastes a URL here by hand, so a typo'd or dead one is
+  // the expected case, not the exotic one — and this preview exists
+  // precisely to show them what shoppers will get. Falling back to the
+  // same "No image yet" panel tells them the URL doesn't resolve (F40);
+  // a broken-image glyph looks like the preview itself is broken.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(imageUrl) && failedSrc !== imageUrl;
+
   return (
     <div className="relative h-56 w-full overflow-hidden rounded-xl bg-line">
-      {imageUrl ? (
+      {showImage ? (
         // Arbitrary staff-entered URLs (any Cloudinary/CDN host), same
         // reason the original Banners page used a plain <img> here too
         // rather than next/image's configured-remote-hosts allowlist.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={imageUrl} alt="" className="h-full w-full object-cover" />
+        <img src={imageUrl} alt="" onError={() => setFailedSrc(imageUrl)} className="h-full w-full object-cover" />
       ) : (
         <div className="flex h-full items-center justify-center text-sm text-ink-soft">No image yet</div>
       )}
