@@ -2,6 +2,9 @@
 so router/dependency wiring across cart+customers+settings is exercised.
 """
 from app.core.security import TokenAudience, TokenType, create_token
+from app.modules.coupons import service as coupons_service
+from app.modules.coupons.models import DiscountType
+from app.modules.coupons.schemas import CouponCreateIn
 from app.modules.customers.models import Customer
 from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
@@ -128,3 +131,91 @@ def _first_variant_id(db_session):
     from app.modules.products.models import ProductVariant
 
     return db_session.query(ProductVariant).first().id
+
+
+# --- LOW (F44): a guest's checkout quote now honors the same per-customer --
+# --- coupon limit `redeem_coupon` enforces at payment, given their phone ---
+
+
+def test_guest_checkout_quote_honors_per_user_coupon_limit_when_phone_given(client, db_session):
+    """A pentest pass found a guest cart's coupon preview always skipped
+    the per-customer usage-limit check (no phone identity yet) — a
+    shopper who'd already used up a one-per-customer coupon still saw
+    it as freely reusable in their cart. Passing the phone they're
+    about to check out with (same field PlaceOrderIn already takes)
+    lets the same check run here too."""
+    product = _seed_product(db_session, price=1000, stock=10)
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+
+    coupon = coupons_service.create_coupon(
+        db_session,
+        CouponCreateIn(code="ONEPERCUSTOMER", discount_type=DiscountType.PERCENT, value=10, per_user_limit=1),
+    )
+    # An existing customer, identified only by phone (never authenticated
+    # in this test — this is the guest-checkout path), who already
+    # redeemed this coupon on some earlier order.
+    existing = Customer(phone="+919777700001", is_guest=True, is_verified=False)
+    db_session.add(existing)
+    db_session.commit()
+    from app.modules.coupons.models import CouponRedemption
+
+    db_session.add(CouponRedemption(coupon_id=coupon.id, customer_id=existing.id, order_id=None))
+    db_session.commit()
+
+    resp = client.post("/api/v1/cart/items", json={"variant_id": product.variants[0].id, "quantity": 1})
+    guest_token = resp.json()["guest_session_token"]
+    headers = {"X-Guest-Cart-Token": guest_token}
+    client.post("/api/v1/cart/coupon", json={"code": "ONEPERCUSTOMER"}, headers=headers)
+
+    # Without a phone: the old (and still valid, for a genuinely unknown
+    # guest) behavior — no way to know, so the discount shows.
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={"address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"}},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["coupon_discount"] == 100.0
+
+    # With the phone that's already used the coupon: the quote must now
+    # show the discount as gone, exactly like an authenticated repeat
+    # customer would see.
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={
+            "address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"},
+            "guest_phone": "+919777700001",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    quote = resp.json()
+    assert quote["coupon_discount"] == 0.0
+    assert quote["coupon_invalid_reason"] == "You have already used this coupon"
+
+
+def test_guest_checkout_quote_with_a_never_before_seen_phone_still_shows_the_discount(client, db_session):
+    """A phone with no existing Customer row has no redemption history by
+    definition — the lookup must not accidentally treat 'unknown phone'
+    as 'blocked'."""
+    product = _seed_product(db_session, price=1000, stock=10)
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+    coupons_service.create_coupon(
+        db_session,
+        CouponCreateIn(code="BRANDNEW", discount_type=DiscountType.PERCENT, value=10, per_user_limit=1),
+    )
+
+    resp = client.post("/api/v1/cart/items", json={"variant_id": product.variants[0].id, "quantity": 1})
+    headers = {"X-Guest-Cart-Token": resp.json()["guest_session_token"]}
+    client.post("/api/v1/cart/coupon", json={"code": "BRANDNEW"}, headers=headers)
+
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={
+            "address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"},
+            "guest_phone": "+919777799999",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["coupon_discount"] == 100.0

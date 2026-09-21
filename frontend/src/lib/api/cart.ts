@@ -54,10 +54,15 @@ export async function validateStock(): Promise<StockValidation> {
   return data;
 }
 
-export async function getCheckoutQuote(input: { addressId?: string; address?: InlineAddress }): Promise<CheckoutQuote> {
+export async function getCheckoutQuote(input: {
+  addressId?: string;
+  address?: InlineAddress;
+  guestPhone?: string;
+}): Promise<CheckoutQuote> {
   const { data } = await customerApi.post<CheckoutQuote>("/cart/checkout/quote", {
     address_id: input.addressId,
     address: input.address,
+    guest_phone: input.guestPhone,
   });
   return data;
 }

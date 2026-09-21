@@ -46,7 +46,7 @@ def compute_checkout_quote(
     if not serviceability.serviceable:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, serviceability.message or "This pincode is not serviceable")
 
-    cart_detail = get_cart_detail(db, cart, customer_id=customer_id)
+    cart_detail = get_cart_detail(db, cart, customer_id=customer_id, guest_phone=payload.guest_phone)
     if not cart_detail.items:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cart is empty")
     if cart_detail.has_stock_warnings:

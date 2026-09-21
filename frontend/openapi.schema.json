@@ -8353,6 +8353,18 @@
                                 "type": "null"
                             }
                         ]
+                    },
+                    "guest_phone": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 20
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Guest Phone"
                     }
                 },
                 "type": "object",

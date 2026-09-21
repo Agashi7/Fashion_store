@@ -100,9 +100,13 @@ export default function CheckoutPage() {
     setIsQuoting(true);
     setQuoteError(null);
     try {
+      // Passing the phone a guest has typed so far lets the quote's coupon
+      // discount honor the same per-account usage limit place_order
+      // enforces — otherwise a guest could see a discount here that
+      // payment goes on to reject as already used.
       const result = target
-        ? await cartApi.getCheckoutQuote({ addressId: target.addressId })
-        : await cartApi.getCheckoutQuote({ address });
+        ? await cartApi.getCheckoutQuote({ addressId: target.addressId, guestPhone: loggedIn ? undefined : guestPhone })
+        : await cartApi.getCheckoutQuote({ address, guestPhone: loggedIn ? undefined : guestPhone });
       setQuote(result);
       if (!result.cod_eligible && deliveryMethod === "cod") setDeliveryMethod("prepaid");
     } catch (err) {

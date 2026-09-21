@@ -171,3 +171,64 @@ def test_deactivated_variant_surfaces_a_cart_warning(db_session):
     detail = cart_service.get_cart_detail(db_session, cart)
     assert detail.items[0].stock_warning == "No longer available"
     assert detail.has_stock_warnings is True
+
+
+# --- INFO: a sold-out variant could still be added at quantity 1 -----------
+
+
+def test_add_item_rejects_a_genuinely_sold_out_variant(client, db_session):
+    """The old cap floor was `max(stock_qty, 1)`, so a variant with zero
+    stock still landed in the cart at quantity 1 — cosmetic (checkout
+    already blocked it) but there's no legitimate reason to let a
+    shopper add something the store has none of."""
+    product = _make_product(db_session, slug="saree-sold-out")
+    variant = product.variants[0]
+    variant.stock_qty = 0
+    db_session.commit()
+
+    resp = client.post("/api/v1/cart/items", json={"variant_id": variant.id, "quantity": 1})
+    assert resp.status_code == 400
+    assert "out of stock" in resp.json()["detail"].lower()
+
+
+def test_add_item_to_an_existing_out_of_stock_line_is_a_safe_no_op(db_session):
+    """An *existing* line that later goes out of stock is left alone by a
+    further `add_item` call — it's not adding anything new, and the
+    quantity is never grown past what's really available (0)."""
+    product = _make_product(db_session, slug="saree-sold-out-2")
+    variant = product.variants[0]
+    cart = cart_service.get_or_create_cart(db_session, customer=None, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=2)
+
+    variant.stock_qty = 0
+    db_session.commit()
+
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=3)
+    detail = cart_service.get_cart_detail(db_session, cart)
+    assert detail.items[0].quantity == 2  # unchanged, never below what it already had
+
+
+# --- update_item_quantity must never shrink below the current quantity -----
+# --- just because stock has since dropped (a corollary of the F44 cap) ----
+
+
+def test_update_item_quantity_never_shrinks_below_current_when_out_of_stock(db_session):
+    """A PATCH re-submitting the line's own current quantity (or any
+    value at/above it) on a line that's since gone out of stock must not
+    silently reduce it — only an explicit lower value should shrink it."""
+    product = _make_product(db_session, slug="saree-patch-no-shrink")
+    variant = product.variants[0]
+    cart = cart_service.get_or_create_cart(db_session, customer=None, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=3)
+    item_id = cart.items[0].id
+
+    variant.stock_qty = 0
+    db_session.commit()
+
+    # Re-submitting the same quantity must be a no-op, not a silent drop to 1.
+    cart = cart_service.update_item_quantity(db_session, cart, item_id, 3)
+    assert cart_service.get_cart_detail(db_session, cart).items[0].quantity == 3
+
+    # An explicit lower value is still honored.
+    cart = cart_service.update_item_quantity(db_session, cart, item_id, 2)
+    assert cart_service.get_cart_detail(db_session, cart).items[0].quantity == 2

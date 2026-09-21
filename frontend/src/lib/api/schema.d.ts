@@ -2565,6 +2565,8 @@ export interface components {
             /** Address Id */
             address_id?: string | null;
             address?: components["schemas"]["InlineAddressIn"] | null;
+            /** Guest Phone */
+            guest_phone?: string | null;
         };
         /** CheckoutQuoteOut */
         CheckoutQuoteOut: {

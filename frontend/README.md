@@ -2978,6 +2978,62 @@ version above:
   clean production build all pass after regenerating the OpenAPI
   schema and API types from the fixed server.
 
+## Architecture notes (Phase F45 — Closing the cart pentest's LOW/INFO)
+
+- **The two findings F44 left as "documented, not fixed."** F44
+  reasoned the LOW coupon gap was money-safe (payment re-validates
+  under a lock) and the INFO sold-out-addable-at-qty-1 was intended
+  UX, but on request both got a real fix rather than staying notes.
+- **LOW — a guest's checkout quote now honors the per-customer coupon
+  limit, given their phone.** `validate_coupon`'s per-user check needs
+  a real `customer_id`, and a guest cart has none until the checkout
+  step collects a phone for guest delivery — the same
+  `guest_phone` field `PlaceOrderIn` already takes. `CheckoutQuoteIn`
+  now accepts the same optional field; a new `_resolve_coupon_identity`
+  helper does a **read-only** lookup (never creates a `Customer` row)
+  and, if a real account already exists for that phone, uses its id
+  for the coupon check — a phone nobody's seen before has no
+  redemption history by definition, so it correctly falls through to
+  today's "can't tell, don't block" behavior. Wired through the
+  frontend's existing `guestPhone` checkout-page state into both
+  `getCheckoutQuote()` call sites, so the discount preview a guest
+  sees right before "Place Order" now matches what payment will
+  actually honor, instead of possibly promising a discount that's
+  already spent.
+- **INFO — a genuinely sold-out variant can no longer be added to the
+  cart.** `add_item`'s old cap floor was unconditionally
+  `max(stock_qty, 1)`, landing a 0-stock variant in the cart at
+  quantity 1 regardless. There was no real reason for that —
+  `OutOfStockBehavior.NOTIFY_ME` is this app's actual answer to "tell
+  me when it's back," not a phantom cart line — so a brand-new line
+  for a 0-stock variant is now rejected outright with a 400. An
+  *existing* line that goes out of stock after the fact is untouched
+  by a further `add_item` call (nothing new is being added, and the
+  quantity is never grown past what's really available), matching the
+  invariant `add_item`'s existing-item branch already had.
+- **A real correctness bug found while making that INFO fix.**
+  F44's own `update_item_quantity` fix capped at `max(stock_qty, 1)`
+  — copied from `add_item`'s *new-item* branch, but `update_item_
+  quantity` always modifies an *existing* line. That floor-of-1 meant
+  a PATCH re-submitting a line's own current quantity (or any value at
+  or above it) on a line that had since gone out of stock silently
+  shrank it to 1, even when the shopper never asked for a reduction.
+  Fixed to mirror `add_item`'s existing-item invariant instead —
+  `max(stock_qty, item.quantity)` — so only an explicit lower value
+  ever shrinks a line.
+- **Fixed, tested, and re-verified live.** 5 new regression tests
+  across `tests/test_cart.py` and `tests/test_checkout.py` (including
+  one proving an unknown phone still shows the discount, and one
+  proving the quantity-preservation fix specifically), plus every
+  fix re-verified by hand against a freshly-restarted server — the
+  coupon quote flipping from a real discount to `"You have already
+  used this coupon"` the moment the already-redeemed phone is passed,
+  and a live `POST /cart/items` against a zeroed-stock variant now
+  returning a clean 400. 418 backend tests (413 + 5 new),
+  `tsc --noEmit`, `eslint`, and a clean production build all pass
+  after regenerating the OpenAPI schema and API types from the fixed
+  server.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3987,4 +4043,25 @@ version above:
       re-validation were all attacked and held up — no bug. 4 new
       regression tests plus every exploit re-run by hand against a
       freshly-restarted server. 413 backend tests, `tsc --noEmit`,
+      `eslint`, and a clean production build all pass.
+- [x] **F45 — Fix the cart pentest's LOW/INFO**: F44 had left two
+      findings as documented-but-not-fixed; both got a real fix on
+      request. The LOW (a guest's coupon preview skipping the per-
+      customer usage limit) is now closed by threading the same
+      `guest_phone` field `PlaceOrderIn` already takes into
+      `CheckoutQuoteIn` — a read-only phone lookup (never creates an
+      account) lets the per-user check run before payment when a
+      matching customer already exists, wired through the frontend's
+      existing checkout-page `guestPhone` state. The INFO (a sold-out
+      variant addable at quantity 1) is now closed by rejecting a
+      brand-new cart line for a 0-stock variant outright with a 400,
+      leaving an already-in-cart line that later goes out of stock
+      untouched. Fixing that surfaced a real bug in F44's own
+      `update_item_quantity` fix: its `max(stock_qty, 1)` floor
+      (copied from `add_item`'s *new*-item branch) silently shrank an
+      out-of-stock line to 1 on any PATCH at or above its current
+      quantity, even a same-value re-submit — fixed to mirror
+      `add_item`'s own never-shrink-below-current invariant instead.
+      5 new regression tests plus every fix re-verified live against a
+      freshly-restarted server. 418 backend tests, `tsc --noEmit`,
       `eslint`, and a clean production build all pass.

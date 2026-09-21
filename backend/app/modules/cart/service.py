@@ -18,6 +18,7 @@ from app.modules.cart.schemas import CartItemOut, CartOut
 from app.modules.coupons import service as coupons_service
 from app.modules.coupons.service import ScopedCartLine
 from app.modules.customers.models import Customer
+from app.modules.customers.service import normalize_phone
 from app.modules.products.models import Product, ProductVariant
 from app.tasks.notification_tasks import send_whatsapp_template
 
@@ -70,7 +71,19 @@ def add_item(db: Session, cart: Cart, *, variant_id: str, quantity: int) -> Cart
     if existing is not None:
         existing.quantity = min(existing.quantity + quantity, max(variant.stock_qty, existing.quantity))
     else:
-        db.add(CartItem(cart_id=cart.id, variant_id=variant_id, quantity=min(quantity, max(variant.stock_qty, 1))))
+        if variant.stock_qty <= 0:
+            # A pentest pass found a genuinely sold-out variant could
+            # still be added at quantity 1 (the old cap floor was
+            # unconditionally max(stock_qty, 1)). There's no legitimate
+            # reason to let a shopper add something the store has zero
+            # of — `OutOfStockBehavior.NOTIFY_ME` is this app's actual
+            # answer to "tell me when it's back," not a phantom cart
+            # line. An *existing* line (the `if` branch above) is left
+            # alone if it later goes out of stock — that's not adding
+            # anything new, and the shopper's own quantity is never
+            # grown past what's really available.
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "This item is currently out of stock")
+        db.add(CartItem(cart_id=cart.id, variant_id=variant_id, quantity=min(quantity, variant.stock_qty)))
     # Adding/removing a CartItem child row never issues an UPDATE against
     # this cart row, so `onupdate` alone wouldn't move `updated_at` — set
     # it explicitly (WP21's abandoned-cart scan reads it as "last activity").
@@ -84,15 +97,16 @@ def update_item_quantity(db: Session, cart: Cart, item_id: str, quantity: int) -
     item = db.get(CartItem, item_id)
     if item is None or item.cart_id != cart.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cart item not found")
-    # A pentest pass found this route wrote `quantity` straight through
-    # with no cap, unlike `add_item`'s `min(quantity, max(stock_qty, 1))`
-    # — `POST /cart/items` correctly capped a 999999 request at the
-    # variant's real stock, but a follow-up `PATCH` on that same line
-    # then set it to whatever was asked, cart-side-of-checkout blocked
-    # but still a cart record the app itself calls impossible. Same cap
-    # here closes the asymmetry.
+    # Capped at real stock, same as `add_item`'s existing-item branch —
+    # but never shrunk below the quantity the line already had. An
+    # earlier fix here used `max(stock_qty, 1)`, which floored an
+    # out-of-stock line at 1 regardless of what the shopper already had:
+    # re-submitting an unrelated PATCH (or even the exact same value)
+    # on a line that had since gone out of stock would silently shrink
+    # it. `max(stock_qty, item.quantity)` mirrors `add_item`'s own
+    # never-below-current invariant instead.
     variant = db.get(ProductVariant, item.variant_id)
-    item.quantity = min(quantity, max(variant.stock_qty, 1)) if variant is not None else quantity
+    item.quantity = min(quantity, max(variant.stock_qty, item.quantity)) if variant is not None else quantity
     cart.updated_at = utcnow()
     db.commit()
     db.refresh(cart)
@@ -191,7 +205,25 @@ def _item_out(item: CartItem, variant: ProductVariant, product: Product) -> Cart
     )
 
 
-def get_cart_detail(db: Session, cart: Cart, *, customer_id: str | None = None) -> CartOut:
+def _resolve_coupon_identity(db: Session, *, customer_id: str | None, guest_phone: str | None) -> str | None:
+    """The identity `validate_coupon`'s per-user check runs against. An
+    authenticated `customer_id` is used as-is. A guest who's supplied
+    their checkout phone gets looked up — read-only, this never creates
+    a `Customer` row — so the same per-user limit `redeem_coupon`
+    enforces at payment also applies to their pre-payment quote (a
+    pentest pass found it silently didn't). A phone with no existing
+    row has, by definition, no redemption history, so `None` correctly
+    falls through to today's "can't tell, don't block" behavior."""
+    if customer_id is not None or not guest_phone:
+        return customer_id
+    phone = normalize_phone(guest_phone)
+    existing = db.execute(select(Customer).where(Customer.phone == phone)).scalar_one_or_none()
+    return existing.id if existing is not None else None
+
+
+def get_cart_detail(
+    db: Session, cart: Cart, *, customer_id: str | None = None, guest_phone: str | None = None
+) -> CartOut:
     items_out: list[CartItemOut] = []
     scoped_lines: list[ScopedCartLine] = []
     for item in cart.items:
@@ -213,10 +245,11 @@ def get_cart_detail(db: Session, cart: Cart, *, customer_id: str | None = None) 
     coupon_discount = 0.0
     coupon_invalid_reason = None
     if cart.coupon_code:
+        coupon_identity = _resolve_coupon_identity(db, customer_id=customer_id, guest_phone=guest_phone)
         result = coupons_service.validate_coupon(
             db,
             code=cart.coupon_code,
-            customer_id=customer_id,
+            customer_id=coupon_identity,
             cart_lines=scoped_lines,
             subtotal=Decimal(str(subtotal)),
         )

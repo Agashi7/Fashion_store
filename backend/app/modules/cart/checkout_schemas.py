@@ -15,6 +15,15 @@ class InlineAddressIn(BaseModel):
 class CheckoutQuoteIn(BaseModel):
     address_id: str | None = None
     address: InlineAddressIn | None = None
+    # Optional, same field PlaceOrderIn already takes for guest checkout.
+    # A pentest pass (F44) found a guest's coupon preview always skipped
+    # the per-customer usage-limit check — real money was never at risk
+    # (place_order re-validates under a lock before payment), but the
+    # quote a guest sees right before "Place Order" could promise a
+    # discount they'd already used up. Passing the phone they're about
+    # to check out with lets that same check run here too — read-only,
+    # never creates an account.
+    guest_phone: str | None = Field(default=None, max_length=20)
 
 
 class CheckoutQuoteOut(BaseModel):
