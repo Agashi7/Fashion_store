@@ -2772,6 +2772,79 @@ version above:
   build all pass after regenerating the OpenAPI schema and API types
   from the fixed server.
 
+## Architecture notes (Phase F42 — Customers module pentest)
+
+- **Same adversarial pass, one module over.** Read
+  `app/modules/customers/{models,schemas,service,router}.py` for
+  exploitable gaps, then attacked the live API with real curl/Python
+  requests, chaining each into a real outcome rather than noting "bad
+  input is accepted" in the abstract — the standard set by the products
+  pentest (F41). Per the user's instruction, fixed at minimum every
+  CRITICAL/HIGH finding; the two HIGH findings here got fixed, and the
+  MEDIUM ones (same well-understood class already fixed once in F41)
+  were rolled in too since they're the same quick, low-risk pattern.
+- **HIGH — no throttle at all on `POST /customers/login`.** The OTP
+  login path has a documented rate limit (3 requests/10min plus 5
+  wrong-guess attempts per code); the password path had none —
+  proved live with 15 wrong passwords in a row against a real account,
+  all cleanly rejected, then the correct password still logging in on
+  the 16th try. Fixed with the same Redis INCR/EXPIRE shape already
+  used for OTP, keyed per email: 5 attempts per 10 minutes, then a 429.
+- **HIGH — the OTP anti-spam limiter was keyed on the raw phone
+  string, not the real number.** `+919000000501` correctly hit its
+  3-per-10-min cap on the 4th request — but `919000000501` (no `+`),
+  `9000000501` (no country code), and even `+919000000501` with a
+  stray leading/trailing space each got their own independent budget,
+  proven live by exhausting one spelling's limit and then sailing
+  through on three others for the byte-for-byte same real WhatsApp
+  recipient. Beyond the spam/cost-abuse angle, it silently defeats this
+  module's own documented design (IDN-1/IDN-3: "a verified OTP claims
+  your guest order history") whenever the two flows spell a shopper's
+  number differently. Fixed with a `normalize_phone()` helper
+  (canonicalizes to the `+91XXXXXXXXXX` E.164 form every other
+  `Customer.phone` in this codebase already assumes) called at every
+  service-layer entry point that receives a raw phone string —
+  `request_otp`, `verify_otp`, `register_email_password`,
+  `complete_google_signup`, `get_or_create_guest_customer` — so the
+  fix holds for the checkout/manual-order paths too, not just the ones
+  this module's own router exposes.
+- **MEDIUM — three more overlong-field-crashes-with-a-raw-500
+  findings**, the identical bug class fixed in F41: `EmailRegisterIn`
+  had no `max_length` on `name`/`phone`, and `AddressIn`/
+  `AddressUpdateIn` had none on `label`/`line1`/`line2`/`landmark`/
+  `city`/`state` — each bypassed Pydantic and hit the DB's own column
+  width as an unhandled `DataError`. Fixed by adding `max_length`
+  mirroring `models.py`'s column widths, same as F41.
+- **MEDIUM — `PATCH /customers/me` had no duplicate-email check.**
+  Setting your own email to one already registered to another customer
+  hit the unique-constraint `IntegrityError` and crashed with a raw 500
+  instead of a clean 409. Fixed by moving the route's logic into a new
+  `service.update_profile()` that checks for an existing owner of the
+  new email first.
+- **MEDIUM — `GET /customers/admin?limit=-1` crashed instead of
+  422ing**, again the F41 missing-`ge=1` bug — but worse here: the
+  products list endpoint silently mis-sliced on a negative limit,
+  while this one hits Postgres's own `LIMIT -1` directly and crashes
+  with a raw 500. Fixed with `ge=1` on the query param.
+- **Verified clean, not fixed (no bug found)**: address-book IDOR
+  (an attacker's token gets a clean 404 on another customer's address
+  ID), and cross-audience token isolation (a staff token 401s on
+  customer-only routes and vice versa) — both proved live, not assumed.
+- **LOW/INFO, flagged but not fixed**: `POST /customers/register`'s
+  409 on an existing email/phone is a (common, low-severity) account-
+  enumeration oracle; `POST /customers/me/avatar` reads an upload fully
+  into memory with no content-type/size check before forwarding to
+  Cloudinary — DoS-shaped, so not exploited, noted as a hardening item.
+- **Fixed, tested, and re-verified live.** 14 new regression tests in
+  `tests/test_customers_security.py` (service-level checks plus full
+  HTTP-level exploit reproductions), then every original exploit —
+  including the phone-formatting bypass, retested with three format
+  variants each exhausting the same shared budget — re-run by hand
+  against a freshly-restarted server. 403 backend tests (389 + 14 new),
+  `tsc --noEmit`, `eslint`, and a clean production build all pass
+  after regenerating the OpenAPI schema and API types from the fixed
+  server.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3708,4 +3781,28 @@ version above:
       INFO note. 20 new regression tests
       (`tests/test_products_security.py`) plus every original exploit
       re-run by hand against the fixed server. 389 backend tests,
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+- [x] **F42 — Customers module pentest**: same adversarial pass, one
+      module over. 2 HIGH findings fixed: no throttle at all on
+      `POST /customers/login` (proved via 15 wrong passwords in a row,
+      no lockout — fixed with a 5-per-10-min Redis limit, same shape as
+      OTP's), and the OTP anti-spam limiter keyed on the raw phone
+      string rather than the real number (`+919000000501`,
+      `919000000501`, `9000000501` and a whitespace-padded variant each
+      got an independent rate-limit budget for the same real WhatsApp
+      recipient — fixed with a `normalize_phone()` helper applied at
+      every service-layer entry point, closing both the spam vector and
+      a customer-identity-fragmentation bug). 3 MEDIUM overlong-field-
+      crashes-to-500 findings (register's name/phone, the address
+      book's `line1`/`city`/`state`/etc.) fixed the same way as F41.
+      1 more MEDIUM: `PATCH /me` had no duplicate-email check and
+      crashed with a raw 500 on a unique-constraint violation instead
+      of a 409 — fixed with a proper existing-owner check. 1 more
+      MEDIUM: `limit=-1` on the admin customer list, same missing
+      `ge=1` bug as F41 but crashing via Postgres's own `LIMIT -1`
+      instead of silently mis-slicing. Address-book IDOR and
+      cross-audience token isolation were tested and found already
+      solid. 14 new regression tests
+      (`tests/test_customers_security.py`) plus every original exploit
+      re-run by hand against the fixed server. 403 backend tests,
       `tsc --noEmit`, `eslint`, and a clean production build all pass.

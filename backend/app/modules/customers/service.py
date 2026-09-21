@@ -7,6 +7,7 @@ IDN-3).
 """
 import hashlib
 import json
+import re
 import secrets
 from datetime import timedelta
 
@@ -30,6 +31,30 @@ _OTP_RATE_PREFIX = "otp_rate:"
 _MAX_VERIFY_ATTEMPTS = 5
 _GOOGLE_SIGNUP_PREFIX = "google_signup:"
 _GOOGLE_SIGNUP_TTL_SECONDS = 600  # 10 minutes to type in a phone number
+_LOGIN_RATE_PREFIX = "login_rate:"
+
+_PHONE_NON_DIGITS_RE = re.compile(r"\D")
+
+
+def normalize_phone(phone: str) -> str:
+    """Canonicalizes to E.164 (+91XXXXXXXXXX) — the format every other
+    `Customer.phone` in this codebase already assumes (WhatsApp
+    notification calls, the marketing/wishlist test fixtures, ...).
+
+    A pentest pass proved that without this, "+919000000501",
+    "919000000501", "9000000501", and even "+919000000501" with a stray
+    leading/trailing space — all the same real WhatsApp recipient — were
+    treated as unrelated strings: separate OTP rate-limit budgets for the
+    same number (a spam vector against a third party's real phone), and
+    separate Customer rows for the same real person, defeating the
+    "a verified OTP claims your guest order history" design this module
+    documents elsewhere (IDN-1/IDN-3). Called at every entry point that
+    receives a raw phone string before it touches Redis or the DB.
+    """
+    digits = _PHONE_NON_DIGITS_RE.sub("", phone)
+    if len(digits) == 10:
+        digits = "91" + digits
+    return f"+{digits}"
 
 
 def _hash_otp(otp: str, phone: str) -> str:
@@ -57,6 +82,7 @@ def request_otp(db: Session, *, phone: str) -> str:
     """Generates and stores an OTP, returns the plaintext OTP for the caller
     to hand to the WhatsApp/SMS send task (never returned in the API
     response body)."""
+    phone = normalize_phone(phone)
     _check_and_bump_rate_limit(phone)
 
     otp = f"{secrets.randbelow(10 ** settings.OTP_LENGTH):0{settings.OTP_LENGTH}d}"
@@ -92,6 +118,7 @@ def get_or_create_guest_customer(db: Session, *, phone: str, name: str | None = 
     applied when the customer has none yet: staff keying in a phone order
     usually know the caller's name, but it must never silently overwrite
     a name an existing customer already set for themselves."""
+    phone = normalize_phone(phone)
     customer = _get_or_create_customer(db, phone=phone, mark_verified=False)
     if name and not customer.name:
         customer.name = name
@@ -101,6 +128,7 @@ def get_or_create_guest_customer(db: Session, *, phone: str, name: str | None = 
 
 
 def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
+    phone = normalize_phone(phone)
     stmt = (
         select(OTPVerification)
         .where(OTPVerification.phone == phone, OTPVerification.consumed.is_(False))
@@ -123,6 +151,7 @@ def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
 
 
 def register_email_password(db: Session, *, name: str, email: str, phone: str, password: str) -> Customer:
+    phone = normalize_phone(phone)
     existing = db.execute(
         select(Customer).where((Customer.email == email) | (Customer.phone == phone))
     ).scalar_one_or_none()
@@ -142,10 +171,48 @@ def register_email_password(db: Session, *, name: str, email: str, phone: str, p
     return customer
 
 
+def _check_and_bump_login_rate_limit(email: str) -> None:
+    """Max LOGIN_MAX_ATTEMPTS_PER_WINDOW attempts per email per
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS, enforced atomically in Redis — same
+    shape as `_check_and_bump_rate_limit` for OTP requests. A pentest
+    pass found this path had no throttle at all: 15 wrong passwords in a
+    row against a real account, all cleanly rejected with no lockout."""
+    r = get_redis()
+    key = f"{_LOGIN_RATE_PREFIX}{email.lower()}"
+    count = r.incr(key)
+    if count == 1:
+        r.expire(key, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS)
+    if count > settings.LOGIN_MAX_ATTEMPTS_PER_WINDOW:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many login attempts. Please try again later.",
+        )
+
+
 def authenticate_email_password(db: Session, *, email: str, password: str) -> Customer:
+    _check_and_bump_login_rate_limit(email)
     customer = db.execute(select(Customer).where(Customer.email == email)).scalar_one_or_none()
     if customer is None or not customer.password_hash or not verify_password(password, customer.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+    return customer
+
+
+def update_profile(db: Session, customer: Customer, data: dict) -> Customer:
+    """A pentest pass found `PATCH /me` wrote straight through to
+    `db.commit()` with no duplicate-email check — setting your own email
+    to one already registered to another customer hit the unique
+    constraint and crashed with a raw 500 instead of a clean 409."""
+    new_email = data.get("email")
+    if new_email and new_email != customer.email:
+        existing = db.execute(
+            select(Customer).where(Customer.email == new_email, Customer.id != customer.id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+    for field, value in data.items():
+        setattr(customer, field, value)
+    db.commit()
+    db.refresh(customer)
     return customer
 
 
@@ -214,6 +281,7 @@ def complete_google_signup(db: Session, *, signup_token: str, phone: str) -> Cus
     r.delete(key)
     data = json.loads(raw)
     email, name = data["email"], data.get("name")
+    phone = normalize_phone(phone)
 
     # A guest row may already exist for this phone (checkout, WhatsApp
     # signup) — claim it, same principle as `_get_or_create_customer` for

@@ -63,6 +63,14 @@ class Settings(BaseSettings):
     OTP_MAX_PER_PHONE_PER_WINDOW: int = 3
     OTP_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
 
+    # --- Email/password login throttling ---
+    # A pentest pass found POST /customers/login had no throttle at all
+    # (unlike the OTP path's 3-per-10-min + 5-attempts-per-code limits) —
+    # unlimited password guesses against any known email. Same window
+    # shape as OTP's own rate limit, applied per-email.
+    LOGIN_MAX_ATTEMPTS_PER_WINDOW: int = 5
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
+
     # --- CORS ---
     CORS_ORIGINS: list[AnyHttpUrl] = []
 

@@ -123,12 +123,7 @@ def update_profile(
     customer: Customer = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ) -> Customer:
-    data = payload.model_dump(exclude_unset=True)
-    for field, value in data.items():
-        setattr(customer, field, value)
-    db.commit()
-    db.refresh(customer)
-    return customer
+    return service.update_profile(db, customer, payload.model_dump(exclude_unset=True))
 
 
 @router.post("/me/avatar", response_model=CustomerOut)
@@ -224,7 +219,11 @@ def _list_item_out(row: dict) -> CustomerAdminListItemOut:
 def admin_list_customers(
     db: Session = Depends(get_db),
     search: str | None = Query(default=None, description="Matches name, phone, or email"),
-    limit: int = Query(default=25, le=100),
+    # `ge=1` — without it, `limit=-1` passed validation and hit
+    # Postgres's own `LIMIT -1` as a raw, unhandled 500 (a real pentest
+    # finding; the same missing floor already fixed on the products
+    # module's list endpoints).
+    limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> CustomerAdminListOut:
     rows, total = service.list_customers_admin(db, search=search, limit=limit, offset=offset)

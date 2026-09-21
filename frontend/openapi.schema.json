@@ -1403,6 +1403,7 @@
                         "schema": {
                             "type": "integer",
                             "maximum": 100,
+                            "minimum": 1,
                             "default": 25,
                             "title": "Limit"
                         }
@@ -6711,17 +6712,20 @@
                 "properties": {
                     "label": {
                         "type": "string",
+                        "maxLength": 50,
                         "title": "Label",
                         "default": "Home"
                     },
                     "line1": {
                         "type": "string",
+                        "maxLength": 300,
                         "title": "Line1"
                     },
                     "line2": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -6732,7 +6736,8 @@
                     "landmark": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -6742,10 +6747,12 @@
                     },
                     "city": {
                         "type": "string",
+                        "maxLength": 100,
                         "title": "City"
                     },
                     "state": {
                         "type": "string",
+                        "maxLength": 100,
                         "title": "State"
                     },
                     "pincode": {
@@ -6841,7 +6848,8 @@
                     "label": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 50
                             },
                             {
                                 "type": "null"
@@ -6852,7 +6860,8 @@
                     "line1": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -6863,7 +6872,8 @@
                     "line2": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -6874,7 +6884,8 @@
                     "landmark": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -6885,7 +6896,8 @@
                     "city": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -6896,7 +6908,8 @@
                     "state": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -9846,6 +9859,7 @@
                 "properties": {
                     "name": {
                         "type": "string",
+                        "maxLength": 200,
                         "title": "Name"
                     },
                     "email": {
@@ -9855,6 +9869,8 @@
                     },
                     "phone": {
                         "type": "string",
+                        "maxLength": 20,
+                        "minLength": 10,
                         "title": "Phone"
                     },
                     "password": {

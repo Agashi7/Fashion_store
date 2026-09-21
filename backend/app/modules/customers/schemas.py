@@ -20,9 +20,13 @@ class EmailLoginIn(BaseModel):
 
 
 class EmailRegisterIn(BaseModel):
-    name: str
+    # `max_length` mirrors the customers table's column widths — without
+    # it, an over-length value bypasses Pydantic and hits the DB's own
+    # length constraint, surfacing as a raw 500 instead of a clean 422
+    # (a real pentest finding).
+    name: str = Field(..., max_length=200)
     email: EmailStr
-    phone: str
+    phone: str = Field(..., min_length=10, max_length=20)
     password: str = Field(..., min_length=8)
 
 
@@ -98,23 +102,27 @@ class MarketingConsentIn(BaseModel):
 
 
 class AddressIn(BaseModel):
-    label: str = "Home"
-    line1: str
-    line2: str | None = None
-    landmark: str | None = None
-    city: str
-    state: str
+    # `max_length` mirrors the addresses table's column widths (models.py)
+    # — without it, an over-length value bypasses Pydantic and crashes
+    # with a raw 500 at the DB's own length constraint instead of a clean
+    # 422 (a real pentest finding).
+    label: str = Field("Home", max_length=50)
+    line1: str = Field(..., max_length=300)
+    line2: str | None = Field(None, max_length=300)
+    landmark: str | None = Field(None, max_length=200)
+    city: str = Field(..., max_length=100)
+    state: str = Field(..., max_length=100)
     pincode: str = Field(..., min_length=6, max_length=6)
     is_default: bool = False
 
 
 class AddressUpdateIn(BaseModel):
-    label: str | None = None
-    line1: str | None = None
-    line2: str | None = None
-    landmark: str | None = None
-    city: str | None = None
-    state: str | None = None
+    label: str | None = Field(None, max_length=50)
+    line1: str | None = Field(None, max_length=300)
+    line2: str | None = Field(None, max_length=300)
+    landmark: str | None = Field(None, max_length=200)
+    city: str | None = Field(None, max_length=100)
+    state: str | None = Field(None, max_length=100)
     pincode: str | None = Field(default=None, min_length=6, max_length=6)
     is_default: bool | None = None
 
