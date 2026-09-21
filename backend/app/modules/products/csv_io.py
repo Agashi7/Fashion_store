@@ -22,6 +22,28 @@ COLUMNS = [
     "sku", "size", "color", "barcode", "price", "stock_qty", "variant_is_active",
 ]
 
+# CSV formula injection (OWASP): a cell whose text begins with one of
+# these is evaluated as a formula the moment Excel/LibreOffice/Google
+# Sheets opens the export, not shown as plain text — e.g. a product
+# named `=cmd|'/c calc'!A1`. Every free-text field here is staff-entered
+# with no character restriction, and this export is read by the store
+# owner's own spreadsheet, so a malicious catalog entry becomes code
+# execution on the owner's machine, not just ugly data.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: str) -> str:
+    """Prefixes a leading single quote to defuse a formula-looking cell —
+    the standard mitigation, since spreadsheet apps treat a quote-led
+    cell as forced-text without displaying the quote itself. Export-only:
+    re-importing a defused cell keeps that leading quote in the stored
+    name, which only matters for the vanishingly rare real product name
+    that starts with =/+/-/@, and is a one-time cosmetic cost next to the
+    alternative of shipping code execution in a routine export."""
+    if value and value[0] in _FORMULA_PREFIXES:
+        return "'" + value
+    return value
+
 
 @dataclass
 class ImportSummary:
@@ -44,11 +66,13 @@ def export_catalog_csv(db: Session) -> str:
     for product, variant, category in db.execute(stmt).all():
         writer.writerow(
             {
-                "product_slug": product.slug, "product_name": product.name, "product_name_ta": product.name_ta or "",
-                "category_slug": category.slug, "base_price": float(product.base_price),
-                "fabric": product.fabric or "", "tags": product.tags or "",
+                "product_slug": _csv_safe(product.slug), "product_name": _csv_safe(product.name),
+                "product_name_ta": _csv_safe(product.name_ta or ""),
+                "category_slug": _csv_safe(category.slug), "base_price": float(product.base_price),
+                "fabric": _csv_safe(product.fabric or ""), "tags": _csv_safe(product.tags or ""),
                 "low_stock_threshold": product.low_stock_threshold, "product_is_active": product.is_active,
-                "sku": variant.sku, "size": variant.size, "color": variant.color, "barcode": variant.barcode or "",
+                "sku": _csv_safe(variant.sku), "size": _csv_safe(variant.size), "color": _csv_safe(variant.color),
+                "barcode": _csv_safe(variant.barcode or ""),
                 "price": float(variant.price), "stock_qty": variant.stock_qty, "variant_is_active": variant.is_active,
             }
         )

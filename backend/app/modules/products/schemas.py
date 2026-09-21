@@ -8,29 +8,33 @@ from app.modules.products.models import OutOfStockBehavior
 
 
 class CategoryCreateIn(BaseModel):
-    name: str
-    name_ta: str | None = None
-    slug: str
+    # `max_length` mirrors the DB column widths in models.py — without
+    # it, a value longer than the column raises a raw DB error the
+    # router doesn't catch, surfacing as an opaque 500 instead of a
+    # clean 422 naming the actual problem.
+    name: str = Field(..., max_length=200)
+    name_ta: str | None = Field(None, max_length=200)
+    slug: str = Field(..., max_length=220)
     parent_id: str | None = None
     description: str | None = None
     description_ta: str | None = None
-    banner_image_url: str | None = None
-    meta_title: str | None = None
-    meta_description: str | None = None
+    banner_image_url: str | None = Field(None, max_length=500)
+    meta_title: str | None = Field(None, max_length=200)
+    meta_description: str | None = Field(None, max_length=300)
     sort_order: int = 0
     is_active: bool = True
 
 
 class CategoryUpdateIn(BaseModel):
-    name: str | None = None
-    name_ta: str | None = None
-    slug: str | None = None
+    name: str | None = Field(None, max_length=200)
+    name_ta: str | None = Field(None, max_length=200)
+    slug: str | None = Field(None, max_length=220)
     parent_id: str | None = None
     description: str | None = None
     description_ta: str | None = None
-    banner_image_url: str | None = None
-    meta_title: str | None = None
-    meta_description: str | None = None
+    banner_image_url: str | None = Field(None, max_length=500)
+    meta_title: str | None = Field(None, max_length=200)
+    meta_description: str | None = Field(None, max_length=300)
     sort_order: int | None = None
     is_active: bool | None = None
 
@@ -58,21 +62,31 @@ class CategoryTreeNode(CategoryOut):
 
 
 class VariantIn(BaseModel):
-    size: str
-    color: str
-    sku: str
-    barcode: str | None = None
-    price: float
-    stock_qty: int = 0
+    size: str = Field(..., max_length=20)
+    color: str = Field(..., max_length=50)
+    sku: str = Field(..., max_length=64)
+    barcode: str | None = Field(None, max_length=64)
+    # `gt=0`: a variant's price is what a shopper is actually charged
+    # (see Product.base_price's own comment on that split) — zero or
+    # negative isn't a real price, it's a coupon-sized discount smuggled
+    # into the catalog itself, and a negative line item silently reduces
+    # the total of whatever real items share a cart with it.
+    price: float = Field(..., gt=0)
+    stock_qty: int = Field(0, ge=0)
     out_of_stock_behavior: OutOfStockBehavior = OutOfStockBehavior.AUTO_HIDE
     is_active: bool = True
 
 
 class VariantUpdateIn(BaseModel):
-    size: str | None = None
-    color: str | None = None
-    price: float | None = None
-    stock_qty: int | None = None
+    size: str | None = Field(None, max_length=20)
+    color: str | None = Field(None, max_length=50)
+    price: float | None = Field(None, gt=0)
+    # `ge=0`: `POST /variants/{id}/adjust-stock` already refused to let
+    # stock go negative (adjust_stock's own explicit check) — this PATCH
+    # route shared the same invariant but never enforced it, so the same
+    # "never below zero" rule could be bypassed by using this endpoint
+    # instead of that one.
+    stock_qty: int | None = Field(None, ge=0)
     out_of_stock_behavior: OutOfStockBehavior | None = None
     is_active: bool | None = None
 
@@ -106,43 +120,46 @@ class ImageOut(BaseModel):
 
 
 class ProductCreateIn(BaseModel):
-    name: str
-    name_ta: str | None = None
-    slug: str
+    name: str = Field(..., max_length=300)
+    name_ta: str | None = Field(None, max_length=300)
+    slug: str = Field(..., max_length=330)
     description: str | None = None
     description_ta: str | None = None
     category_id: str
     secondary_category_ids: list[str] = Field(default_factory=list)
-    base_price: float
-    fabric: str | None = None
-    tags: str | None = None
+    # `gt=0` — see VariantIn.price for why zero/negative isn't a real
+    # price. base_price is the reference/MRP a variant's own price
+    # discounts against, so the same reasoning applies here too.
+    base_price: float = Field(..., gt=0)
+    fabric: str | None = Field(None, max_length=200)
+    tags: str | None = Field(None, max_length=500)
     size_chart_cm_json: str | None = None
     size_chart_in_json: str | None = None
     care_instructions: str | None = None
-    meta_title: str | None = None
-    meta_description: str | None = None
-    low_stock_threshold: int = 5
+    meta_title: str | None = Field(None, max_length=200)
+    meta_description: str | None = Field(None, max_length=300)
+    low_stock_threshold: int = Field(5, ge=0)
     is_active: bool = True
     variants: list[VariantIn] = Field(default_factory=list)
 
 
 class ProductUpdateIn(BaseModel):
-    name: str | None = None
-    name_ta: str | None = None
-    slug: str | None = None
+    name: str | None = Field(None, max_length=300)
+    name_ta: str | None = Field(None, max_length=300)
+    slug: str | None = Field(None, max_length=330)
     description: str | None = None
     description_ta: str | None = None
     category_id: str | None = None
     secondary_category_ids: list[str] | None = None
-    base_price: float | None = None
-    fabric: str | None = None
-    tags: str | None = None
+    base_price: float | None = Field(None, gt=0)
+    fabric: str | None = Field(None, max_length=200)
+    tags: str | None = Field(None, max_length=500)
     size_chart_cm_json: str | None = None
     size_chart_in_json: str | None = None
     care_instructions: str | None = None
-    meta_title: str | None = None
-    meta_description: str | None = None
-    low_stock_threshold: int | None = None
+    meta_title: str | None = Field(None, max_length=200)
+    meta_description: str | None = Field(None, max_length=300)
+    low_stock_threshold: int | None = Field(None, ge=0)
     is_active: bool | None = None
 
 

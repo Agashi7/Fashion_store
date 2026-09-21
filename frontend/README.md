@@ -2702,6 +2702,76 @@ version above:
   backend tests, `tsc --noEmit`, `eslint` (zero warnings) and a clean
   production build all pass.
 
+## Architecture notes (Phase F41 — Products module pentest)
+
+- **An adversarial pass against one module**, on the user's explicit
+  request: read `app/modules/products/{models,schemas,service,router,
+  csv_io}.py` looking for exploitable gaps, then attacked the live API
+  with real curl/Python requests — not just noting "bad input is
+  accepted" in the abstract, but chaining it into an actual outcome
+  (a real cart, a real checkout total, a real exported CSV) wherever
+  possible, the same standard as any external pentest report.
+- **CRITICAL — negative price is an unlimited discount.** Neither
+  `VariantIn.price` nor `ProductCreateIn.base_price` had a lower bound,
+  so `POST /products` with `price: -500.50` returned 201 and the
+  variant was immediately live on the public PDP. Adding it to a cart
+  alongside a genuine ₹5,000 purchase produced a real discounted
+  checkout quote (₹4,499.50 subtotal, ₹4,769.47 total) — a rogue or
+  compromised staff account could sell anything at an arbitrary
+  discount, or push a product that pays the buyer. Fixed with
+  `Field(..., gt=0)` on both create and update schemas, so the row is
+  never written.
+- **HIGH — the stock-adjustment guard had a side door.**
+  `POST /variants/{id}/adjust-stock` already refused to let `stock_qty`
+  go negative, but `PATCH /products/admin/variants/{id}` shared the
+  same invariant without enforcing it — `{"stock_qty": -100}` wrote
+  straight through, silently corrupting inventory math (negative stock
+  reads as "well in stock" everywhere `stock_qty > 0` is checked).
+  Fixed with `Field(None, ge=0)` on `VariantUpdateIn.stock_qty`, so the
+  same rule now holds on both routes.
+- **MEDIUM — the catalog CSV export was a formula-injection vector.** A
+  product or variant field starting with `=`, `+`, `-`, `@`, tab, or CR
+  (e.g. a product named `=cmd|'/c calc'!A1`) exported byte-for-byte
+  into the cell, which Excel/LibreOffice/Sheets evaluates as a formula
+  on open — code execution on the store owner's own machine from a
+  routine catalog export. Fixed with a `_csv_safe()` helper (OWASP's
+  standard mitigation: prefix a leading `'` to force text
+  interpretation) applied to every staff-controlled string field on
+  export only; re-import keeps the leading quote, a one-time cosmetic
+  cost for the rare real name that starts with one of those characters.
+- **MEDIUM — an over-length field crashed with a raw 500 instead of a
+  clean 422.** None of the string fields had a `max_length` matching
+  their DB column width, so a value past it (e.g. a 5,000-character
+  product name against `String(300)`) bypassed Pydantic and hit the
+  database's own constraint, surfacing as an unhandled 500. Fixed by
+  adding `max_length` to every string field across
+  `Category`/`Product`/`Variant` create and update schemas, mirrored
+  from `models.py`.
+- **LOW — `limit=-1` slipped past validation.** The pagination `limit`
+  query params had `le` but no `ge`, so `100000` correctly 422'd but
+  `-1` didn't — Python silently turned it into a negative list slice,
+  dropping the last row rather than erroring. Fixed with
+  `ge=1` added to both `list_products` and `admin_list_products`.
+- **INFO, not fixed — a stored `<script>` payload in a product name is
+  not exploitable.** React's default JSX escaping renders it as inert
+  text everywhere the PDP/PLP display a product's name, so the "stored
+  XSS" a raw string search suggests never actually executes. Verified
+  live with Playwright rather than assumed safe: zero `dialog` events,
+  and the payload's `innerText` on the page reads as literal text, not
+  markup. Left as-is; noted here as a defense-in-depth reminder for any
+  future field that renders with `dangerouslySetInnerHTML`.
+- **Fixed, tested, and re-verified live.** All five real findings got a
+  targeted fix plus a regression test in the new
+  `tests/test_products_security.py` (20 tests: schema-level
+  `ValidationError` checks and full HTTP-level exploit reproductions),
+  then every original exploit request was re-run by hand against the
+  freshly-restarted server to confirm it now fails cleanly — 422s
+  naming the actual problem, and the exported CSV cell reading
+  `'=cmd|'/c calc'!A1` instead of executing. 389 backend tests
+  (369 + 20 new), `tsc --noEmit`, `eslint`, and a clean production
+  build all pass after regenerating the OpenAPI schema and API types
+  from the fixed server.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -3622,3 +3692,20 @@ version above:
       broken images, zero overflow, zero console errors on all 23 pages
       at both widths. 369 backend tests, `tsc --noEmit`, `eslint`, and
       a clean production build all pass.
+- [x] **F41 — Products module pentest**: adversarial security pass
+      against the products module on explicit request — read the code
+      for exploitable gaps, then attacked the live API with real
+      curl/Python requests and chained findings into real outcomes.
+      5 real bugs found and fixed: negative price as an unlimited
+      discount (CRITICAL — proved via a real cart discounted from
+      ₹5000 to ₹4499.50), a stock-adjustment guard bypassable via the
+      PATCH route (HIGH), CSV export formula injection (MEDIUM, OWASP
+      standard `'`-prefix mitigation), an over-length field crashing
+      with a raw 500 instead of a 422 (MEDIUM), and `limit=-1`
+      silently slipping past pagination validation (LOW). One more
+      finding — a stored `<script>` in a product name — verified live
+      as non-exploitable (React's default escaping) and left as an
+      INFO note. 20 new regression tests
+      (`tests/test_products_security.py`) plus every original exploit
+      re-run by hand against the fixed server. 389 backend tests,
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.

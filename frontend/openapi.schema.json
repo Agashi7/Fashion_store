@@ -1789,6 +1789,7 @@
                         "schema": {
                             "type": "integer",
                             "maximum": 100,
+                            "minimum": 1,
                             "default": 24,
                             "title": "Limit"
                         }
@@ -2092,6 +2093,7 @@
                         "schema": {
                             "type": "integer",
                             "maximum": 200,
+                            "minimum": 1,
                             "default": 50,
                             "title": "Limit"
                         }
@@ -7844,12 +7846,14 @@
                 "properties": {
                     "name": {
                         "type": "string",
+                        "maxLength": 200,
                         "title": "Name"
                     },
                     "name_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -7859,6 +7863,7 @@
                     },
                     "slug": {
                         "type": "string",
+                        "maxLength": 220,
                         "title": "Slug"
                     },
                     "parent_id": {
@@ -7897,7 +7902,8 @@
                     "banner_image_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -7908,7 +7914,8 @@
                     "meta_title": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -7919,7 +7926,8 @@
                     "meta_description": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -8171,7 +8179,8 @@
                     "name": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -8182,7 +8191,8 @@
                     "name_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -8193,7 +8203,8 @@
                     "slug": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 220
                             },
                             {
                                 "type": "null"
@@ -8237,7 +8248,8 @@
                     "banner_image_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -8248,7 +8260,8 @@
                     "meta_title": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -8259,7 +8272,8 @@
                     "meta_description": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -10897,12 +10911,14 @@
                 "properties": {
                     "name": {
                         "type": "string",
+                        "maxLength": 300,
                         "title": "Name"
                     },
                     "name_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -10912,6 +10928,7 @@
                     },
                     "slug": {
                         "type": "string",
+                        "maxLength": 330,
                         "title": "Slug"
                     },
                     "description": {
@@ -10949,12 +10966,14 @@
                     },
                     "base_price": {
                         "type": "number",
+                        "exclusiveMinimum": 0.0,
                         "title": "Base Price"
                     },
                     "fabric": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -10965,7 +10984,8 @@
                     "tags": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -11009,7 +11029,8 @@
                     "meta_title": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -11020,7 +11041,8 @@
                     "meta_description": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -11030,6 +11052,7 @@
                     },
                     "low_stock_threshold": {
                         "type": "integer",
+                        "minimum": 0.0,
                         "title": "Low Stock Threshold",
                         "default": 5
                     },
@@ -11388,7 +11411,8 @@
                     "name": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -11399,7 +11423,8 @@
                     "name_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -11410,7 +11435,8 @@
                     "slug": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 330
                             },
                             {
                                 "type": "null"
@@ -11468,7 +11494,8 @@
                     "base_price": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "exclusiveMinimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -11479,7 +11506,8 @@
                     "fabric": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -11490,7 +11518,8 @@
                     "tags": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -11534,7 +11563,8 @@
                     "meta_title": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -11545,7 +11575,8 @@
                     "meta_description": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 300
                             },
                             {
                                 "type": "null"
@@ -11556,7 +11587,8 @@
                     "low_stock_threshold": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -13177,20 +13209,24 @@
                 "properties": {
                     "size": {
                         "type": "string",
+                        "maxLength": 20,
                         "title": "Size"
                     },
                     "color": {
                         "type": "string",
+                        "maxLength": 50,
                         "title": "Color"
                     },
                     "sku": {
                         "type": "string",
+                        "maxLength": 64,
                         "title": "Sku"
                     },
                     "barcode": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 64
                             },
                             {
                                 "type": "null"
@@ -13200,10 +13236,12 @@
                     },
                     "price": {
                         "type": "number",
+                        "exclusiveMinimum": 0.0,
                         "title": "Price"
                     },
                     "stock_qty": {
                         "type": "integer",
+                        "minimum": 0.0,
                         "title": "Stock Qty",
                         "default": 0
                     },
@@ -13306,7 +13344,8 @@
                     "size": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 20
                             },
                             {
                                 "type": "null"
@@ -13317,7 +13356,8 @@
                     "color": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 50
                             },
                             {
                                 "type": "null"
@@ -13328,7 +13368,8 @@
                     "price": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "exclusiveMinimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -13339,7 +13380,8 @@
                     "stock_qty": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"

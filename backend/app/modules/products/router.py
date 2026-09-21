@@ -129,7 +129,11 @@ def list_products(
     in_stock_only: bool = False,
     on_discount_only: bool = False,
     sort: SortOption = SortOption.NEWEST,
-    limit: int = Query(default=24, le=100),
+    # `ge=1`: without a floor, `limit=-1` passed validation and became a
+    # negative Python slice (`all_matches[offset : offset - 1]`), silently
+    # dropping the last row instead of the clean 422 an out-of-range
+    # `limit=100000` already got.
+    limit: int = Query(default=24, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> ProductListOut:
     filters = ListingFilters(
@@ -171,7 +175,7 @@ def admin_list_products(
     category_id: str | None = None,
     is_active: bool | None = None,
     q: str | None = None,
-    limit: int = Query(default=50, le=200),
+    limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> ProductAdminListOut:
     """F7 (admin catalog UI) — separate from the public `GET /products`
