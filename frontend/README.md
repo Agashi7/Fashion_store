@@ -3089,6 +3089,62 @@ version above:
   `eslint`, and a clean production build all pass (no OpenAPI/type
   changes — this fix is entirely internal to the service layer).
 
+## Architecture notes (Phase F47 — Payments module pentest)
+
+- **The highest-stakes target yet, on request**: payments is where
+  real money is confirmed as captured. Read
+  `app/modules/payments/{models,schemas,service,router,gateway}.py`
+  adversarially — this pass stayed to a code-level read plus a single,
+  narrowly-scoped live proof, rather than firing exploit payloads
+  against the module that moves money.
+- **HIGH — the webhook signature check failed open when
+  `RAZORPAY_WEBHOOK_SECRET` is unconfigured.**
+  `RazorpayGateway.verify_webhook_signature` computed
+  `hmac.new(self._webhook_secret.encode(), payload_body,
+  hashlib.sha256)` unconditionally — and the secret defaults to `""`
+  (`config.py`) and ships blank in `.env.example`. HMAC over an empty
+  key is still a well-defined function anyone can compute: an attacker
+  who knows the payload can produce the exact digest the old code
+  would accept as "proof this came from Razorpay." Since
+  `handle_webhook_event` treats a valid signature as full
+  authentication, a forged `payment.captured` delivery would confirm a
+  real order and clear the cart with no payment ever captured — under
+  the exact config this store ships with today, not a hypothetical
+  misconfiguration.
+- **Fixed** by failing closed: `verify_webhook_signature` now returns
+  `False` immediately when `self._webhook_secret` is empty, before
+  ever computing an HMAC with it. An unconfigured gateway now
+  authenticates nothing rather than authenticating everything — the
+  same "provisional, pending stakeholder confirmation" posture Risk R2
+  already documents for Razorpay, just enforced instead of merely
+  described.
+- **Verified live against the exact deployed config**: with this
+  environment's real (blank) `RAZORPAY_WEBHOOK_SECRET`, POSTed a
+  forged `payment.captured` webhook to `/api/v1/payments/webhook`
+  signed with the same empty-key HMAC the old code would have
+  accepted — the live endpoint now returns a clean 400 `"Invalid
+  webhook signature"`. The signature check runs before any database
+  read or write, so the forged request left no artifacts to clean up.
+- **Noted, not fixed — two related findings surfaced by the same
+  read**: `create_payment_order` never re-asserts that `payment.amount`
+  still matches the order total between placement and payment (no
+  mutation path was found, but the invariant isn't checked either);
+  and the webhook handler trusts a validly-signed `payment.captured`
+  event without cross-checking its amount against `payment.amount`,
+  so a partial or under-captured payment would still confirm the full
+  order. Both are real gaps worth a follow-up pass, not folded into
+  this fix.
+- **Fixed, tested, and re-verified live.** 3 new regression tests in
+  `tests/test_payments.py`: the forged-signature case directly against
+  `RazorpayGateway` (using the same empty-key HMAC the old code would
+  have accepted), a sanity check that a real configured secret still
+  verifies correctly and still rejects a wrong one, and an end-to-end
+  case through `handle_webhook_event` proving a forged webhook can no
+  longer confirm an order. 424 backend tests (421 + 3 new),
+  `tsc --noEmit`, `eslint`, and a clean production build all pass (no
+  OpenAPI/type changes — this fix is entirely internal to the gateway
+  class).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4145,4 +4201,29 @@ version above:
       separate finding in a different module. 3 new regression tests,
       including one repeating the full place→cancel cycle three times
       to prove the fix holds under repetition. 421 backend tests,
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+- [x] **F47 — Payments module pentest**: the highest-stakes module
+      yet — where real money is confirmed as captured. 1 HIGH found
+      and fixed: the Razorpay webhook signature check failed open when
+      `RAZORPAY_WEBHOOK_SECRET` is unconfigured (its default, and the
+      value this store actually ships with in `.env.example`).
+      `verify_webhook_signature` computed an HMAC with that empty key
+      unconditionally — anyone can compute the same digest Razorpay
+      itself would need to, so a forged `payment.captured` webhook
+      would confirm a real order and clear the cart with no payment
+      ever captured. Fixed by failing closed: an empty secret now
+      means "verify nothing," rejecting every webhook signature
+      outright rather than accepting one anyone can forge. Verified
+      live against this environment's actual blank secret — a forged
+      webhook, signed the same way the old code would have accepted,
+      now gets a clean 400 from the real running server; the
+      signature check runs before any DB read/write, so the forged
+      request left nothing to clean up. Two related gaps flagged but
+      not fixed: `create_payment_order` never re-asserts
+      `payment.amount` still matches the order total, and the webhook
+      handler doesn't cross-check a captured event's amount against
+      it — a validly-signed partial/under-capture still confirms the
+      full order. 3 new regression tests, including one that forges a
+      webhook against the real `RazorpayGateway` class end-to-end
+      through `handle_webhook_event`. 424 backend tests,
       `tsc --noEmit`, `eslint`, and a clean production build all pass.

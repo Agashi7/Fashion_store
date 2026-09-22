@@ -90,6 +90,20 @@ class RazorpayGateway(PaymentGateway):
         return GatewayOrder(gateway_order_id=data["id"], amount=data["amount"], currency=data["currency"])
 
     def verify_webhook_signature(self, *, payload_body: bytes, signature: str) -> bool:
+        if not self._webhook_secret:
+            # A pentest pass found that an unconfigured (empty-string)
+            # webhook secret still produced a valid HMAC — of an empty
+            # key, which anyone can replicate for any payload they
+            # choose. That silently degraded "only the real Razorpay
+            # can produce this signature" into "always true," letting a
+            # forged payment.captured webhook confirm an order and clear
+            # the cart with no real payment ever made. Fail closed
+            # instead: no secret configured means no webhook delivery
+            # can ever be treated as authentic, matching Risk R2's own
+            # "Razorpay is provisional, pending stakeholder confirmation"
+            # framing — an unconfigured gateway does nothing, it doesn't
+            # trust everything.
+            return False
         expected = hmac.new(self._webhook_secret.encode(), payload_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 

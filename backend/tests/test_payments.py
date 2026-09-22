@@ -261,3 +261,76 @@ def test_razorpay_gateway_refund_wraps_http_errors(monkeypatch):
     with pytest.raises(HTTPException) as exc_info:
         gateway.refund_payment(payment_id="pay_123", amount_rupees=100.0)
     assert exc_info.value.status_code == 502
+
+
+# --- HIGH (pentest): an unconfigured webhook secret must fail closed -------
+#
+# `RAZORPAY_WEBHOOK_SECRET` defaults to "" (config.py) and is blank in
+# .env.example. With an empty key, HMAC is still a well-defined function
+# anyone can compute — an attacker who knows the payload can produce the
+# exact digest the old code would accept as "proof this came from
+# Razorpay." A forged payment.captured webhook would then confirm a real
+# order and clear the cart with no payment ever made.
+
+
+def _hmac_hex(secret: str, body: bytes) -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def test_razorpay_gateway_rejects_forged_webhook_when_secret_is_unconfigured():
+    from app.modules.payments.gateway import RazorpayGateway
+
+    gateway = RazorpayGateway(key_id="whatever", key_secret="whatever", webhook_secret="")
+    forged_payload = _captured_webhook("order_attacker_controls")
+
+    # The exploit as it actually worked before the fix: sign with the
+    # same empty key the server itself would use — the two computed
+    # digests are identical, so this signature used to verify as valid.
+    forged_signature = _hmac_hex("", forged_payload)
+
+    assert gateway.verify_webhook_signature(payload_body=forged_payload, signature=forged_signature) is False
+
+
+def test_razorpay_gateway_still_verifies_correctly_with_a_real_secret():
+    from app.modules.payments.gateway import RazorpayGateway
+
+    gateway = RazorpayGateway(key_id="whatever", key_secret="whatever", webhook_secret="real-secret-value")
+    body = _captured_webhook("order_123")
+
+    valid_signature = _hmac_hex("real-secret-value", body)
+    assert gateway.verify_webhook_signature(payload_body=body, signature=valid_signature) is True
+
+    wrong_signature = _hmac_hex("attacker-guessed-secret", body)
+    assert gateway.verify_webhook_signature(payload_body=body, signature=wrong_signature) is False
+
+
+def test_webhook_with_unconfigured_secret_cannot_confirm_an_order(db_session):
+    """End-to-end through handle_webhook_event, using the real
+    RazorpayGateway rather than the test fake, so the fix is proven at
+    the same layer the exploit would actually hit in production."""
+    from app.modules.payments.gateway import RazorpayGateway
+
+    gateway = RazorpayGateway(key_id="whatever", key_secret="whatever", webhook_secret="")
+
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session)
+    order = _place_prepaid_order(db_session, customer, product)
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    payment.razorpay_order_id = "order_forged_target"
+    db_session.commit()
+
+    forged_body = _captured_webhook("order_forged_target")
+    forged_signature = _hmac_hex("", forged_body)
+
+    with pytest.raises(HTTPException) as exc_info:
+        payment_service.handle_webhook_event(
+            db_session, gateway=gateway, payload_body=forged_body, signature=forged_signature
+        )
+    assert exc_info.value.status_code == 400
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.PLACED  # never confirmed by the forged event
