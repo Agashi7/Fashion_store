@@ -51,11 +51,22 @@ def _place_prepaid_order(db_session, customer, product, qty=1) -> Order:
     )
 
 
-def _captured_webhook(razorpay_order_id: str, razorpay_payment_id: str = "pay_1") -> bytes:
+def _captured_webhook(razorpay_order_id: str, amount_paise: int, razorpay_payment_id: str = "pay_1") -> bytes:
+    # `amount_paise` is required (no default) rather than a convenient
+    # placeholder — the whole point of the amount-mismatch fix is that
+    # this value is checked, so a test helper that silently supplied a
+    # plausible-looking default could hide a real regression there.
     return json.dumps(
         {
             "event": "payment.captured",
-            "payload": {"payment": {"entity": {"id": razorpay_payment_id, "order_id": razorpay_order_id, "status": "captured"}}},
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": razorpay_payment_id, "order_id": razorpay_order_id,
+                        "status": "captured", "amount": amount_paise,
+                    }
+                }
+            },
         }
     ).encode()
 
@@ -101,7 +112,8 @@ def test_PAY_1_webhook_confirms_order_and_clears_cart(db_session, fake_gateway):
     result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
 
     payment_service.handle_webhook_event(
-        db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="x"
+        db_session, gateway=fake_gateway,
+        payload_body=_captured_webhook(result.razorpay_order_id, result.amount_paise), signature="x",
     )
 
     db_session.refresh(order)
@@ -118,7 +130,7 @@ def test_PAY_2_replayed_webhook_is_a_no_op(db_session, fake_gateway):
     order = _place_prepaid_order(db_session, customer, product)
     result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
 
-    body = _captured_webhook(result.razorpay_order_id)
+    body = _captured_webhook(result.razorpay_order_id, result.amount_paise)
     payment_service.handle_webhook_event(db_session, gateway=fake_gateway, payload_body=body, signature="x")
     # Replay the exact same delivery.
     payment_service.handle_webhook_event(db_session, gateway=fake_gateway, payload_body=body, signature="x")
@@ -144,7 +156,8 @@ def test_invalid_signature_rejected(db_session, fake_gateway):
 
     with pytest.raises(HTTPException) as exc_info:
         payment_service.handle_webhook_event(
-            db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="bad"
+            db_session, gateway=fake_gateway,
+            payload_body=_captured_webhook(result.razorpay_order_id, result.amount_paise), signature="bad",
         )
     assert exc_info.value.status_code == 400
 
@@ -199,7 +212,8 @@ def test_PAY_5_token_advance_toggle_on_requires_gateway_payment(db_session, fake
 
     result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
     payment_service.handle_webhook_event(
-        db_session, gateway=fake_gateway, payload_body=_captured_webhook(result.razorpay_order_id), signature="x"
+        db_session, gateway=fake_gateway,
+        payload_body=_captured_webhook(result.razorpay_order_id, result.amount_paise), signature="x",
     )
     db_session.refresh(order)
     assert order.status == OrderStatus.CONFIRMED
@@ -284,7 +298,7 @@ def test_razorpay_gateway_rejects_forged_webhook_when_secret_is_unconfigured():
     from app.modules.payments.gateway import RazorpayGateway
 
     gateway = RazorpayGateway(key_id="whatever", key_secret="whatever", webhook_secret="")
-    forged_payload = _captured_webhook("order_attacker_controls")
+    forged_payload = _captured_webhook("order_attacker_controls", 100000)
 
     # The exploit as it actually worked before the fix: sign with the
     # same empty key the server itself would use — the two computed
@@ -298,7 +312,7 @@ def test_razorpay_gateway_still_verifies_correctly_with_a_real_secret():
     from app.modules.payments.gateway import RazorpayGateway
 
     gateway = RazorpayGateway(key_id="whatever", key_secret="whatever", webhook_secret="real-secret-value")
-    body = _captured_webhook("order_123")
+    body = _captured_webhook("order_123", 100000)
 
     valid_signature = _hmac_hex("real-secret-value", body)
     assert gateway.verify_webhook_signature(payload_body=body, signature=valid_signature) is True
@@ -323,7 +337,7 @@ def test_webhook_with_unconfigured_secret_cannot_confirm_an_order(db_session):
     payment.razorpay_order_id = "order_forged_target"
     db_session.commit()
 
-    forged_body = _captured_webhook("order_forged_target")
+    forged_body = _captured_webhook("order_forged_target", int(round(float(payment.amount) * 100)))
     forged_signature = _hmac_hex("", forged_body)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -334,3 +348,76 @@ def test_webhook_with_unconfigured_secret_cannot_confirm_an_order(db_session):
 
     db_session.refresh(order)
     assert order.status == OrderStatus.PLACED  # never confirmed by the forged event
+
+
+# --- MEDIUM (pentest follow-up): a validly-signed but wrong-amount --------
+# --- payment.captured must not auto-confirm the order ---------------------
+
+
+def test_webhook_under_captured_amount_does_not_confirm_order(db_session, fake_gateway):
+    """A pentest pass found the webhook trusted ANY validly-signed
+    payment.captured event as full proof of payment, never checking the
+    captured amount against what's actually owed. A real (signature-
+    valid) delivery reporting less than payment.amount must not confirm
+    the order or clear the cart."""
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, stock=5)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    underpaid_amount = result.amount_paise - 100  # one rupee short
+    payment_service.handle_webhook_event(
+        db_session, gateway=fake_gateway,
+        payload_body=_captured_webhook(result.razorpay_order_id, underpaid_amount), signature="x",
+    )
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.PLACED  # not confirmed
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.status != PaymentStatus.PAID
+    db_session.refresh(cart)
+    assert len(cart.items) == 1  # cart untouched
+
+
+def test_webhook_matching_amount_still_confirms_order(db_session, fake_gateway):
+    """Sanity check alongside the mismatch test above: a correctly
+    captured amount must still confirm exactly as before."""
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, stock=5)
+    order = _place_prepaid_order(db_session, customer, product)
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+
+    payment_service.handle_webhook_event(
+        db_session, gateway=fake_gateway,
+        payload_body=_captured_webhook(result.razorpay_order_id, result.amount_paise), signature="x",
+    )
+
+    db_session.refresh(order)
+    assert order.status == OrderStatus.CONFIRMED
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert payment.status == PaymentStatus.PAID
+
+
+# --- MEDIUM (pentest follow-up): create_payment_order asserts the --------
+# --- payment amount still matches the order before quoting Razorpay ------
+
+
+def test_create_payment_order_rejects_a_tampered_payment_amount(db_session, fake_gateway):
+    """A pentest pass flagged that `payment.amount` — frozen at
+    placement — was trusted as-is with no re-check against what the
+    order actually owes. Simulates the drift this guards against (no
+    live path was found that causes it, but the invariant should hold
+    regardless of how `payment.amount` got out of sync)."""
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session)
+    order = _place_prepaid_order(db_session, customer, product)
+
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    payment.amount = float(payment.amount) - 1  # tampered/drifted
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+    assert exc_info.value.status_code == 409
+    assert fake_gateway.created_orders == []  # never even reached the gateway

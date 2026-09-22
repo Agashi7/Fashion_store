@@ -6,6 +6,7 @@ toggle on/off (T34), PAY-3 failed-payment retry with cart retention (T36).
 """
 import hashlib
 import json
+from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -13,13 +14,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.modules.cart.models import Cart
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.service import transition_order_status
 from app.modules.payments.gateway import PaymentGateway
-from app.modules.payments.models import Payment, PaymentStatus, WebhookLog
+from app.modules.payments.models import Payment, PaymentStatus, PaymentType, WebhookLog
 from app.modules.payments.schemas import CreatePaymentOrderOut
+from app.modules.settings.service import get_or_create_settings
+
+logger = get_logger(__name__)
 
 
 def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) -> CreatePaymentOrderOut:
@@ -33,6 +38,31 @@ def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) 
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No payment record for this order")
     if payment.status == PaymentStatus.PAID:
         raise HTTPException(status.HTTP_409_CONFLICT, "This order has already been paid")
+
+    # A pentest pass flagged that `payment.amount` — frozen at order
+    # placement — was trusted as-is here with no re-check against what
+    # the order actually owes. No path was found that can currently
+    # drift the two apart, but "nothing does this today" isn't the
+    # same guarantee as "nothing ever could" for the one number that
+    # decides how much Razorpay is told to charge. Asserting it here
+    # turns any future drift bug into a loud, refused request instead
+    # of a silently wrong charge.
+    settings_row = get_or_create_settings(db)
+    expected_amount = (
+        Decimal(str(settings_row.cod_token_advance_amount))
+        if payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
+        else Decimal(str(order.total))
+    )
+    if Decimal(str(payment.amount)) != expected_amount:
+        logger.error(
+            "payment_amount_mismatch",
+            extra={
+                "order_id": order.id, "payment_amount": str(payment.amount), "expected_amount": str(expected_amount),
+            },
+        )
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This order's payment amount could not be verified. Please contact support."
+        )
 
     gateway_order = gateway.create_order(amount_rupees=float(payment.amount), receipt=order.id)
     payment.razorpay_order_id = gateway_order.gateway_order_id
@@ -94,6 +124,35 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
         # already-PAID payment must not re-run the confirm/clear-cart side
         # effects a second time.
         if payment.status != PaymentStatus.PAID:
+            # A pentest pass found this branch trusted ANY validly-signed
+            # payment.captured event as full proof the order was paid in
+            # full — the captured amount itself was never checked against
+            # what's actually owed. A partial or under-captured payment
+            # (a real Razorpay scenario, not just hypothetical) would
+            # still flip the order to CONFIRMED and clear the cart.
+            # `amount` on the webhook entity is paise, same unit
+            # `RazorpayGateway.create_order` requested in the first
+            # place, so a legitimate full capture always matches exactly.
+            captured_amount_paise = entity.get("amount")
+            expected_amount_paise = int(round(float(payment.amount) * 100))
+            if captured_amount_paise != expected_amount_paise:
+                # Refuse to auto-confirm on a mismatch — log it loudly for
+                # staff to reconcile by hand (the admin order-status
+                # route) rather than silently treating an under-capture
+                # as settled in full. The delivery itself is still
+                # acknowledged (200 OK / db.commit()) since it's genuine,
+                # signed Razorpay traffic — just not sufficient proof of
+                # full payment.
+                logger.error(
+                    "webhook_amount_mismatch",
+                    extra={
+                        "order_id": payment.order_id, "razorpay_payment_id": razorpay_payment_id,
+                        "captured_amount_paise": captured_amount_paise, "expected_amount_paise": expected_amount_paise,
+                    },
+                )
+                db.commit()
+                return
+
             payment.status = PaymentStatus.PAID
             payment.razorpay_payment_id = razorpay_payment_id
             order = db.get(Order, payment.order_id)

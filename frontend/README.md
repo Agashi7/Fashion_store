@@ -3145,6 +3145,63 @@ version above:
   OpenAPI/type changes — this fix is entirely internal to the gateway
   class).
 
+## Architecture notes (Phase F48 — Closing the payments pentest's remaining findings)
+
+- **The two MEDIUMs F47 flagged but didn't fix**, closed on request:
+  a validly-signed `payment.captured` webhook confirming an order for
+  less than it owes, and `create_payment_order` trusting a stored
+  `payment.amount` with no re-check against what the order actually
+  owes.
+- **Webhook amount cross-check.** `handle_webhook_event`'s
+  `payment.captured` branch now compares the webhook entity's
+  `amount` (paise — the same unit `RazorpayGateway.create_order`
+  requested in the first place, so a legitimate full capture always
+  matches exactly) against `payment.amount` before marking the
+  payment `PAID` and confirming the order. A mismatch still
+  acknowledges the delivery (it's genuine, signed Razorpay traffic)
+  but leaves the order at `PLACED` and logs a `webhook_amount_mismatch`
+  error for staff to reconcile by hand via the admin order-status
+  route, rather than silently treating an under-capture as settled in
+  full.
+- **`create_payment_order` amount invariant.** Before quoting Razorpay
+  an amount to charge, the function now recomputes the authoritative
+  expected amount (`order.total` for a prepaid order,
+  `settings.cod_token_advance_amount` for a COD-token-advance one) and
+  asserts it matches `payment.amount`, raising a 409 and never
+  reaching the gateway if it doesn't. No live path was found that
+  drifts the two apart today — this is deliberately a "turn a future
+  bug into a loud refusal, not a silently wrong charge" invariant, the
+  same posture the codebase already takes toward untrusted client
+  totals elsewhere (checkout quote, order placement).
+- **Verified live, both fixes, through the real HTTP endpoints with a
+  real HMAC signature** (a temporary non-empty webhook secret was
+  configured for this verification only, then restored to this
+  environment's actual blank default afterward — F47's fail-closed fix
+  means a blank secret rejects every webhook outright, which would
+  have masked the amount check from a live HTTP test): a genuinely
+  signed `payment.captured` webhook reporting ₹1 less than owed left a
+  real order at `PLACED`; the same webhook with the correct amount
+  confirmed it. Separately, tampering a real order's `payment.amount`
+  by ₹1 directly in the database and then calling
+  `POST /payments/create-order` returned a clean 409 without ever
+  reaching the gateway.
+- **Test-fixture note**: the existing `_captured_webhook` test helper
+  had no `amount` field at all — every prior webhook test in
+  `tests/test_payments.py` and `tests/test_orders_router.py` would
+  have started failing the moment the amount check landed. Fixed by
+  making `amount_paise` a required (no-default) parameter on the
+  helper and updating every call site to pass the real amount off the
+  `create_payment_order` response — deliberately no convenient
+  default, since a default could have hidden a real regression in the
+  exact check this phase adds.
+- **Fixed, tested, and re-verified live.** 3 new regression tests in
+  `tests/test_payments.py`: an under-captured webhook leaving the
+  order unconfirmed, a matching-amount sanity check alongside it, and
+  a tampered-`payment.amount` case for `create_payment_order`. 427
+  backend tests (424 + 3 new), `tsc --noEmit`, `eslint`, and a clean
+  production build all pass (no OpenAPI/type changes — both fixes are
+  entirely internal to the service layer).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4227,3 +4284,27 @@ version above:
       webhook against the real `RazorpayGateway` class end-to-end
       through `handle_webhook_event`. 424 backend tests,
       `tsc --noEmit`, `eslint`, and a clean production build all pass.
+- [x] **F48 — Fix the payments pentest's remaining findings**: F47's
+      two flagged-but-not-fixed MEDIUMs, closed on request. The
+      webhook handler now cross-checks a `payment.captured` event's
+      `amount` (paise) against `payment.amount` before confirming an
+      order — a mismatch still acknowledges the delivery but leaves
+      the order at `PLACED` and logs it for manual reconciliation,
+      instead of treating a partial/under-capture as paid in full.
+      `create_payment_order` now recomputes the authoritative expected
+      amount (order total, or the COD-token-advance amount) and
+      asserts it against the stored `payment.amount` before ever
+      quoting Razorpay, raising a 409 on any drift rather than
+      charging a possibly-wrong number. Both verified live through the
+      real HTTP endpoints with a genuine HMAC signature (a temporary
+      webhook secret, restored to blank afterward): an under-captured
+      real webhook left a real order unconfirmed while the correct
+      amount confirmed it, and a `payment.amount` tampered by ₹1 in
+      the database made `POST /payments/create-order` return a clean
+      409 without ever reaching the gateway. Along the way, fixed the
+      existing `_captured_webhook` test helper, which had no `amount`
+      field at all and would have broken every prior webhook test the
+      moment this check landed — `amount_paise` is now a required
+      parameter with no convenient default. 3 new regression tests.
+      427 backend tests, `tsc --noEmit`, `eslint`, and a clean
+      production build all pass.

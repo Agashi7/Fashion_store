@@ -67,10 +67,17 @@ def test_guest_prepaid_checkout_and_webhook_confirms(client, db_session, fake_ga
     resp = client.post("/api/v1/payments/create-order", json={"order_id": order_id}, headers=headers)
     assert resp.status_code == 200, resp.text
     razorpay_order_id = resp.json()["razorpay_order_id"]
+    amount_paise = resp.json()["amount_paise"]
 
     webhook_body = {
         "event": "payment.captured",
-        "payload": {"payment": {"entity": {"id": "pay_1", "order_id": razorpay_order_id, "status": "captured"}}},
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": "pay_1", "order_id": razorpay_order_id, "status": "captured", "amount": amount_paise,
+                }
+            }
+        },
     }
     resp = client.post(
         "/api/v1/payments/webhook",
