@@ -191,6 +191,61 @@ def test_self_service_cancel_blocked_after_cutoff(db_session):
     assert exc_info.value.status_code == 409
 
 
+def test_self_service_cancel_restocks_inventory(db_session):
+    """A pentest pass found cancelling an order never returned its stock —
+    place+cancel cost a shopper nothing (COD, no payment captured) while
+    permanently erasing real inventory. `transition_order_status` must
+    now restock every line when an order moves to CANCELLED."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5)
+    customer = _make_customer(db_session)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=2)
+    order = _place(db_session, cart, customer)  # CONFIRMED, stock now 3
+
+    variant = db_session.get(ProductVariant, product.variants[0].id)
+    assert variant.stock_qty == 3
+
+    order_service.self_service_cancel(db_session, order, customer_id=customer.id)
+
+    db_session.refresh(variant)
+    assert variant.stock_qty == 5  # fully restored
+
+
+def test_repeated_place_and_cancel_never_loses_stock(db_session):
+    """The exact exploit chain: place an order, cancel it, repeat. Stock
+    must return to its starting point every time, not drain to zero."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5)
+    customer = _make_customer(db_session)
+    variant = product.variants[0]
+
+    for _ in range(3):
+        cart = _cart_with_item(db_session, customer, variant, qty=5)
+        order = _place(db_session, cart, customer)
+        db_session.refresh(variant)
+        assert variant.stock_qty == 0
+
+        order_service.self_service_cancel(db_session, order, customer_id=customer.id)
+        db_session.refresh(variant)
+        assert variant.stock_qty == 5
+
+
+def test_admin_cancel_via_transition_order_status_restocks_too(db_session):
+    """The same restock must happen regardless of which caller drives the
+    transition — an admin status update, not just self-service cancel."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5)
+    customer = _make_customer(db_session)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=3)
+    order = _place(db_session, cart, customer)  # CONFIRMED, stock now 2
+
+    order_service.transition_order_status(db_session, order, OrderStatus.CANCELLED, staff_id="staff-123")
+    db_session.commit()
+
+    variant = db_session.get(ProductVariant, product.variants[0].id)
+    assert variant.stock_qty == 5
+
+
 def test_cart_cleared_after_cod_confirmation_but_not_before(db_session):
     _seed_pincode(db_session)
     product = _seed_product(db_session, stock=5)

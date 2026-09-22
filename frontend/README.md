@@ -3034,6 +3034,61 @@ version above:
   after regenerating the OpenAPI schema and API types from the fixed
   server.
 
+## Architecture notes (Phase F46 — Orders module pentest)
+
+- **The highest-value target yet, on request**: orders is where money
+  actually moves. Read `app/modules/orders/{models,schemas,service,
+  router,notifications}.py` adversarially, tracing every path that
+  touches `stock_qty` and every place a status transition happens,
+  not just the request/response shapes.
+- **HIGH — cancelling an order never returned its stock to
+  inventory.** `_deduct_stock_or_raise` decrements `stock_qty` at
+  placement for every order (self-service and staff-manual alike);
+  `transition_order_status` and `self_service_cancel` only ever
+  flipped the status and wrote a log row. A codebase-wide search
+  confirmed the *only* other path that increases `stock_qty` is
+  staff's manual `adjust_stock` — nothing automatic ever gave a
+  cancelled order's units back. Made concrete by two facts already
+  true of this store's config: `cod_token_advance_enabled` leaves a
+  COD order at `PLACED` with no payment captured, and
+  `PLACED → CANCELLED` is a legal transition — so placing and
+  cancelling costs a shopper nothing while a real unit silently
+  disappears from inventory every time. Verified live: one real
+  order against a real product (register → add to cart → place COD →
+  confirm stock dropped by the ordered quantity → cancel → confirm
+  it came back to exactly the starting count), through the actual
+  HTTP endpoints, not just at the service layer.
+- **Fixed** with a `_restock_cancelled_order()` helper called from
+  inside `transition_order_status` whenever `new_status ==
+  CANCELLED` — covering every caller (self-service cancel *and* an
+  admin status update) from one place, since both funnel through
+  that same function. Row-locks each variant with `with_for_update()`
+  the same way placement's own deduction does, so a restock racing a
+  concurrent purchase can't lose an update. Idempotency is structural,
+  not a flag: `CANCELLED` has no outgoing edges in
+  `_ALLOWED_TRANSITIONS`, so this can only ever run once per order.
+- **Verified live, no bug found**: address-book IDOR on
+  `_resolve_or_create_address` (an order can't be placed against
+  another customer's saved address), `get_order_or_404` + the
+  customer-id check on `GET /orders/{id}` and `POST /{id}/cancel`
+  (a stranger's order id returns a clean 404, not another shopper's
+  order), and the COD-eligibility/value-cap checks holding under a
+  manually-crafted payload.
+- **Noted, not fixed — the same root cause reaches returns too.**
+  `returns/service.py::resolve_return` refunds real money (gateway
+  refund or a wallet credit) on an approved return but, like
+  cancellation before this fix, never touches `stock_qty` either — a
+  returned item is money-out with no unit back on the shelf. Flagged
+  as a closely related but separate finding in a different module,
+  not folded into this fix silently.
+- **Fixed, tested, and re-verified live.** 3 new regression tests in
+  `tests/test_orders.py`, including one that repeats the full
+  place→cancel cycle three times and asserts stock returns to its
+  starting count every time — proving the fix holds under repetition,
+  not just once. 421 backend tests (418 + 3 new), `tsc --noEmit`,
+  `eslint`, and a clean production build all pass (no OpenAPI/type
+  changes — this fix is entirely internal to the service layer).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4065,3 +4120,29 @@ version above:
       5 new regression tests plus every fix re-verified live against a
       freshly-restarted server. 418 backend tests, `tsc --noEmit`,
       `eslint`, and a clean production build all pass.
+- [x] **F46 — Orders module pentest**: same adversarial pass against
+      the highest-value module yet — where money actually moves.
+      1 HIGH found and fixed: cancelling an order never returned its
+      stock to inventory. `_deduct_stock_or_raise` decrements stock at
+      placement for every order; `transition_order_status` and
+      `self_service_cancel` only ever flipped the status. Combined
+      with `cod_token_advance_enabled` (a COD order sits at `PLACED`
+      with nothing captured) and `PLACED → CANCELLED` being a legal
+      transition, a place-then-cancel cycle cost a shopper nothing
+      while a real unit silently vanished from inventory every time —
+      confirmed with one real order through the actual HTTP endpoints
+      (register, add to cart, place COD, confirm the deduction,
+      cancel, confirm the restore). Fixed with a
+      `_restock_cancelled_order()` helper inside
+      `transition_order_status` itself, so both self-service and
+      admin-driven cancellations are covered from one place, row-
+      locked the same way placement's own deduction is. Address-book
+      IDOR on order placement and order-ownership checks on
+      `GET /orders/{id}`/`POST /{id}/cancel` were attacked and held
+      up — no bug. Flagged, not fixed: the same root cause reaches
+      `returns/service.py::resolve_return`, which refunds real money
+      without ever restoring stock either — a closely related but
+      separate finding in a different module. 3 new regression tests,
+      including one repeating the full place→cancel cycle three times
+      to prove the fix holds under repetition. 421 backend tests,
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.

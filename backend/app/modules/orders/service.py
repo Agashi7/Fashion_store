@@ -53,6 +53,28 @@ _FORWARD_SEQUENCE = [
 ]
 
 
+def _restock_cancelled_order(db: Session, order: Order) -> None:
+    """A pentest pass found that cancelling an order never returned its
+    stock to inventory — `_deduct_stock_or_raise` (below) decremented
+    every line at placement, and the only other path that ever
+    increases `stock_qty` is staff's manual `adjust_stock`. Combined
+    with COD-token-advance orders sitting at PLACED with nothing
+    captured, a place-then-cancel loop cost a shopper nothing while
+    permanently erasing real inventory. `transition_order_status`'s own
+    graph (`CANCELLED` has no outgoing edges) guarantees this only ever
+    runs once per order. Row-locked the same way placement's own
+    deduction is, so a restock racing a concurrent purchase can't lose
+    an update."""
+    items = db.execute(select(OrderItem).where(OrderItem.order_id == order.id)).scalars().all()
+    for item in items:
+        variant = db.execute(
+            select(ProductVariant).where(ProductVariant.id == item.variant_id).with_for_update()
+        ).scalar_one_or_none()
+        if variant is not None:
+            variant.stock_qty += item.quantity
+    db.flush()
+
+
 def transition_order_status(
     db: Session, order: Order, new_status: OrderStatus, *, staff_id: str | None = None, note: str | None = None
 ) -> Order:
@@ -65,6 +87,8 @@ def transition_order_status(
             status.HTTP_409_CONFLICT,
             f"Cannot move an order from '{order.status.value}' to '{new_status.value}'",
         )
+    if new_status == OrderStatus.CANCELLED:
+        _restock_cancelled_order(db, order)
     order.status = new_status
     db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
     db.flush()
