@@ -3859,6 +3859,68 @@ version above:
   up after; the last-Owner guard is covered by tests only, for the
   reason given above.
 
+## Architecture notes (Phase F57 — Wallet module pentest: concurrency fix)
+
+- **Wallet pentested**: seven findings (W1–W7). Two fixed on request as
+  the priority pair; the other five (amount/reason bounds, staff-ID
+  leak to customers in `WalletLedgerOut`, deletion-request wallet
+  handling, statement pagination) flagged for a later round.
+- **HIGH — `post_wallet_entry` was a plain read-check-write with no
+  lock.** `customers.wallet_balance` is a denormalised cache the
+  module's own docstring says "can never drift from the sum of its
+  ledger entries" — but the function that's the *sole* place it's
+  mutated read the customer with a plain `db.get()`, no lock. Two
+  overlapping adjustments for the same customer (two debits racing the
+  same "enough balance?" check, or two credits each computing their
+  new total from the same stale read) could overdraw the wallet or
+  silently lose one side's credit. Fixed the same way
+  `returns/service.py::resolve_return` locks the `Return` row before
+  its own re-check: `select(Customer)...with_for_update()`.
+- **A second bug surfaced only by testing live against real
+  Postgres, not by the fix itself or the SQLite test suite**: the
+  lock alone wasn't enough. `wallet/router.py`'s `admin_adjust_wallet`
+  already loads the same `Customer` (unlocked, via
+  `get_customer_or_404`) *before* calling `post_wallet_entry` — so by
+  the time the locked `SELECT` ran, the row was already sitting in the
+  session's identity map, loaded but not expired. SQLAlchemy's default
+  behaviour is to hand back that already-cached object as-is once the
+  lock clears, rather than overwrite it with the row the lock's own
+  `SELECT` just read — silently reintroducing the exact stale-balance
+  race the lock exists to close. A first live test (two real HTTP
+  requests, two real threads, two real Postgres connections, racing a
+  60 debit each against a 100 balance) proved it: both succeeded,
+  landing at 40 instead of one being correctly rejected. Fixed by
+  adding `.execution_options(populate_existing=True)` to the locked
+  `SELECT`, forcing it to refresh the cached object's attributes from
+  the row it just (re-)read. Re-ran the same live two-connection race
+  after the fix: exactly one debit succeeded (400/200), final balance
+  40, one ledger entry — correct.
+- SQLite's single-writer model can't reproduce either race live (the
+  same limitation established in the returns/wishlist/staff pentest
+  rounds), so both are covered by monkeypatch/second-session injection
+  tests instead: one pins the fix at the query level (the customer
+  lookup must carry `FOR UPDATE`), one simulates a concurrent debit
+  committing between the lock-acquire and the balance check via a
+  second real session on the same test engine (mirroring
+  `test_returns.py`'s own concurrent-approval tests), and one
+  specifically reproduces the identity-map staleness bug — a real
+  second session commits a change after this call's own unlocked
+  pre-load, and the locked re-read must still see it.
+- **3 new regression tests** in `test_wallet.py` (9 total in the file
+  now, up from 6); confirmed each one actually fails without its
+  corresponding fix (temporarily reverted both the lock and
+  `populate_existing()` in turn and re-ran) before restoring. 501
+  backend tests all pass. No schema/model change, so no migration and
+  no OpenAPI/type-generation step this round. Re-verified live against
+  the real running API with self-created customer/staff rows (real
+  threads, real concurrent HTTP requests, real Postgres row lock),
+  cleaned up after (customer, wallet ledger, and audit log rows all
+  deleted; confirmed zero stray rows).
+- **W2 (no wallet-redemption path at checkout) remains open** — it's a
+  new checkout feature, not a patch, so it needs a design decision
+  (which order types, partial vs. full redemption, coupon interaction)
+  before it's built, not assumed.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5224,3 +5286,27 @@ version above:
       — the real dev database already has nine active Owners from
       earlier phases, so there's no way to safely construct a genuine
       last-Owner scenario against it live.
+- [x] **F57 — Wallet module pentest: concurrency fix**: a ninth
+      module, the one that moves real money. 7 findings (W1–W7); 1
+      HIGH fixed on request, the other 6 (including a missing
+      wallet-redemption-at-checkout path) flagged for later. The HIGH:
+      `post_wallet_entry` — the sole place `customers.wallet_balance`
+      is ever mutated — was a plain read-check-write with no lock, so
+      two overlapping adjustments for the same customer could overdraw
+      the wallet or silently lose one side's credit. Fixed with
+      `select(Customer)...with_for_update()`, the same row-lock pattern
+      already used in `resolve_return`. Live testing (real HTTP
+      requests, real threads, real Postgres connections) then caught a
+      second bug the fix alone didn't close: `wallet/router.py` already
+      loads the same `Customer` unlocked before calling
+      `post_wallet_entry`, so the row sat in the session's identity map
+      and SQLAlchemy handed back the stale cached object once the lock
+      cleared instead of the fresh one the lock's own read had just
+      seen — two racing 60 debits against a 100 balance both still
+      succeeded. Fixed with `.execution_options(populate_existing=True)`
+      forcing a refresh from the locked read. Re-ran the same live race
+      after: exactly one debit succeeded, balance and ledger both
+      correct. 3 new regression tests (one per bug, confirmed each
+      fails without its fix); 501 backend tests all pass. No
+      schema/model change — no migration, no OpenAPI/type regeneration.
+      Verified live end-to-end with self-created rows, all cleaned up.

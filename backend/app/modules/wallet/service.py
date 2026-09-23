@@ -33,7 +33,34 @@ def post_wallet_entry(
     if amount <= 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Amount must be positive")
 
-    customer = db.get(Customer, customer_id)
+    # `with_for_update()`, not `db.get` — a pentest pass found this was a
+    # plain read-check-write with no lock: two changes for the same
+    # customer overlapping (two debits racing the same "enough balance?"
+    # check, or two credits each computing their new total from the same
+    # stale read) could either overdraw the wallet or silently lose one
+    # side's credit from the cached `wallet_balance`, breaking this
+    # module's own "can never drift from the ledger" invariant. Row-locked
+    # the same way returns/service.py::resolve_return locks the Return row
+    # before its own re-check — the second call blocks until the first
+    # commits, then re-reads the real balance.
+    #
+    # `execution_options(populate_existing=True)` is not optional here:
+    # wallet/router.py's admin_adjust_wallet already loaded this same
+    # Customer via get_customer_or_404 (unlocked) before calling this
+    # function, so it's sitting in the session's identity map. Without
+    # populate_existing, SQLAlchemy hands back that already-cached object
+    # once the lock clears instead of overwriting it with the row this
+    # SELECT just (re-)read — silently reintroducing the exact
+    # stale-balance race the lock exists to close. Caught live against
+    # real Postgres, not in the test suite: two concurrent 60 debits
+    # against a 100 balance both succeeded (ending at 40, not one
+    # correctly rejected) until this was added.
+    customer = db.execute(
+        select(Customer)
+        .where(Customer.id == customer_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if customer is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Customer not found")
 
