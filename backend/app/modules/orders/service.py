@@ -25,6 +25,7 @@ from app.modules.products.models import Product, ProductVariant
 from app.modules.products.stock import maybe_alert_low_stock
 from app.modules.settings.service import check_serviceability, get_or_create_settings
 from app.modules.settings.tax import compute_tax
+from app.modules.wishlist.service import notify_restock_alerts
 
 # ORD-1 — the allowed-transition graph. Anything not listed here for a
 # given "from" status is illegal and returns 409, including staying put or
@@ -64,14 +65,25 @@ def _restock_cancelled_order(db: Session, order: Order) -> None:
     graph (`CANCELLED` has no outgoing edges) guarantees this only ever
     runs once per order. Row-locked the same way placement's own
     deduction is, so a restock racing a concurrent purchase can't lose
-    an update."""
+    an update.
+
+    A later pentest pass (wishlist module) found this restock never
+    told anyone: `products/stock.py::adjust_stock` — the only *other*
+    path that increases `stock_qty` — fires `notify_restock_alerts` on
+    a 0 -> positive crossing, but a shopper waiting on the exact same
+    variant coming back via a cancellation never heard about it. Same
+    crossing check, same call, here too."""
     items = db.execute(select(OrderItem).where(OrderItem.order_id == order.id)).scalars().all()
     for item in items:
         variant = db.execute(
             select(ProductVariant).where(ProductVariant.id == item.variant_id).with_for_update()
         ).scalar_one_or_none()
-        if variant is not None:
-            variant.stock_qty += item.quantity
+        if variant is None:
+            continue
+        stock_before = variant.stock_qty
+        variant.stock_qty += item.quantity
+        if stock_before == 0 and variant.stock_qty > 0:
+            notify_restock_alerts(db, variant)
     db.flush()
 
 

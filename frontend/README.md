@@ -3377,6 +3377,76 @@ version above:
   `true` (both default `false`), so this fix is dormant, not
   breaking, for the current frontend.
 
+## Architecture notes (Phase F51 — Closing the wishlist pentest's remaining LOW findings)
+
+- **The four lower-severity findings F50 flagged but didn't fix**,
+  closed on request:
+  - **Re-adding without the notify flags silently turned previously-on
+    alerts off, with no way to tell a request that wanted them off
+    from one that just didn't mention them.** `WishlistAddIn.notify_on_restock`/
+    `notify_on_discount` were plain `bool = False`, so an omitted flag
+    and an explicit `false` were the same value by the time
+    `add_to_wishlist` saw it. Fixed by making both `bool | None = None`
+    — `None` now means "leave this flag as it is" (a brand-new save
+    still defaults to off), and only a value actually sent overwrites
+    it. `POST /wishlist` also always answered `201` even when it only
+    updated an existing row's flags; the route no longer pins a fixed
+    status code, so a genuine new save gets `201` and an update to an
+    existing item gets `200`. `src/lib/api/wishlist.ts::addToWishlist`
+    updated to match — it now omits a flag key entirely rather than
+    coercing it to `false`, so a future caller that reuses it against
+    an already-wishlisted item won't reset the shopper's alert
+    preference; today's only caller (the heart-toggle stores) never
+    hit this in practice, since they always remove-then-add rather
+    than re-adding an existing item.
+  - **`add_to_wishlist` was a plain check-then-insert, unsafe under
+    real concurrency.** Two requests racing to wishlist the same
+    never-before-saved variant could both pass the "does a row already
+    exist" check and both attempt the insert; the loser hit the
+    `(customer_id, variant_id)` unique constraint as a raw, unhandled
+    `IntegrityError` -> 500 (Postgres-only — SQLite's single-writer
+    test runs can't reproduce the interleaving). Fixed with the same
+    `db.begin_nested()` SAVEPOINT pattern
+    `payments/service.py::handle_webhook_event` already uses for its
+    own replay guard: the losing insert's `IntegrityError` is caught
+    without poisoning the outer transaction, and it falls back to the
+    same upsert the "already existed" branch takes — the race resolves
+    into the same state either request would reach running alone, not
+    a crash. A new test simulates the exact interleaving by injecting
+    a competing insert between the existence check and the real
+    insert.
+  - **No cap on wishlist size, and `list_wishlist` cost two extra
+    queries per item.** Added a `_MAX_WISHLIST_ITEMS = 200` sanity cap
+    at insert time (only blocks a genuinely *new* save — updating an
+    existing item's flags is never blocked, even at a full wishlist),
+    and rewrote `list_wishlist` to batch its variant/product lookups
+    into two queries total instead of the old per-item N+1 (the
+    per-item `wishlist_item_out` helper is kept for its one remaining
+    caller, the `POST` response).
+  - **Stock returned by a cancelled order never triggered a restock
+    alert**, unlike a manual `adjust_stock`. `orders/service.py::_restock_cancelled_order`
+    now runs the same 0 -> positive crossing check `adjust_stock`
+    already does and calls `notify_restock_alerts` on it, so a shopper
+    waiting on a variant that comes back via a cancellation hears
+    about it the same way they would from a manual restock.
+- **Verified live and via the test suite.** Re-ran the exploit for the
+  silent-reset and status-code bugs against the real running API (a
+  fresh save now 201s; re-saving without flags now 200s and keeps the
+  alert on; an explicit `false` still turns it off) — all against
+  self-created rows, cleaned up after, no real data touched. The
+  concurrency fix, the size cap, and the cancelled-order alert are
+  each covered by a dedicated test instead of a live check: the race
+  isn't reliably reproducible on-demand against a single local
+  Postgres instance, and the other two don't need a live server to
+  prove.
+- **6 new regression tests** across `test_wishlist.py` and
+  `test_wishlist_router.py`. 447 backend tests all pass (441 + 6 new).
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+  OpenAPI schema changed (`WishlistAddIn`'s two flags are now
+  nullable; `POST /wishlist`'s documented success response is `200`)
+  — `openapi.schema.json` and the generated `schema.d.ts` regenerated
+  and committed alongside.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4551,3 +4621,30 @@ version above:
       No frontend changes needed — the new column isn't exposed in
       any API response, and no current UI sets the alert flags to
       `true`.
+- [x] **F51 — Closed the wishlist pentest's remaining LOW findings**:
+      all four, on request. `WishlistAddIn`'s notify flags changed from
+      `bool = False` to `bool | None = None` so an omitted flag means
+      "leave it as-is", not "turn it off" — fixed the silent alert
+      reset on re-save, and `POST /wishlist` now answers `200` for an
+      update to an existing item instead of always `201`.
+      `add_to_wishlist`'s check-then-insert got the same
+      `db.begin_nested()` SAVEPOINT pattern
+      `handle_webhook_event`'s replay guard already uses, so a
+      concurrent race for the same never-before-wishlisted variant
+      falls back to an upsert instead of a raw 500. Added a 200-item
+      cap at insert time (never blocks updating an existing item) and
+      batched `list_wishlist`'s variant/product lookups from an N+1
+      into two queries total. `_restock_cancelled_order` now fires
+      `notify_restock_alerts` on the same 0 -> positive crossing
+      `adjust_stock` already checks, so a cancellation-driven restock
+      alerts waiting shoppers the same as a manual one does. OpenAPI
+      schema changed (nullable notify flags, `200` documented in place
+      of `201`) — `openapi.schema.json`/`schema.d.ts` regenerated, and
+      `src/lib/api/wishlist.ts::addToWishlist` updated to omit unset
+      flag keys instead of coercing them to `false`. 6 new regression
+      tests; 447 backend tests all pass; `tsc --noEmit`, `eslint`, and
+      a clean production build all pass. Re-verified live against the
+      real running API for the silent-reset and status-code fixes
+      (self-created rows, cleaned up after); the concurrency, cap, and
+      cancelled-order-alert fixes are covered by dedicated tests
+      instead, not a live check.

@@ -10,6 +10,7 @@ from app.modules.customers.models import Customer
 from app.modules.compliance.service import anonymize_customer
 from app.modules.products import service as product_service
 from app.modules.products import stock as stock_service
+from app.modules.products.models import ProductVariant
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn, VariantUpdateIn
 from app.modules.wishlist import service as wishlist_service
 from app.modules.wishlist.models import Wishlist
@@ -44,10 +45,11 @@ def test_add_to_wishlist_creates_entry(db_session):
     customer = _make_customer(db_session)
     _, variant = _seed_variant(db_session, slug="wl1")
 
-    item = wishlist_service.add_to_wishlist(
+    item, created = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id,
         payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True),
     )
+    assert created is True
     assert item.customer_id == customer.id
     assert item.variant_id == variant.id
     assert item.notify_on_restock is True
@@ -58,12 +60,14 @@ def test_add_to_wishlist_is_idempotent_upserts_flags(db_session):
     customer = _make_customer(db_session, phone="+919333300002")
     _, variant = _seed_variant(db_session, slug="wl2")
 
-    first = wishlist_service.add_to_wishlist(
+    first, first_created = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=False)
     )
-    second = wishlist_service.add_to_wishlist(
+    second, second_created = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
+    assert first_created is True
+    assert second_created is False  # updated the existing row, not a new save
     assert first.id == second.id
     assert db_session.query(Wishlist).filter_by(customer_id=customer.id).count() == 1
     assert second.notify_on_restock is True
@@ -81,7 +85,7 @@ def test_add_nonexistent_variant_404s(db_session):
 def test_remove_from_wishlist(db_session):
     customer = _make_customer(db_session, phone="+919333300004")
     _, variant = _seed_variant(db_session, slug="wl3")
-    item = wishlist_service.add_to_wishlist(
+    item, _ = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
     )
     wishlist_service.remove_from_wishlist(db_session, customer_id=customer.id, wishlist_id=item.id)
@@ -92,7 +96,7 @@ def test_remove_someone_elses_item_404s(db_session):
     owner = _make_customer(db_session, phone="+919333300005")
     other = _make_customer(db_session, phone="+919333300006")
     _, variant = _seed_variant(db_session, slug="wl4")
-    item = wishlist_service.add_to_wishlist(
+    item, _ = wishlist_service.add_to_wishlist(
         db_session, customer_id=owner.id, payload=WishlistAddIn(variant_id=variant.id)
     )
     with pytest.raises(HTTPException) as exc_info:
@@ -116,7 +120,7 @@ def test_list_wishlist_includes_product_details_and_in_stock(db_session):
 def test_move_to_cart_adds_item_and_removes_wishlist_entry(db_session):
     customer = _make_customer(db_session, phone="+919333300008")
     _, variant = _seed_variant(db_session, slug="wl6")
-    item = wishlist_service.add_to_wishlist(
+    item, _ = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
     )
     cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
@@ -132,7 +136,7 @@ def test_move_to_cart_someone_elses_item_404s(db_session):
     owner = _make_customer(db_session, phone="+919333300009")
     other = _make_customer(db_session, phone="+919333300010")
     _, variant = _seed_variant(db_session, slug="wl7")
-    item = wishlist_service.add_to_wishlist(
+    item, _ = wishlist_service.add_to_wishlist(
         db_session, customer_id=owner.id, payload=WishlistAddIn(variant_id=variant.id)
     )
     other_cart = cart_service.get_or_create_cart(db_session, customer=other, guest_session_token=None)
@@ -282,9 +286,10 @@ def test_add_with_notify_flags_requires_verified_phone(db_session):
     assert exc_info.value.status_code == 400
 
     # Saving without the notify flags still works for an unverified phone.
-    item = wishlist_service.add_to_wishlist(
+    item, created = wishlist_service.add_to_wishlist(
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
     )
+    assert created is True
     assert item.notify_on_restock is False
 
 
@@ -320,3 +325,158 @@ def test_restock_alert_skipped_for_anonymised_customer(db_session, fake_whatsapp
     stock_service.adjust_stock(db_session, variant.id, delta=5)
 
     assert fake_whatsapp.sent == []
+
+
+# --- Lower-severity findings, fixed on request -----------------------------
+
+def test_re_add_without_notify_flags_preserves_existing_alert_settings(db_session):
+    """A pentest pass found re-saving an already-wishlisted item without
+    the notify flags (e.g. a bare `{"variant_id": "..."}`) silently
+    turned a previously-on alert off — the old `bool = False` default
+    was indistinguishable from "explicitly turn this off". Omitting a
+    flag entirely must leave it as it was."""
+    customer = _make_customer(db_session, phone="+919333300023")
+    _, variant = _seed_variant(db_session, slug="wl20")
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id,
+        payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True, notify_on_discount=True),
+    )
+
+    item, created = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+    )
+    assert created is False
+    assert item.notify_on_restock is True
+    assert item.notify_on_discount is True
+
+    # An explicit False still turns it off.
+    item2, _ = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id,
+        payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=False),
+    )
+    assert item2.notify_on_restock is False
+    assert item2.notify_on_discount is True  # untouched — still omitted
+
+
+def test_add_to_wishlist_survives_a_concurrent_insert_race(db_session, monkeypatch):
+    """A pentest pass found `add_to_wishlist` was a plain
+    check-then-insert: two concurrent adds of the same
+    never-before-wishlisted variant could both pass the "does it exist"
+    check and both attempt the insert, and the loser hit the unique
+    constraint as a raw, unhandled 500. Simulated here by inserting a
+    competing row for the same (customer_id, variant_id) *after* this
+    call's own existence check has already run but *before* its insert —
+    the exact interleaving two real concurrent requests would race into
+    on Postgres's row-level locking."""
+    from app.modules.wishlist import service as wl_service
+
+    customer = _make_customer(db_session, phone="+919333300024")
+    _, variant = _seed_variant(db_session, slug="wl21")
+
+    real_existing_entry = wl_service._existing_entry
+    calls = {"n": 0}
+
+    def racing_existing_entry(db, *, customer_id, variant_id):
+        calls["n"] += 1
+        result = real_existing_entry(db, customer_id=customer_id, variant_id=variant_id)
+        if calls["n"] == 1:
+            # Simulate a concurrent request's insert landing in between
+            # this call's own existence check and its own insert attempt.
+            db.add(Wishlist(customer_id=customer_id, variant_id=variant_id, notify_on_restock=True))
+            db.flush()
+        return result
+
+    monkeypatch.setattr(wl_service, "_existing_entry", racing_existing_entry)
+
+    item, created = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+    )
+    assert created is False  # lost the race — treated as an update, not a crash
+    assert item.notify_on_restock is True  # the "winning" concurrent row's flag, untouched
+    assert db_session.query(Wishlist).filter_by(customer_id=customer.id, variant_id=variant.id).count() == 1
+
+
+def test_wishlist_size_is_capped(db_session):
+    customer = _make_customer(db_session, phone="+919333300025")
+    original_cap = wishlist_service._MAX_WISHLIST_ITEMS
+    wishlist_service._MAX_WISHLIST_ITEMS = 2
+    try:
+        for i in range(2):
+            _, variant = _seed_variant(db_session, slug=f"wl22-{i}")
+            _, created = wishlist_service.add_to_wishlist(
+                db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+            )
+            assert created is True
+
+        _, one_too_many = _seed_variant(db_session, slug="wl22-overflow")
+        with pytest.raises(HTTPException) as exc_info:
+            wishlist_service.add_to_wishlist(
+                db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=one_too_many.id)
+            )
+        assert exc_info.value.status_code == 400
+    finally:
+        wishlist_service._MAX_WISHLIST_ITEMS = original_cap
+
+
+def test_wishlist_size_cap_does_not_block_updating_an_existing_item(db_session):
+    """The cap only applies to a genuinely new row — a full wishlist must
+    still be editable (e.g. toggling an existing item's alert flags)."""
+    customer = _make_customer(db_session, phone="+919333300026")
+    original_cap = wishlist_service._MAX_WISHLIST_ITEMS
+    wishlist_service._MAX_WISHLIST_ITEMS = 1
+    try:
+        _, variant = _seed_variant(db_session, slug="wl23")
+        wishlist_service.add_to_wishlist(
+            db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+        )
+        item, created = wishlist_service.add_to_wishlist(
+            db_session, customer_id=customer.id,
+            payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True),
+        )
+        assert created is False
+        assert item.notify_on_restock is True
+    finally:
+        wishlist_service._MAX_WISHLIST_ITEMS = original_cap
+
+
+def test_restock_alert_fires_after_order_cancellation_restocks_a_sold_out_variant(db_session, fake_whatsapp):
+    """A pentest pass found `_restock_cancelled_order`
+    (orders/service.py) restocked a cancelled order's variants directly
+    without ever calling `notify_restock_alerts` — unlike a manual
+    `adjust_stock`, so a shopper waiting on a variant that only came
+    back into stock via a cancellation never heard about it."""
+    from app.modules.cart import service as cart_service
+    from app.modules.orders import service as order_service
+    from app.modules.orders.models import OrderStatus
+    from app.modules.orders.schemas import PlaceOrderIn
+    from app.modules.settings import service as settings_service
+    from app.modules.settings.schemas import ServiceablePincodeIn
+
+    settings_service.create_pincode(
+        db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti", cod_enabled=True)
+    )
+    buyer = _make_customer(db_session, phone="+919333300027")
+    product, variant = _seed_variant(db_session, slug="wl24", stock=1)
+    cart = cart_service.get_or_create_cart(db_session, customer=buyer, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=buyer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="12 Main St", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+    assert db_session.get(ProductVariant, variant.id).stock_qty == 0  # sold out
+
+    watcher = _make_customer(db_session, phone="+919333300028")
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=watcher.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+
+    fake_whatsapp.sent.clear()  # drop the order-confirmation send from place_order above
+    order_service.transition_order_status(db_session, order, OrderStatus.CANCELLED, staff_id=None)
+    db_session.commit()
+
+    restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
+    assert len(restock_sends) == 1
+    assert restock_sends[0]["to_phone"] == watcher.phone

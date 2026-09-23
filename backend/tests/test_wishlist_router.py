@@ -115,3 +115,22 @@ def test_add_withdrawn_product_404s_via_http(client, db_session):
 
     resp = client.post("/api/v1/wishlist", json={"variant_id": variant.id}, headers=headers)
     assert resp.status_code == 404, resp.text
+
+
+def test_re_add_returns_200_and_preserves_flags_via_http(client, db_session):
+    """A pentest pass found re-saving an already-wishlisted item always
+    answered 201 (even though it only updated flags on an existing row)
+    and silently reset any previously-on alert to off when the flags
+    were omitted from the request."""
+    customer, token = _customer_with_token(db_session, phone="+919333400006")
+    headers = {"Authorization": f"Bearer {token}"}
+    _, variant = _seed_variant(db_session, slug="wlhttp5")
+
+    resp = client.post(
+        "/api/v1/wishlist", json={"variant_id": variant.id, "notify_on_restock": True}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+
+    resp2 = client.post("/api/v1/wishlist", json={"variant_id": variant.id}, headers=headers)
+    assert resp2.status_code == 200, resp2.text
+    assert resp2.json()["notify_on_restock"] is True  # preserved, not silently reset to False

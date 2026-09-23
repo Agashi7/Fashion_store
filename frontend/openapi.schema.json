@@ -5439,7 +5439,7 @@
                     "required": true
                 },
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "Successful Response",
                         "content": {
                             "application/json": {
@@ -13592,14 +13592,26 @@
                         "title": "Variant Id"
                     },
                     "notify_on_restock": {
-                        "type": "boolean",
-                        "title": "Notify On Restock",
-                        "default": false
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Notify On Restock"
                     },
                     "notify_on_discount": {
-                        "type": "boolean",
-                        "title": "Notify On Discount",
-                        "default": false
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Notify On Discount"
                     }
                 },
                 "type": "object",

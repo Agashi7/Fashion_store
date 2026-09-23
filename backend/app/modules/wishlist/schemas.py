@@ -5,8 +5,16 @@ from pydantic import BaseModel, Field
 
 class WishlistAddIn(BaseModel):
     variant_id: str
-    notify_on_restock: bool = False
-    notify_on_discount: bool = False
+    # `None` (the default) means "leave this flag alone" — a pentest
+    # pass found re-saving an already-wishlisted item without the flags
+    # explicit (e.g. `{"variant_id": "..."}`) silently reset any
+    # previously-on alert to off, since the old `bool = False` default
+    # was indistinguishable from "the caller explicitly wants this off".
+    # wishlist/service.py::add_to_wishlist only overwrites a flag when
+    # the caller actually sent a value for it; omitted entirely, a new
+    # row still defaults to off, same as before.
+    notify_on_restock: bool | None = None
+    notify_on_discount: bool | None = None
 
 
 class WishlistItemOut(BaseModel):

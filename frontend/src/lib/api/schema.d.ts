@@ -4288,16 +4288,10 @@ export interface components {
         WishlistAddIn: {
             /** Variant Id */
             variant_id: string;
-            /**
-             * Notify On Restock
-             * @default false
-             */
-            notify_on_restock: boolean;
-            /**
-             * Notify On Discount
-             * @default false
-             */
-            notify_on_discount: boolean;
+            /** Notify On Restock */
+            notify_on_restock?: boolean | null;
+            /** Notify On Discount */
+            notify_on_discount?: boolean | null;
         };
         /** WishlistItemOut */
         WishlistItemOut: {
@@ -7493,7 +7487,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

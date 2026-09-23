@@ -16,7 +16,8 @@ flagging it here rather than inventing an extra column the spec doesn't
 list.
 """
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.cart.models import Cart
@@ -27,11 +28,36 @@ from app.modules.wishlist.models import Wishlist
 from app.modules.wishlist.schemas import WishlistAddIn, WishlistItemOut
 from app.tasks.notification_tasks import send_whatsapp_template
 
+# A pentest pass found no upper bound at all on a single customer's
+# wishlist — every item costs two extra queries in `list_wishlist`
+# (bounded below by batching, see that function's own comment), but an
+# unbounded row count is still an easy, pointless way to bloat the table.
+# Generous for a real shopper (a full seasonal catalogue is nowhere near
+# this many variants) — this is a sanity cap, not a product limit.
+_MAX_WISHLIST_ITEMS = 200
 
-def add_to_wishlist(db: Session, *, customer_id: str, payload: WishlistAddIn) -> Wishlist:
+
+def _existing_entry(db: Session, *, customer_id: str, variant_id: str) -> Wishlist | None:
+    return db.execute(
+        select(Wishlist).where(Wishlist.customer_id == customer_id, Wishlist.variant_id == variant_id)
+    ).scalar_one_or_none()
+
+
+def _apply_notify_flags(existing: Wishlist, payload: WishlistAddIn) -> None:
+    # `None` means "the caller didn't send this flag" — leave it as-is.
+    # See WishlistAddIn's own comment on the silent-reset bug this fixes.
+    if payload.notify_on_restock is not None:
+        existing.notify_on_restock = payload.notify_on_restock
+    if payload.notify_on_discount is not None:
+        existing.notify_on_discount = payload.notify_on_discount
+
+
+def add_to_wishlist(db: Session, *, customer_id: str, payload: WishlistAddIn) -> tuple[Wishlist, bool]:
     """Upserts: re-adding an already-wishlisted variant just updates its
     notify flags rather than raising a 409 — one call covers both "save
-    this" and "change my alert preferences for it"."""
+    this" and "change my alert preferences for it". Returns
+    `(item, created)` so the router can answer 201 only for an actual
+    new save, 200 for an update to an existing one."""
     variant = db.get(ProductVariant, payload.variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
@@ -63,24 +89,55 @@ def add_to_wishlist(db: Session, *, customer_id: str, payload: WishlistAddIn) ->
                 "Verify your phone number (via OTP) to turn on restock/price alerts",
             )
 
-    existing = db.execute(
-        select(Wishlist).where(Wishlist.customer_id == customer_id, Wishlist.variant_id == payload.variant_id)
-    ).scalar_one_or_none()
+    existing = _existing_entry(db, customer_id=customer_id, variant_id=payload.variant_id)
     if existing is not None:
-        existing.notify_on_restock = payload.notify_on_restock
-        existing.notify_on_discount = payload.notify_on_discount
+        _apply_notify_flags(existing, payload)
         db.commit()
         db.refresh(existing)
-        return existing
+        return existing, False
+
+    count = db.execute(
+        select(func.count()).select_from(Wishlist).where(Wishlist.customer_id == customer_id)
+    ).scalar_one()
+    if count >= _MAX_WISHLIST_ITEMS:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Your wishlist is full (max {_MAX_WISHLIST_ITEMS} items) — remove something first",
+        )
 
     item = Wishlist(
         customer_id=customer_id, variant_id=payload.variant_id,
-        notify_on_restock=payload.notify_on_restock, notify_on_discount=payload.notify_on_discount,
+        notify_on_restock=payload.notify_on_restock or False, notify_on_discount=payload.notify_on_discount or False,
     )
-    db.add(item)
+    try:
+        # A pentest pass found this was a plain check-then-insert: two
+        # concurrent adds of the same never-before-wishlisted variant
+        # can both pass the `_existing_entry` check above and both
+        # attempt the insert, and the loser hits the
+        # (customer_id, variant_id) unique constraint as a raw,
+        # unhandled IntegrityError -> 500 (only reproducible against
+        # Postgres's real row locking, not SQLite's single-writer test
+        # runs). A SAVEPOINT here (same pattern as
+        # payments/service.py::handle_webhook_event's own replay guard)
+        # catches the collision without poisoning the outer transaction,
+        # and the loser just falls back to the same upsert the "already
+        # existed" branch above takes — the two racing requests end up
+        # in exactly the state they would have in serial order, not a 500.
+        with db.begin_nested():
+            db.add(item)
+            db.flush()
+    except IntegrityError:
+        existing = _existing_entry(db, customer_id=customer_id, variant_id=payload.variant_id)
+        if existing is None:
+            raise  # not actually a (customer_id, variant_id) collision — re-raise as-is
+        _apply_notify_flags(existing, payload)
+        db.commit()
+        db.refresh(existing)
+        return existing, False
+
     db.commit()
     db.refresh(item)
-    return item
+    return item, True
 
 
 def remove_from_wishlist(db: Session, *, customer_id: str, wishlist_id: str) -> None:
@@ -91,11 +148,9 @@ def remove_from_wishlist(db: Session, *, customer_id: str, wishlist_id: str) -> 
     db.commit()
 
 
-def wishlist_item_out(db: Session, item: Wishlist) -> WishlistItemOut | None:
-    variant = db.get(ProductVariant, item.variant_id)
+def _wishlist_item_out(item: Wishlist, variant: ProductVariant | None, product: Product | None) -> WishlistItemOut | None:
     if variant is None:
         return None  # defensive only — variants are never hard-deleted in this schema
-    product = db.get(Product, variant.product_id)
     return WishlistItemOut(
         id=item.id, variant_id=variant.id, product_id=variant.product_id,
         product_name=product.name if product else "", product_slug=product.slug if product else "",
@@ -106,10 +161,42 @@ def wishlist_item_out(db: Session, item: Wishlist) -> WishlistItemOut | None:
     )
 
 
+def wishlist_item_out(db: Session, item: Wishlist) -> WishlistItemOut | None:
+    variant = db.get(ProductVariant, item.variant_id)
+    product = db.get(Product, variant.product_id) if variant is not None else None
+    return _wishlist_item_out(item, variant, product)
+
+
 def list_wishlist(db: Session, customer_id: str) -> list[WishlistItemOut]:
+    """Capped by `_MAX_WISHLIST_ITEMS` at insert time (add_to_wishlist),
+    so this can never return an unbounded number of rows. Batches the
+    variant/product lookups into two extra queries total instead of two
+    *per item* — a pentest pass flagged the old per-item
+    `wishlist_item_out` (still kept above for its one remaining caller,
+    router.py's own POST response) as an easy N+1 for a list this size."""
     stmt = select(Wishlist).where(Wishlist.customer_id == customer_id).order_by(Wishlist.created_at.desc())
     items = db.execute(stmt).scalars().all()
-    return [out for item in items if (out := wishlist_item_out(db, item)) is not None]
+    if not items:
+        return []
+
+    variant_ids = {item.variant_id for item in items}
+    variants = {
+        v.id: v for v in db.execute(select(ProductVariant).where(ProductVariant.id.in_(variant_ids))).scalars().all()
+    }
+    product_ids = {v.product_id for v in variants.values()}
+    products = (
+        {p.id: p for p in db.execute(select(Product).where(Product.id.in_(product_ids))).scalars().all()}
+        if product_ids else {}
+    )
+
+    out = []
+    for item in items:
+        variant = variants.get(item.variant_id)
+        product = products.get(variant.product_id) if variant is not None else None
+        result = _wishlist_item_out(item, variant, product)
+        if result is not None:
+            out.append(result)
+    return out
 
 
 def move_to_cart(db: Session, *, customer_id: str, wishlist_id: str, cart: Cart, quantity: int) -> Cart:
