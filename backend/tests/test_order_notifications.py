@@ -77,3 +77,65 @@ def test_intermediate_transitions_send_no_notification(db_session, fake_whatsapp
     notify_order_status(db_session, order)
 
     assert fake_whatsapp.sent == []
+
+
+# --- N3 pentest fix: a broker failure must never propagate back to a -------
+# --- caller whose own state change is already committed --------------------
+
+
+def test_broker_failure_queuing_whatsapp_does_not_raise_and_email_still_queues(db_session, fake_email, monkeypatch):
+    """A pentest pass found `.delay()` — a synchronous call to the
+    broker — was never guarded: a broker failure (Redis down, a network
+    blip) raised straight out of notify_order_status, into a caller
+    whose order status change was *already committed*. Reproduced live:
+    the caller had no way to tell that apart from the state change
+    itself failing, surfaced as a 500, and a retry of the same request
+    hit the order's own state machine on an already-transitioned order
+    and got a 409 — with the email backup never even queued, since the
+    WhatsApp queue attempt (which failed) always ran first."""
+    from app.modules.orders.notifications import notify_order_status
+    from app.tasks.notification_tasks import send_whatsapp_template
+
+    customer = _make_customer(db_session, phone="+919333300004")
+    customer.email = "backup@example.com"
+    db_session.commit()
+    order = _seed_and_place_cod_order(db_session, customer)
+    fake_email.sent.clear()
+
+    def _broker_down(**kwargs):
+        raise ConnectionError("simulated broker failure")
+
+    monkeypatch.setattr(send_whatsapp_template, "delay", _broker_down)
+
+    # Must not raise, even though queuing WhatsApp just failed — the
+    # order's own status change (already committed by place_order
+    # above) must never be put at risk by a notification-layer failure.
+    notify_order_status(db_session, order)
+
+    # The email backup must still have been attempted independently —
+    # not skipped just because the WhatsApp queue attempt (which always
+    # runs first) failed.
+    assert len(fake_email.sent) == 1
+    assert fake_email.sent[0]["to_email"] == "backup@example.com"
+
+
+def test_broker_failure_queuing_email_does_not_raise(db_session, fake_whatsapp, monkeypatch):
+    from app.modules.orders.notifications import notify_order_status
+    from app.tasks.notification_tasks import send_email_template
+
+    customer = _make_customer(db_session, phone="+919333300005")
+    customer.email = "backup2@example.com"
+    db_session.commit()
+    order = _seed_and_place_cod_order(db_session, customer)
+    fake_whatsapp.sent.clear()
+
+    def _broker_down(**kwargs):
+        raise ConnectionError("simulated broker failure")
+
+    monkeypatch.setattr(send_email_template, "delay", _broker_down)
+
+    notify_order_status(db_session, order)  # must not raise
+
+    # WhatsApp, queued first, still succeeded independently of the
+    # email queue attempt's own failure right after it.
+    assert len(fake_whatsapp.sent) == 1

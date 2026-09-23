@@ -55,5 +55,17 @@ def dispatch_broadcast(
         after={"scheduled_at": str(broadcast.scheduled_at) if broadcast.scheduled_at else None},
     )
     db.commit()
+    # A pentest pass found queuing the Celery send before this commit
+    # let a fast worker see the still-DRAFT row and silently no-op —
+    # queuing only once the SCHEDULED status is durably committed
+    # closes that race. See service.py::dispatch_broadcast's own
+    # comment.
+    service.queue_broadcast_send(broadcast)
+    # Refreshed *after* queuing, not before: in test/eager-Celery mode
+    # the send just ran synchronously, on its own DB session, all the
+    # way to SENT/FAILED — refreshing now reflects that real current
+    # state rather than the SCHEDULED snapshot from a moment ago. In
+    # production (a real async worker) this still just shows SCHEDULED,
+    # correctly, since the worker genuinely hasn't run yet.
     db.refresh(broadcast)
     return broadcast

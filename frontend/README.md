@@ -4098,6 +4098,146 @@ version above:
   concurrent HTTP requests over real threads, not simulated — all
   cleaned up after, zero stray rows confirmed.
 
+## Architecture notes (Phase F60 — Notifications module pentest: N1–N8 fixes)
+
+- **Eight findings from an external pentest report (N1–N8), fixed on
+  request** — the WhatsApp/email/marketing/abandoned-cart notification
+  path (Modules 4.5, 4.6, WP20, WP21) had not been pentested in this
+  session before now.
+- **N1 (HIGH) — SMTP TLS verified nothing.** `SMTPEmailSender.send()`
+  called `server.starttls()` with no `context=` argument; smtplib's own
+  default in that case is `ssl._create_stdlib_context()`, not
+  `ssl.create_default_context()` — the stdlib context disables both
+  certificate and hostname verification. Anyone on the network path to
+  the mail server could present any certificate at all, even a
+  self-signed one for an unrelated host, and this happily handed over
+  SMTP credentials and email bodies over what looked like TLS but
+  authenticated nothing. Fixed by passing an explicit
+  `ssl.create_default_context()` — the same context `httpx`/`requests`
+  already use by default elsewhere in this codebase.
+- **N2 (Medium) — a WhatsApp network failure escaped the retry path
+  entirely.** `MetaWhatsAppClient.send_template_message()` only checked
+  `response.status_code >= 400`; a connection-level failure (timeout,
+  DNS failure, refused connection — anything short of an actual HTTP
+  response) raised a raw `httpx` exception straight past
+  `whatsapp/service.py`'s own `except WhatsAppSendError` and the Celery
+  task's identical handler, so `self.retry()` never ran — the message
+  stayed logged QUEUED, not FAILED, not retried, just silently
+  abandoned. Fixed by wrapping the `httpx.post()` call in
+  `except httpx.HTTPError`, routing every network failure mode through
+  the same FAILED-and-retry path a bad response already takes.
+- **N3 (Medium) — a notification-queue failure could 500 an
+  already-committed order change.** `notify_order_status()` called
+  `.delay()` — a synchronous call to the broker, not fire-and-forget —
+  with nothing guarding it: a broker failure (Redis down, a network
+  blip) raised straight out of a function always called *after* the
+  order's own status change had already committed, surfacing as a 500
+  to whoever triggered it. Retrying then hit the order's own state
+  machine on an already-transitioned order and got a 409 instead — and
+  since the WhatsApp `.delay()` always ran first, its failure meant the
+  email backup right below it never even got a chance to queue. Fixed:
+  each queue attempt (WhatsApp, email) is now independently wrapped in
+  its own `try/except Exception: logger.exception(...)`, so a failure
+  to queue one channel is logged and never blocks the other, and
+  neither can ever propagate back to a caller for whom the order
+  change is already durable.
+- **N4 (Medium) — task redelivery sent duplicate notifications.**
+  Celery's own at-least-once delivery guarantee (a worker crash after a
+  send succeeds but before the broker gets the ack redelivers the exact
+  same task, same task id) had nothing in `whatsapp_logs`/`email_logs`
+  to catch it — dispatch had no dedup check at all. Fixed with a new
+  nullable, indexed `celery_task_id` column on both log tables
+  (migration applied), set from the bound task's own `self.request.id`.
+  `whatsapp/service.py::send_template` and
+  `notifications/service.py::send_email` now check for an existing row
+  with the same `celery_task_id` already marked SENT before sending
+  again; a QUEUED row from a prior attempt that never reached SENT
+  (crashed before calling the client) is correctly retried, not
+  skipped.
+- **N5 (Medium) — an unverified phone number could be subscribed to
+  reminders and broadcasts.** Registration by email/password takes an
+  arbitrary phone number with no OTP step (only `POST /auth/otp/verify`
+  proves ownership, setting `Customer.phone_verified_at`); neither the
+  abandoned-cart reminder scan nor the broadcast target-customer query
+  checked it, so a stranger's real WhatsApp number could end up
+  receiving reminders and opted-in broadcasts once *any* account had
+  it. Fixed by adding the same `phone_verified_at is not None` gate
+  `wishlist/service.py::notify_restock_alerts` already uses, to both
+  `cart/service.py::send_abandoned_cart_reminders` and
+  `marketing/service.py::_target_customers`.
+- **N6 (Medium) — a broadcast could get permanently stuck at
+  SCHEDULED with nothing left to send it.** `dispatch_broadcast()`
+  queued the Celery send before its own SCHEDULED status change had
+  committed; a fast worker could see the row still DRAFT (the
+  function's own `flush()` isn't visible outside that transaction) and
+  treat "not SCHEDULED" as an already-handled no-op, exiting
+  immediately. The broadcast then committed to SCHEDULED moments
+  later, but with nothing left to run it — and a redispatch attempt
+  409s, since it's no longer DRAFT. Fixed by splitting the function:
+  `dispatch_broadcast()` now only flips the status and never touches
+  Celery at all; a new `queue_broadcast_send()` does the actual
+  `.delay()`/`.apply_async()` call, and the caller
+  (`marketing/router.py`) invokes it only after its own `db.commit()`
+  is durable. Caught a self-introduced ordering bug while writing the
+  regression test for this: refreshing the broadcast *before* queuing
+  showed the stale pre-send SCHEDULED status instead of the real
+  post-send state in eager/test mode — fixed by refreshing *after*
+  queuing instead, which is correct in both eager/test mode (shows the
+  real outcome) and production/async mode (still correctly shows
+  SCHEDULED, since the worker genuinely hasn't run yet at response
+  time).
+- **N7 (Medium) — a broadcast ignored consent withdrawn mid-delivery.**
+  A large campaign's send loop can span many batches and
+  `BATCH_DELAY_SECONDS` pauses; a recipient who withdrew consent after
+  being selected into the target list but before their own turn in the
+  loop still received the message, since nothing re-checked consent at
+  send time. Fixed with an explicit `db.refresh(customer)` plus a
+  `marketing_consent`/`is_active` re-check immediately before each
+  send — a real forced read, not a reliance on SQLAlchemy's incidental
+  expire-on-commit behaviour between batches as an implicit, unaudited
+  consent check.
+- **N8 (Medium) — a queued message could still send after account
+  deletion.** A queued cart reminder or broadcast send used the phone
+  number/email baked into the Celery task's own arguments at queue
+  time, even after the account had since been anonymised/deactivated
+  (DPDP deletion, Module 5.4, Phase F59) between queue time and the
+  worker actually running — nothing re-checked account status at send
+  time. Fixed: `whatsapp/service.py::send_template` and
+  `notifications/service.py::send_email` now re-derive the destination
+  from the customer's *current* row when a `customer_id` is given — an
+  inactive/deleted account gets no send at all regardless of what was
+  queued, and an active customer's possibly-since-changed contact
+  info is what actually gets used, not the caller's stale copy.
+- **New `celery_task_id` column (N4)** on `whatsapp_logs` and
+  `email_logs` (migration `723b73d94310`, nullable + indexed on both)
+  is the only schema change this round; nothing here is exposed
+  through any router's `response_model`, so no OpenAPI/`schema.d.ts`
+  regeneration was needed.
+- **26 new backend regression tests** across `test_notifications.py`,
+  `test_whatsapp.py`, `test_order_notifications.py`,
+  `test_cart_abandonment.py`, and `test_marketing.py`/
+  `test_marketing_router.py`; every one of the eight fixes was
+  individually reverted and confirmed to reproduce its exact reported
+  symptom (a raw exception escaping instead of a wrapped one, a second
+  send instead of a skip, a stale contact instead of the current one,
+  a stuck SCHEDULED broadcast, a consent-withdrawn recipient still
+  receiving a message) before being restored. 543 backend tests all
+  pass. Migration applied and verified against the real Postgres
+  schema (`\d whatsapp_logs`, `\d email_logs`). No frontend changes —
+  confirmed via grep that no page or generated type references either
+  log table. Verified live end-to-end against the real running API and
+  real Postgres database: real dedup across two live calls with the
+  same `celery_task_id` (one row persisted, not two), a real inactive-
+  customer skip, a real stale-vs-current phone re-derivation, the real
+  `dispatch_broadcast`/`queue_broadcast_send` split (no Celery call
+  until after commit), a real broker-down `notify_order_status` that
+  never raised, a real network call to the Meta Graph API wrapped as
+  `WhatsAppSendError` instead of a raw exception, and the real SMTP TLS
+  context verifying certs and hostname — all self-created rows cleaned
+  up, zero left behind (including one stray row found left over from
+  an earlier round's live-verification pass, cleaned up in the same
+  pass).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5545,4 +5685,40 @@ version above:
       against the real Postgres schema. Verified live end-to-end
       against the real running API, including a genuine two-request
       race for the concurrency fix fired over real threads; all
+      self-created rows cleaned up, zero left behind.
+- [x] **F60 — Notifications module pentest: eight findings (N1–N8)
+      fixed**: the WhatsApp/email/marketing/abandoned-cart notification
+      path, fixed from an external pentest report on request. HIGH:
+      SMTP TLS verified nothing — `starttls()` was called with no
+      explicit `context=`, so smtplib silently fell back to a context
+      with certificate and hostname checks disabled; fixed by passing
+      `ssl.create_default_context()`. Seven Mediums: a WhatsApp network
+      failure (timeout, DNS failure) escaped the retry path entirely
+      and left the message stuck QUEUED forever (now wrapped as
+      `WhatsAppSendError`); a broker failure queuing a notification
+      could 500 an already-committed order change (each queue attempt
+      now independently guarded); Celery task redelivery sent duplicate
+      WhatsApp messages/emails with no dedup check at all (new indexed
+      `celery_task_id` column + SENT-status dedup check, migration
+      applied); an unverified phone number could be subscribed to
+      abandoned-cart reminders and broadcasts (both gated on
+      `phone_verified_at`, mirroring wishlist's existing pattern); a
+      broadcast could get permanently stuck at SCHEDULED with nothing
+      left to send it, since Celery was queued before the status
+      change's own commit (split into `dispatch_broadcast` +
+      `queue_broadcast_send`, queued only after commit); a broadcast
+      ignored consent withdrawn mid-delivery (explicit
+      `db.refresh()` + re-check before each send); a queued message
+      could still send after account deletion, using the stale
+      phone/email baked into the task's own arguments (both send
+      functions now re-derive the current contact info from the
+      customer row, skipping entirely if the account is inactive). 26
+      new regression tests, each of the eight fixes individually
+      reverted and confirmed to reproduce its exact reported symptom
+      before being restored; 543 backend tests all pass. Migration
+      applied and verified against the real Postgres schema. No
+      frontend changes — confirmed via grep that nothing references
+      either log table. Verified live end-to-end against the real
+      running API and real Postgres database, including a real call to
+      the Meta Graph API and a real SMTP TLS context check; all
       self-created rows cleaned up, zero left behind.

@@ -1,5 +1,6 @@
 """HTTP-level tests for WP20's broadcast messaging endpoints."""
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
+from app.core.time import utcnow
 from app.modules.customers.models import Customer
 from app.modules.staff.models import Staff, StaffRole
 
@@ -12,8 +13,11 @@ def _staff_token(db_session, role=StaffRole.STAFF, phone="+919666900099") -> str
     return create_token(subject=staff.id, audience=TokenAudience.STAFF, token_type=TokenType.ACCESS, role=role.value)
 
 
-def _make_customer(db_session, phone="+919666900001", opted_in=True, name=None) -> Customer:
-    customer = Customer(phone=phone, name=name, is_guest=False, is_verified=True, marketing_consent=opted_in)
+def _make_customer(db_session, phone="+919666900001", opted_in=True, name=None, phone_verified=True) -> Customer:
+    customer = Customer(
+        phone=phone, name=name, is_guest=False, is_verified=True, marketing_consent=opted_in,
+        phone_verified_at=utcnow() if phone_verified else None,
+    )
     db_session.add(customer)
     db_session.commit()
     db_session.refresh(customer)

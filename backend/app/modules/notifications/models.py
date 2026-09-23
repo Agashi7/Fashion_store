@@ -31,3 +31,6 @@ class EmailLog(UUIDPKMixin, TimestampMixin, Base):
         Enum(EmailStatus, native_enum=False), default=EmailStatus.QUEUED, nullable=False
     )
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # See whatsapp/models.py::WhatsAppLog.celery_task_id's own comment —
+    # same dedup fix, same reasoning, mirrored here.
+    celery_task_id: Mapped[str | None] = mapped_column(String(155), nullable=True, index=True)

@@ -9,8 +9,11 @@ from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
 
 
-def _make_customer(db_session, phone="+919444400001", is_active=True) -> Customer:
-    customer = Customer(phone=phone, is_guest=False, is_verified=True, is_active=is_active)
+def _make_customer(db_session, phone="+919444400001", is_active=True, phone_verified=True) -> Customer:
+    customer = Customer(
+        phone=phone, is_guest=False, is_verified=True, is_active=is_active,
+        phone_verified_at=utcnow() if phone_verified else None,
+    )
     db_session.add(customer)
     db_session.commit()
     db_session.refresh(customer)
@@ -143,6 +146,26 @@ def test_second_scan_does_not_resend_until_cart_changes_again(db_session, fake_w
 def test_inactive_customer_is_skipped(db_session, fake_whatsapp):
     customer = _make_customer(db_session, phone="+919444400007", is_active=False)
     variant = _seed_variant(db_session, slug="ac6")
+    cart = _make_cart(db_session, customer=customer, updated_at=utcnow() - timedelta(hours=10))
+    _add_item(db_session, cart, variant)
+
+    sent = cart_service.send_abandoned_cart_reminders(db_session)
+    assert sent == 0
+    assert fake_whatsapp.sent == []
+
+
+# --- N5 pentest fix: an unverified phone must never receive a reminder -----
+
+
+def test_customer_with_unverified_phone_is_skipped(db_session, fake_whatsapp):
+    """A pentest pass found this never checked `phone_verified_at` — an
+    account registered by email/password (no OTP step on that path)
+    could accumulate a cart and have this reminder texted to whatever
+    phone number was typed in, real owner or not. Reproduced through
+    registration: register with a stranger's real number, add items,
+    go idle."""
+    customer = _make_customer(db_session, phone="+919444400009", phone_verified=False)
+    variant = _seed_variant(db_session, slug="ac8")
     cart = _make_cart(db_session, customer=customer, updated_at=utcnow() - timedelta(hours=10))
     _add_item(db_session, cart, variant)
 

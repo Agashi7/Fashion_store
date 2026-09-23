@@ -47,7 +47,7 @@ def send_whatsapp_template(
     try:
         whatsapp_service.send_template(
             db, whatsapp_client.get_whatsapp_client(), to_phone=to, template_name=template_name, params=params,
-            customer_id=customer_id, order_id=order_id,
+            customer_id=customer_id, order_id=order_id, celery_task_id=self.request.id,
         )
     except WhatsAppSendError as exc:
         raise self.retry(exc=exc) from exc
@@ -102,7 +102,7 @@ def send_email_template(
 
         email_service.send_email(
             db, email_client.get_email_client(), to_email=to, template_name=template_name, context=context,
-            customer_id=customer_id, order_id=order_id, attachments=attachments,
+            customer_id=customer_id, order_id=order_id, attachments=attachments, celery_task_id=self.request.id,
         )
     except EmailSendError as exc:
         raise self.retry(exc=exc) from exc

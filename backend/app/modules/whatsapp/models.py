@@ -36,3 +36,13 @@ class WhatsAppLog(UUIDPKMixin, TimestampMixin, Base):
         Enum(WhatsAppStatus, native_enum=False), default=WhatsAppStatus.QUEUED, nullable=False
     )
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # A pentest pass found Celery's own at-least-once delivery guarantee
+    # (a worker crash after a send succeeds but before the broker gets
+    # the ack redelivers the exact same task, same task id) had nothing
+    # here to catch it — dispatch had no dedup check at all, so a
+    # redelivered task sent the same WhatsApp message twice. Set from
+    # the bound task's own `self.request.id` (app/tasks/notification_tasks.py);
+    # NULL for the rare direct (non-Celery) caller, e.g. a test calling
+    # whatsapp/service.py::send_template straight — those aren't subject
+    # to broker redelivery, so there's nothing to dedup against.
+    celery_task_id: Mapped[str | None] = mapped_column(String(155), nullable=True, index=True)

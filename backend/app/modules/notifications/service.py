@@ -11,9 +11,11 @@ retry, never an error surfaced to whoever queued the send.
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
+from app.modules.customers.models import Customer
 from app.modules.notifications.client import EmailSender, EmailSendError
 from app.modules.notifications.models import EmailLog, EmailStatus
 from app.modules.notifications.templates import get_email_template_spec
@@ -49,8 +51,37 @@ def send_email(
     customer_id: str | None = None,
     order_id: str | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
-) -> EmailLog:
+    celery_task_id: str | None = None,
+) -> EmailLog | None:
     spec = get_email_template_spec(template_name)  # raises ValueError for an unregistered name — a caller bug, not a send failure
+
+    if celery_task_id is not None:
+        # See whatsapp/service.py::send_template's identical comment —
+        # a redelivered Celery task (broker at-least-once delivery)
+        # otherwise sent the same email twice with no dedup at all.
+        already_sent = db.execute(
+            select(EmailLog).where(EmailLog.celery_task_id == celery_task_id, EmailLog.status == EmailStatus.SENT)
+        ).scalar_one_or_none()
+        if already_sent is not None:
+            logger.info("email_send_skipped_duplicate_task", extra={"celery_task_id": celery_task_id})
+            return already_sent
+
+    if customer_id is not None:
+        # See whatsapp/service.py::send_template's identical comment —
+        # a queued send otherwise still went out using the email baked
+        # into the task's own arguments even after the account had
+        # since been anonymised/deactivated, since nothing re-checked
+        # account status at send time.
+        customer = db.get(Customer, customer_id)
+        if customer is None or not customer.is_active:
+            logger.info(
+                "email_send_skipped_inactive_customer",
+                extra={"customer_id": customer_id, "template_name": template_name},
+            )
+            return None
+        if customer.email:
+            to_email = customer.email
+
     try:
         subject = spec.subject_template.format(**context)
     except KeyError as exc:
@@ -67,7 +98,7 @@ def send_email(
 
     log = EmailLog(
         customer_id=customer_id, order_id=order_id, to_email=to_email, template_name=template_name,
-        status=EmailStatus.QUEUED,
+        status=EmailStatus.QUEUED, celery_task_id=celery_task_id,
     )
     db.add(log)
     db.commit()

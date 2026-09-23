@@ -76,39 +76,71 @@ def get_broadcast_or_404(db: Session, broadcast_id: str) -> Broadcast:
 
 
 def dispatch_broadcast(db: Session, broadcast_id: str) -> Broadcast:
-    """Moves a DRAFT to SCHEDULED and hands off to Celery — either
-    `.delay()` for an immediate send (scheduled_at unset or already
-    past) or `.apply_async(eta=...)` for a one-time future send.
-    Deliberately not Celery Beat: Beat is for *recurring* schedules
-    (WP21's abandoned-cart reminder), this is a single send at a single
-    point in time, which `eta` is built for directly.
+    """Moves a DRAFT to SCHEDULED. Does not commit — the caller
+    (marketing/router.py) pairs this with its own audit_log row
+    (RBAC-3 pattern).
 
-    Does not commit — the caller (marketing/router.py) pairs this with
-    its own audit_log row (RBAC-3 pattern).
+    Deliberately does NOT also queue the Celery send, unlike most of
+    this codebase's "flip a status, then hand off to Celery" functions:
+    a pentest pass found queuing here, before this status change is
+    actually committed, let a fast worker pick up the job and see the
+    row still DRAFT (this function's own `flush()` is only visible
+    inside this same not-yet-committed transaction, never to the
+    worker's own connection) — `execute_broadcast_send` treats
+    "not SCHEDULED" as an already-handled no-op and returns immediately,
+    so the send silently never happens. The broadcast then commits to
+    SCHEDULED for real moments later, but with nothing left to run it —
+    stuck there permanently, since a redispatch attempt 409s (it's no
+    longer DRAFT). See `queue_broadcast_send` below: the caller must
+    call it only after this change's own commit is durable.
     """
-    # Deferred: app/tasks/marketing_tasks.py imports execute_broadcast_send
-    # from this same module at its top level, so importing send_broadcast
-    # back at this module's top level would be a circular import.
-    from app.tasks.marketing_tasks import send_broadcast
-
     broadcast = get_broadcast_or_404(db, broadcast_id)
     if broadcast.status != BroadcastStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This broadcast has already been {broadcast.status.value}")
 
     broadcast.status = BroadcastStatus.SCHEDULED
     db.flush()
+    return broadcast
+
+
+def queue_broadcast_send(broadcast: Broadcast) -> None:
+    """Hands the broadcast off to Celery — either `.delay()` for an
+    immediate send (scheduled_at unset or already past) or
+    `.apply_async(eta=...)` for a one-time future send. Deliberately
+    not Celery Beat: Beat is for *recurring* schedules (WP21's
+    abandoned-cart reminder), this is a single send at a single point
+    in time, which `eta` is built for directly.
+
+    Call only after `dispatch_broadcast`'s own SCHEDULED status change
+    has actually committed — see that function's own comment on why.
+    """
+    # Deferred: app/tasks/marketing_tasks.py imports execute_broadcast_send
+    # from this same module at its top level, so importing send_broadcast
+    # back at this module's top level would be a circular import.
+    from app.tasks.marketing_tasks import send_broadcast
 
     if broadcast.scheduled_at and broadcast.scheduled_at > utcnow():
         send_broadcast.apply_async(kwargs={"broadcast_id": broadcast.id}, eta=broadcast.scheduled_at)
     else:
         send_broadcast.delay(broadcast_id=broadcast.id)
-    return broadcast
 
 
 def _target_customers(db: Session, broadcast: Broadcast) -> list[Customer]:
     # ALL_OPTED_IN is the only segment v1 implements (see models.py) —
     # this is where a future segment would add further filtering.
-    stmt = select(Customer).where(Customer.marketing_consent.is_(True), Customer.is_active.is_(True))
+    #
+    # `phone_verified_at.isnot(None)` — a pentest pass found this
+    # missing: `POST /customers/me/marketing-consent` lets *any*
+    # authenticated customer opt in, including one registered by
+    # email/password against a phone they never proved they own (no
+    # OTP step on that path — see Customer.phone_verified_at's own
+    # comment). Without this gate, a broadcast would text a stranger's
+    # real WhatsApp number. Same check wishlist/service.py's own
+    # restock/price-drop alerts and this module's abandoned-cart
+    # reminder already apply for the identical reason.
+    stmt = select(Customer).where(
+        Customer.marketing_consent.is_(True), Customer.is_active.is_(True), Customer.phone_verified_at.isnot(None)
+    )
     return list(db.execute(stmt).scalars().all())
 
 
@@ -134,6 +166,25 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
         for batch_start in range(0, len(recipients), BATCH_SIZE):
             batch = recipients[batch_start : batch_start + BATCH_SIZE]
             for customer in batch:
+                # A pentest pass found a recipient who withdrew consent
+                # *after* being selected into `recipients` above but
+                # before their own turn in this loop still received the
+                # message — this loop can span many batches and
+                # BATCH_DELAY_SECONDS pauses for a large campaign, and
+                # even within one batch, several synchronous sends'
+                # worth of real time passes before a given recipient's
+                # turn. `db.refresh()` forces a real read regardless of
+                # this session's own expiration state, rather than
+                # leaning on SQLAlchemy's incidental expire-on-commit
+                # behavior between batches as an implicit, unaudited
+                # consent check.
+                db.refresh(customer)
+                if not customer.marketing_consent or not customer.is_active:
+                    logger.info(
+                        "broadcast_recipient_skipped_consent_withdrawn",
+                        extra={"broadcast_id": broadcast.id, "customer_id": customer.id},
+                    )
+                    continue
                 try:
                     send_template(
                         db, client, to_phone=customer.phone, template_name=broadcast.message_template,

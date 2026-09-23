@@ -361,7 +361,14 @@ def send_abandoned_cart_reminders(db: Session) -> int:
         if cart.last_reminder_sent_at is not None and cart.last_reminder_sent_at >= cart.updated_at:
             continue  # already reminded since this cart last changed
         customer = db.get(Customer, cart.customer_id)
-        if customer is None or not customer.is_active:
+        # A pentest pass found this never checked `phone_verified_at` —
+        # an account registered by email/password (which takes an
+        # arbitrary phone with no OTP step, see Customer.phone_verified_at's
+        # own comment) could accumulate a cart and have this reminder
+        # texted to a stranger's real number. Same gate
+        # wishlist/service.py::notify_restock_alerts already applies at
+        # send time for the identical reason.
+        if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
         send_whatsapp_template.delay(
             to=customer.phone, template_name="abandoned_cart_reminder",

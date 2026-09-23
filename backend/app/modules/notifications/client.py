@@ -13,6 +13,7 @@ rather than pulling in a provider SDK, same "thin gateway interface"
 principle as the Razorpay/WhatsApp clients (Risk R2).
 """
 import smtplib
+import ssl
 from abc import ABC, abstractmethod
 from email.message import EmailMessage
 from functools import lru_cache
@@ -68,7 +69,23 @@ class SMTPEmailSender(EmailSender):
         try:
             with smtplib.SMTP(self._host, self._port, timeout=10) as server:
                 if self._use_tls:
-                    server.starttls()
+                    # A pentest pass found this called `starttls()` with
+                    # no `context=` argument — smtplib's own default in
+                    # that case is `ssl._create_stdlib_context()`, NOT
+                    # `ssl.create_default_context()`, and the stdlib
+                    # context disables both certificate and hostname
+                    # verification (`CERT_NONE`). That's a well-known
+                    # smtplib footgun, not a hypothetical: anyone on the
+                    # network path to the mail server could present any
+                    # certificate at all — even a self-signed one for an
+                    # unrelated host — and this would happily hand over
+                    # SMTP credentials and the email body over what
+                    # looks like TLS but authenticates nothing.
+                    # `create_default_context()` is the same context
+                    # `requests`/`httpx` use by default elsewhere in this
+                    # codebase — real CA verification, real hostname
+                    # matching.
+                    server.starttls(context=ssl.create_default_context())
                 if self._username:
                     server.login(self._username, self._password)
                 server.send_message(message)
