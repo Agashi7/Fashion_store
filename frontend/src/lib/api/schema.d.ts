@@ -3812,8 +3812,6 @@ export interface components {
             id: string;
             /** Product Id */
             product_id: string;
-            /** Customer Id */
-            customer_id: string;
             /** Customer Name */
             customer_name: string;
             /** Rating */

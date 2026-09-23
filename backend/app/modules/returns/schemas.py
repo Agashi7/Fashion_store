@@ -11,7 +11,7 @@ class ReturnResolveIn(BaseModel):
         default=None,
         description="Defaults per REV-3 if omitted: gateway refund for prepaid orders, store credit for COD",
     )
-    note: str | None = None
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class ReturnOut(BaseModel):

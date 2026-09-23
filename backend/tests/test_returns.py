@@ -120,12 +120,29 @@ def test_request_return_after_delivery_succeeds(db_session):
 
 
 def test_return_window_closed_rejects_request(db_session):
-    """REV-1."""
-    settings_service.update_settings(db_session, StoreSettingsUpdateIn(return_window_days=0))
+    """REV-1. `return_window_days` can no longer be set to 0 (a pentest
+    pass found it had no lower bound either, alongside the missing
+    upper bound this same round fixed) — the window is closed here by
+    backdating delivery well past a genuinely minimal 1-day window
+    instead."""
+    from datetime import timedelta
+
+    from app.core.time import utcnow
+    from app.modules.orders.models import OrderStatusLog
+
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(return_window_days=1))
     customer = _make_customer(db_session, phone="+919777700003")
     variant = _seed_variant(db_session, slug="rtn3")
     order = _place_order(db_session, customer, delivery_method="cod", pincode="629003", variants_qty=[(variant, 1)])
     order = _advance_to_delivered(db_session, order)
+
+    delivered_log = (
+        db_session.query(OrderStatusLog)
+        .filter_by(order_id=order.id, status=OrderStatus.DELIVERED)
+        .one()
+    )
+    delivered_log.changed_at = utcnow() - timedelta(days=10)
+    db_session.commit()
 
     with pytest.raises(HTTPException) as exc_info:
         returns_service.request_return(

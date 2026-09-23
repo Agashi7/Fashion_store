@@ -44,19 +44,16 @@ def get_delivered_at(order: Order):
     return max(delivered_logs) if delivered_logs else None
 
 
-def request_return(
-    db: Session,
-    *,
-    order: Order,
-    customer_id: str,
-    order_item_id: str,
-    reason: ReturnReason,
-    photo_url: str | None,
-) -> Return:
-    """Does not commit internally on failure paths (raises before any
-    write); on success it commits and returns the created row — a
-    customer self-service action with no staff attribution to audit,
-    same as orders/service.py::self_service_cancel."""
+def validate_return_eligibility(db: Session, *, order: Order, customer_id: str, order_item_id: str) -> OrderItem:
+    """Checks-only, no writes — every REV-1/REV-2 guard `request_return`
+    itself needs, split out so the router can call this *before*
+    uploading a return photo. A pentest pass found the photo previously
+    uploaded to Cloudinary before any of these checks ran: a stranger's
+    return request against someone else's order still stored a file in
+    that victim order's folder before the 404 below ever fired. Returns
+    the validated `OrderItem` so a caller that already has it (this
+    function's own other caller, `request_return`) doesn't have to
+    re-fetch it."""
     if order.customer_id != customer_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
     if order.status != OrderStatus.DELIVERED:
@@ -88,6 +85,31 @@ def request_return(
     ).scalars().first()
     if existing is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A return request already exists for this item")
+
+    return order_item
+
+
+def request_return(
+    db: Session,
+    *,
+    order: Order,
+    customer_id: str,
+    order_item_id: str,
+    reason: ReturnReason,
+    photo_url: str | None,
+) -> Return:
+    """Does not commit internally on failure paths (raises before any
+    write); on success it commits and returns the created row — a
+    customer self-service action with no staff attribution to audit,
+    same as orders/service.py::self_service_cancel.
+
+    Re-validates via `validate_return_eligibility` even though the
+    router is expected to have already called it once before uploading
+    a photo — cheap given the rows are already loaded/cached, and it's
+    the only thing guarding the (tiny) window between that pre-check
+    and this actual write, same reasoning as the SAVEPOINT below.
+    """
+    validate_return_eligibility(db, order=order, customer_id=customer_id, order_item_id=order_item_id)
 
     ret = Return(order_id=order.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url)
     try:
@@ -220,7 +242,18 @@ def resolve_return(
     refund_amount = max(refund_amount, Decimal("0"))
 
     if effective_refund_type == RefundType.GATEWAY_REFUND:
-        if payment is None or payment.status != PaymentStatus.PAID or not payment.razorpay_payment_id:
+        # A pentest pass found this only ever accepted PaymentStatus.PAID
+        # — the *first* return on a multi-item prepaid order refunds
+        # fine and flips the payment to PARTIALLY_REFUNDED (below), but
+        # every *subsequent* item's return then hit this check and got
+        # rejected outright, pushing staff into giving store credit for
+        # money the shopper actually paid by card/UPI. A partial refund
+        # is still a captured, refundable payment.
+        if (
+            payment is None
+            or payment.status not in (PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
+            or not payment.razorpay_payment_id
+        ):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "This order has no captured gateway payment to refund")
 
         gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(refund_amount))

@@ -28,7 +28,12 @@ class StoreSettingsUpdateIn(BaseModel):
     cod_token_advance_enabled: bool | None = None
     cod_token_advance_amount: float | None = None
     reviews_auto_publish: bool | None = None
-    return_window_days: int | None = None
+    # A pentest pass found this had no upper bound — setting it to
+    # 1_000_000_000 made every return request crash with a raw 500
+    # (`delivered_at + timedelta(days=...)` overflowing Python's
+    # datetime range). 365 is a generous real-world ceiling (a full
+    # year's return window) for a single-store owner setting.
+    return_window_days: int | None = Field(default=None, ge=1, le=365)
     default_tax_rate_percent: float | None = None
 
 

@@ -4,11 +4,11 @@ endpoint (Module 6.3) lives on the products router
 (`GET /products/{slug}/reviews`), keyed by the same slug the rest of the
 PDP uses, rather than here.
 """
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db, require_any_staff
-from app.core.media import upload_image
+from app.core.media import read_and_validate_image_upload, upload_image
 from app.modules.audit.service import record_audit
 from app.modules.customers.models import Customer
 from app.modules.reviews import service
@@ -23,26 +23,41 @@ router = APIRouter(prefix="/reviews", tags=["reviews"])
 async def submit_review(
     order_item_id: str = Form(...),
     rating: int = Form(..., ge=1, le=5),
-    review_text: str = Form(..., min_length=1),
+    # `max_length` mirrors ReviewCreateIn.review_text's own bound — a
+    # pentest pass found a 2MB submission was accepted outright with no
+    # cap anywhere in the request path.
+    review_text: str = Form(..., min_length=1, max_length=5000),
     fit_feedback: FitFeedback | None = Form(default=None),
     photo: UploadFile | None = File(default=None),
     customer: Customer = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ) -> ReviewOut:
-    # Validated as raw Form fields above (ge/le, min_length) rather than by
-    # constructing ReviewCreateIn from unchecked input — a ValidationError
-    # from a Pydantic model built by hand inside a route body isn't caught
-    # by FastAPI's request-validation handling the way a declared
-    # parameter's is, so it would surface as a raw 500, not a clean 422.
+    # Validated as raw Form fields above (ge/le, min/max_length) rather
+    # than by constructing ReviewCreateIn from unchecked input — a
+    # ValidationError from a Pydantic model built by hand inside a route
+    # body isn't caught by FastAPI's request-validation handling the way
+    # a declared parameter's is, so it would surface as a raw 500, not a
+    # clean 422. The whitespace-only check `ReviewCreateIn`'s own
+    # validator does can't be expressed as a `Form(...)` constraint, so
+    # it's repeated here explicitly for the same reason.
+    if not review_text.strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Review text cannot be empty")
     payload = ReviewCreateIn(
         order_item_id=order_item_id, rating=rating, review_text=review_text, fit_feedback=fit_feedback
     )
-    review = service.submit_review(db, customer_id=customer.id, payload=payload)
+    # A pentest pass found the photo previously uploaded *after* the
+    # review row was already created and committed — a failed upload
+    # (Cloudinary down, a transient network error) left the shopper
+    # stuck with a permanent, photo-less review and no way to retry
+    # (submit_review's own duplicate check 409s any second attempt).
+    # Validating — and uploading — before the review is ever created
+    # means a failure here leaves nothing behind to get stuck with.
+    service.validate_review_eligibility(db, customer_id=customer.id, payload=payload)
+    photo_url = None
     if photo is not None:
-        contents = await photo.read()
-        review.photo_url = upload_image(contents, folder=f"reviews/{review.id}")
-        db.commit()
-        db.refresh(review)
+        contents = await read_and_validate_image_upload(photo)
+        photo_url = upload_image(contents, folder=f"reviews/{order_item_id}")
+    review = service.submit_review(db, customer_id=customer.id, payload=payload, photo_url=photo_url)
     return service.review_out(db, review)
 
 

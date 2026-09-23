@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_db, get_optional_customer, require_any_staff
-from app.core.media import upload_image
+from app.core.media import read_and_validate_image_upload, upload_image
 from app.modules.audit.service import record_audit
 from app.modules.cart.models import Cart
 from app.modules.cart.router import get_current_cart
@@ -266,9 +266,18 @@ async def request_return(
     if customer is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     order = service.get_order_or_404(db, order_id)
+    # A pentest pass found the photo used to upload to Cloudinary
+    # *before* any ownership/eligibility check ran — a stranger's
+    # request against someone else's order still got a 404, but only
+    # after a file had already been stored in that victim order's
+    # returns folder. Validating first means an ineligible request
+    # never uploads anything at all.
+    returns_service.validate_return_eligibility(
+        db, order=order, customer_id=customer.id, order_item_id=order_item_id
+    )
     photo_url = None
     if photo is not None:
-        contents = await photo.read()
+        contents = await read_and_validate_image_upload(photo)
         photo_url = upload_image(contents, folder=f"returns/{order_id}")
     return returns_service.request_return(
         db, order=order, customer_id=customer.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url,

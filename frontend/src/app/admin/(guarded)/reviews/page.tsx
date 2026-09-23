@@ -360,7 +360,7 @@ function ReviewerCell({ review }: { review: Review }) {
   return (
     <div className="flex items-center gap-2">
       <span
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarStyle(review.customer_id)}`}
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarStyle(review.id)}`}
       >
         {initials(review.customer_name)}
       </span>

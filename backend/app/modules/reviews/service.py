@@ -4,6 +4,7 @@ Ref: Master Plan WP15.
 """
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.cache import (
@@ -16,6 +17,7 @@ from app.core.cache import (
 from app.modules.customers.models import Customer
 from app.modules.orders.models import Order, OrderItem, OrderStatus
 from app.modules.products.models import ProductVariant
+from app.modules.returns.models import Return, ReturnStatus
 from app.modules.reviews.models import FitFeedback, Review, ReviewStatus
 from app.modules.reviews.schemas import FitFeedbackAggregateOut, ProductReviewsOut, ReviewCreateIn, ReviewOut
 from app.modules.settings.service import get_or_create_settings
@@ -25,17 +27,30 @@ def _customer_display_name(customer: Customer) -> str:
     """Public-facing only — unlike orders/service.py's
     get_customer_display_name (an admin-facing helper that falls back to
     guest_phone), a review is shown to every shopper, so a guest's phone
-    number must never appear here."""
-    return customer.name or "Verified Buyer"
+    number must never appear here. A pentest pass found this returned a
+    customer's *full* name verbatim ("Priya Ramasamy") to every visitor —
+    a DPDP-flavoured over-share for a field nobody asked to publish.
+    First name + last initial ("Priya R.") is the same "still a real
+    person, not a full dossier" compromise Flipkart/Myntra-style review
+    sections already use."""
+    if not customer.name:
+        return "Verified Buyer"
+    parts = customer.name.strip().split()
+    if len(parts) == 1:
+        return parts[0]
+    return f"{parts[0]} {parts[-1][0]}."
 
 
-def submit_review(db: Session, *, customer_id: str, payload: ReviewCreateIn) -> Review:
-    """Module 6.1 — verified-purchase only: tied to a specific order item
-    whose order has actually been DELIVERED, not just placed. The unique
-    constraint on order_item_id is the real enforcement of "one review
-    per purchase"; the explicit check here just turns that into a clean
-    409 instead of a raw IntegrityError.
-    """
+def validate_review_eligibility(db: Session, *, customer_id: str, payload: ReviewCreateIn) -> OrderItem:
+    """Checks-only, no writes — split out from `submit_review` the same
+    way `returns/service.py::validate_return_eligibility` is, so the
+    router can call this *before* uploading a review photo: a pentest
+    pass found the old flow created the `Review` row first and only
+    uploaded the photo afterward, so a failed upload (Cloudinary down,
+    a transient network error) left the shopper with a permanent,
+    photo-less review and no way to ever fix it — `submit_review`'s own
+    duplicate check would 409 any retry. Returns the validated
+    `OrderItem` so `submit_review` doesn't have to re-fetch it."""
     order_item = db.get(OrderItem, payload.order_item_id)
     if order_item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Order item not found")
@@ -47,10 +62,48 @@ def submit_review(db: Session, *, customer_id: str, payload: ReviewCreateIn) -> 
 
     existing = db.execute(
         select(Review).where(Review.order_item_id == payload.order_item_id)
-    ).scalar_one_or_none()
+    ).scalars().first()  # `.first()`, not `.scalar_one_or_none()` — see RV7's own comment below
     if existing is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "You've already reviewed this item")
 
+    # A pentest pass found a shopper could review an item they'd already
+    # returned for a refund — a "verified buyer" review staying up for
+    # stock they no longer own and were paid back for. Only a completed
+    # (REFUNDED) return blocks a review; a merely REQUESTED/APPROVED one
+    # doesn't, so a shopper can still honestly review an item while an
+    # exchange/return is pending.
+    refunded_return = db.execute(
+        select(Return).where(Return.order_item_id == payload.order_item_id, Return.status == ReturnStatus.REFUNDED)
+    ).scalar_one_or_none()
+    if refunded_return is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This item was returned for a refund and can no longer be reviewed")
+
+    variant = db.get(ProductVariant, order_item.variant_id)
+    if variant is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product no longer exists for this order item")
+
+    return order_item
+
+
+def submit_review(db: Session, *, customer_id: str, payload: ReviewCreateIn, photo_url: str | None = None) -> Review:
+    """Module 6.1 — verified-purchase only: tied to a specific order item
+    whose order has actually been DELIVERED, not just placed. The unique
+    constraint on order_item_id is the real enforcement of "one review
+    per purchase"; `validate_review_eligibility`'s own check just turns
+    the common case into a clean 409 instead of a raw IntegrityError.
+
+    `photo_url` is accepted directly (set by the caller after it has
+    already uploaded the file) rather than attached in a second write
+    after the fact — see `validate_review_eligibility`'s own comment on
+    the upload-ordering bug that fixed.
+
+    Re-validates via `validate_review_eligibility` even though the
+    router is expected to have already called it once before any photo
+    upload — cheap given the rows are already loaded/cached, and it's
+    the only thing guarding the window between that pre-check and this
+    actual write.
+    """
+    order_item = validate_review_eligibility(db, customer_id=customer_id, payload=payload)
     variant = db.get(ProductVariant, order_item.variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product no longer exists for this order item")
@@ -65,9 +118,22 @@ def submit_review(db: Session, *, customer_id: str, payload: ReviewCreateIn) -> 
         rating=payload.rating,
         review_text=payload.review_text,
         fit_feedback=payload.fit_feedback,
+        photo_url=photo_url,
         status=initial_status,
     )
-    db.add(review)
+    try:
+        # A pentest pass found submitting the same review twice at once
+        # (the exact race class as the returns module's own RT1) raised
+        # a raw, unhandled IntegrityError -> 500 instead of the intended
+        # 409 — `validate_review_eligibility`'s own check above is the
+        # fast common-case path, but can't close the race on its own.
+        # Same SAVEPOINT pattern as returns/service.py::request_return.
+        with db.begin_nested():
+            db.add(review)
+            db.flush()
+    except IntegrityError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "You've already reviewed this item") from None
+
     db.commit()
     db.refresh(review)
 
@@ -128,7 +194,7 @@ def moderate_review(db: Session, review_id: str, *, approve: bool) -> Review:
 def review_out(db: Session, review: Review) -> ReviewOut:
     customer = db.get(Customer, review.customer_id)
     return ReviewOut(
-        id=review.id, product_id=review.product_id, customer_id=review.customer_id,
+        id=review.id, product_id=review.product_id,
         customer_name=_customer_display_name(customer) if customer else "Verified Buyer",
         rating=review.rating, review_text=review.review_text, photo_url=review.photo_url,
         fit_feedback=review.fit_feedback, status=review.status, created_at=review.created_at,

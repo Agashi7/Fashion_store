@@ -244,3 +244,151 @@ def test_customer_with_no_name_shows_verified_buyer(db_session):
 
     out = review_service.get_product_reviews(db_session, product.id)
     assert out.reviews[0].customer_name == "Verified Buyer"
+
+
+# --- RV3/RV4/RV5/RV7 pentest fixes ------------------------------------------
+
+def test_customer_display_name_shows_first_name_and_last_initial(db_session):
+    """A pentest pass found this returned a customer's full name
+    verbatim to every public visitor — a DPDP-flavoured over-share.
+    First name + last initial keeps it recognisable without exposing
+    the full surname."""
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(reviews_auto_publish=True))
+    customer = _make_customer(db_session, phone="+919222399002", name="Priya Ramasamy")
+    product, variant = _seed_variant(db_session, slug="rev11")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631021")
+    review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Lovely"),
+    )
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert out.reviews[0].customer_name == "Priya R."
+
+
+def test_review_out_does_not_expose_customer_id(db_session):
+    """A pentest pass found ReviewOut leaked the reviewer's internal
+    account ID on a fully public endpoint."""
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(reviews_auto_publish=True))
+    customer = _make_customer(db_session, phone="+919222399003", name="Test Buyer")
+    product, variant = _seed_variant(db_session, slug="rev12")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631022")
+    review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=order.items[0].id, rating=5, review_text="Good"),
+    )
+
+    out = review_service.get_product_reviews(db_session, product.id)
+    assert not hasattr(out.reviews[0], "customer_id")
+    assert "customer_id" not in out.reviews[0].model_dump()
+
+
+def test_cannot_review_an_item_returned_for_a_refund(db_session):
+    """A pentest pass found a shopper could submit a "verified buyer"
+    review for an item they'd already returned and been refunded for."""
+    from app.modules.returns import service as returns_service
+    from app.modules.returns.models import ReturnReason
+    from app.modules.staff.models import Staff, StaffRole
+
+    customer = _make_customer(db_session, phone="+919222399004")
+    product, variant = _seed_variant(db_session, slug="rev13")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631023")
+    item = order.items[0]
+
+    staff = Staff(name="Returns Clerk", phone="+919222399099", password_hash="x", role=StaffRole.STAFF)
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.DAMAGED, photo_url=None,
+    )
+    returns_service.resolve_return(
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff.id,
+    )
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.submit_review(
+            db_session, customer_id=customer.id,
+            payload=ReviewCreateIn(order_item_id=item.id, rating=5, review_text="Still great!"),
+        )
+    assert exc_info.value.status_code == 400
+
+
+def test_a_pending_return_does_not_block_reviewing(db_session):
+    """Only a completed (REFUNDED) return blocks a review — a shopper
+    can still honestly review an item while a return/exchange request
+    is merely pending."""
+    from app.modules.returns import service as returns_service
+    from app.modules.returns.models import ReturnReason
+
+    customer = _make_customer(db_session, phone="+919222399005")
+    product, variant = _seed_variant(db_session, slug="rev14")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631024")
+    item = order.items[0]
+
+    returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.SIZE_FIT, photo_url=None,
+    )
+
+    review = review_service.submit_review(
+        db_session, customer_id=customer.id,
+        payload=ReviewCreateIn(order_item_id=item.id, rating=3, review_text="Decent, requesting an exchange"),
+    )
+    assert review.id is not None
+
+
+def test_whitespace_only_review_text_rejected():
+    with pytest.raises(ValueError):
+        ReviewCreateIn(order_item_id="x", rating=5, review_text="    ")
+
+
+def test_review_text_over_max_length_rejected():
+    with pytest.raises(ValueError):
+        ReviewCreateIn(order_item_id="x", rating=5, review_text="a" * 5001)
+
+
+def test_review_text_is_stripped():
+    payload = ReviewCreateIn(order_item_id="x", rating=5, review_text="  Great fit!  ")
+    assert payload.review_text == "Great fit!"
+
+
+def test_concurrent_duplicate_review_submission_does_not_500(db_session, monkeypatch):
+    """A pentest pass found submitting the same review twice at once
+    raised a raw IntegrityError -> 500 instead of the intended 409 —
+    the same unguarded race class as the returns module's RT1."""
+    from app.modules.reviews import service as review_service_module
+    from app.modules.reviews.models import Review
+
+    customer = _make_customer(db_session, phone="+919222399006")
+    product, variant = _seed_variant(db_session, slug="rev15")
+    order = _place_and_deliver(db_session, customer, variant, pincode="631025")
+    item = order.items[0]
+    payload = ReviewCreateIn(order_item_id=item.id, rating=4, review_text="Racing review")
+
+    real_validate = review_service_module.validate_review_eligibility
+    calls = {"n": 0}
+
+    def racing_validate(db, *, customer_id, payload):
+        calls["n"] += 1
+        result = real_validate(db, customer_id=customer_id, payload=payload)
+        if calls["n"] == 1:
+            db.add(
+                Review(
+                    order_item_id=payload.order_item_id, customer_id=customer_id, product_id=variant.product_id,
+                    rating=5, review_text="Winning concurrent review", status=ReviewStatus.PENDING,
+                )
+            )
+            db.flush()
+        return result
+
+    monkeypatch.setattr(review_service_module, "validate_review_eligibility", racing_validate)
+
+    with pytest.raises(HTTPException) as exc_info:
+        review_service.submit_review(db_session, customer_id=customer.id, payload=payload)
+    assert exc_info.value.status_code == 409
+
+    assert db_session.query(Review).filter_by(order_item_id=item.id).count() == 1

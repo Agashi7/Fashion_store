@@ -14,7 +14,17 @@ from app.db.mixins import UpdatedAtMixin
 
 class StoreSettings(UpdatedAtMixin, Base):
     __tablename__ = "store_settings"
-    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="single_row"),
+        # A pentest pass found `return_window_days` had no upper bound
+        # at the service layer — settings/schemas.py::StoreSettingsUpdateIn
+        # now rejects it there, but this is the same "belt and suspenders,
+        # not just the service layer" reasoning `single_row` above already
+        # documents: a 1e9-day window overflowed Python's own datetime
+        # range in returns/service.py::request_return, crashing every
+        # return request with a raw 500.
+        CheckConstraint("return_window_days >= 1 AND return_window_days <= 365", name="return_window_days_range"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
 

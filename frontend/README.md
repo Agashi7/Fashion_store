@@ -3603,6 +3603,105 @@ version above:
   500 instead of the intended 409 (the same unguarded race class as
   RT1, one module over).
 
+## Architecture notes (Phase F54 — Closing the returns/reviews pentest's remaining findings)
+
+- **All 10 remaining findings from F53's returns/reviews pentest**,
+  closed on request.
+- **RT3 — a partially-refunded prepaid order's second item couldn't be
+  gateway-refunded.** `resolve_return`'s gateway path only ever
+  accepted `PaymentStatus.PAID`; the first return on a multi-item
+  order flips the payment to `PARTIALLY_REFUNDED`, so every return
+  after that hit "no captured gateway payment to refund" and pushed
+  staff into store credit for money paid by card/UPI. Fixed by
+  accepting `PARTIALLY_REFUNDED` too — it's still a captured,
+  refundable payment. Verified live: two items on one prepaid order,
+  both refunded through the gateway, payment ends at `REFUNDED`.
+- **RT4 — a return photo uploaded before any eligibility check, with
+  no type/size validation.** Split `request_return`'s checks into a
+  new checks-only `validate_return_eligibility` (returns the
+  `OrderItem`, no writes) that the router now calls *before* touching
+  the upload — an ineligible request (wrong owner, not delivered,
+  window closed, duplicate) never reaches Cloudinary at all.
+  `request_return` itself still re-validates before writing, the same
+  "cheap re-check guards the race the pre-check can't close" reasoning
+  as its own SAVEPOINT. The photo itself now goes through a new shared
+  `core/media.py::read_and_validate_image_upload` (image-only,
+  5MB cap — the same check `customers/router.py`'s avatar upload
+  already had, just not shared) instead of an unchecked
+  `await photo.read()`. Verified live: a stranger's request against
+  someone else's order 404s with zero uploads made; a `.exe` renamed
+  as a photo 400s.
+- **RT5/RT7 — no bounds on `return_window_days` or a return's
+  resolution note.** `return_window_days` set to 1_000_000_000
+  overflowed Python's own `datetime` range and crashed every return
+  request with a raw 500; a resolution note had no length cap at all.
+  Fixed with Pydantic bounds (`return_window_days`: 1–365; `note`:
+  2000 chars) plus, for the window, the same "belt and suspenders, not
+  just the service layer" DB-level `CHECK` constraint
+  (`store_settings`'s own `single_row` constraint already documents
+  this reasoning) — migration `d4a8f1c3e9b2`.
+- **RV1/RV2 — review photos had no validation, and a failed upload
+  left the shopper permanently stuck.** Same shared image-upload
+  helper as RT4 fixes the missing type/size check. Separately: the
+  review row used to get created and committed *before* the photo
+  upload, so a failed upload (Cloudinary down, a network blip) left a
+  permanent, photo-less review with no way to retry — the duplicate
+  check would 409 any second attempt. `submit_review` now takes
+  `photo_url` directly rather than attaching it in a second write; the
+  router validates eligibility, uploads the photo, *then* creates the
+  review — a failed upload leaves nothing behind. Verified live and
+  via a router-level test that a failed upload can be retried
+  successfully afterward.
+- **RV3 — public reviews leaked the customer's internal account ID
+  and full name.** `ReviewOut.customer_id` is gone entirely — its one
+  actual use (the admin moderation UI's per-review avatar colour) now
+  hashes off the review's own `id` instead, which serves the identical
+  purpose without ever needing the customer's ID on the wire.
+  `_customer_display_name` now returns "Priya R." instead of "Priya
+  Ramasamy" — first name plus last initial, the same compromise
+  Flipkart/Myntra-style review sections already use. Verified live: a
+  submitted review's response body has no `customer_id` key.
+- **RV4 — a shopper could review an item they'd already returned for a
+  refund.** `validate_review_eligibility` now blocks submission when a
+  `REFUNDED` return exists for that order item — a merely
+  `REQUESTED`/`APPROVED` (still-pending) return does *not* block it,
+  so a shopper can still honestly review an item while an
+  exchange/return is in flight.
+- **RV5 — review text accepted whitespace-only or multi-megabyte
+  submissions.** `ReviewCreateIn.review_text` gained `max_length=5000`
+  and a validator that strips the text and rejects an empty result;
+  the router's own raw `Form(...)` declaration (kept separate on
+  purpose — see its own comment on why a hand-built Pydantic model's
+  `ValidationError` isn't caught the way a declared parameter's is)
+  got the matching `max_length` plus an explicit pre-check for the
+  whitespace-only case a `Form()` constraint can't express.
+- **RV6 — a withdrawn product's reviews stayed public.**
+  `GET /products/{slug}/reviews` now 404s when `not product.is_active`,
+  folded into the same "withdrawn = not found" shape the wishlist
+  pentest's own W1 fix already established for this product elsewhere
+  (PDP, PLP, wishlist). Verified live: the same product's reviews 200
+  before withdrawal, 404 after.
+- **RV7 — a concurrent duplicate review submission 500'd instead of
+  409ing.** The same race class as RT1, one module over.
+  `submit_review` now wraps its insert in a `db.begin_nested()`
+  SAVEPOINT and turns the resulting `IntegrityError` into the intended
+  409, same pattern as `request_return`'s own fix.
+- **17 new regression tests** across `test_returns_router.py` (5),
+  `test_reviews.py` (8), and `test_reviews_router.py` (4). 475 backend
+  tests all pass (458 + 17). `tsc --noEmit`, `eslint`, and a clean
+  production build all pass. OpenAPI schema changed
+  (`ReviewOut.customer_id` removed; `max_length`/bounds added to
+  `review_text`, `note`, and `return_window_days`) —
+  `openapi.schema.json`/`schema.d.ts` regenerated, and the admin
+  reviews page's avatar-colour hash switched from `review.customer_id`
+  to `review.id` to match. Re-verified live against the real Postgres
+  database with both migrations applied (the `CHECK` constraint and
+  the partial unique index from F53): withdrawn-product-reviews 404,
+  return-photo-before-check blocked with zero uploads, non-image photo
+  rejected, and a submitted review's response carries no `customer_id`
+  — all against self-created rows, cleaned up after, no real data
+  touched.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4873,3 +4972,41 @@ version above:
       products' reviews stay public; and a concurrent duplicate
       review submission 500s instead of 409ing, the same race class
       as the return-request one, unfixed.
+- [x] **F54 — Closed the returns/reviews pentest's remaining
+      findings**: all 10, on request. A partially-refunded prepaid
+      order's second item can now be gateway-refunded (the check
+      accepted only `PAID`, not `PARTIALLY_REFUNDED`, rejecting every
+      return after the first on a multi-item order). Return-request
+      eligibility split into a checks-only `validate_return_eligibility`
+      the router calls *before* uploading a photo, so an ineligible
+      request (wrong owner, not delivered, closed window, duplicate)
+      never uploads anything; the photo itself now goes through a new
+      shared `core/media.py::read_and_validate_image_upload`
+      (image-only, 5MB cap) instead of an unchecked read — same fix
+      applied to review photos. `return_window_days` bounded to 1–365
+      (Pydantic + a DB `CHECK` constraint, migration `d4a8f1c3e9b2` —
+      an unbounded value previously overflowed Python's `datetime` and
+      crashed every return request) and a resolution note capped at
+      2000 chars. A failed review-photo upload used to leave a
+      permanent, photo-less review with no way to retry — `submit_review`
+      now takes `photo_url` directly and the router uploads *before*
+      creating the review, so a failed upload leaves nothing behind.
+      `ReviewOut.customer_id` removed entirely (its one use, an admin
+      avatar colour, now hashes off the review's own `id`), and the
+      public display name shortened to "Priya R." instead of a full
+      name. A refunded item can no longer be reviewed (a merely
+      pending return doesn't block it). Review text now rejects
+      whitespace-only/multi-megabyte submissions. A withdrawn
+      product's reviews now 404 like everywhere else it's hidden. A
+      concurrent duplicate review submission now 409s instead of
+      500ing, via the same SAVEPOINT pattern as the return-request
+      fix. 17 new regression tests; 475 backend tests all pass; `tsc
+      --noEmit`, `eslint`, and a clean production build all pass.
+      OpenAPI schema changed (dropped `customer_id`; added length/
+      range bounds) — `openapi.schema.json`/`schema.d.ts` regenerated,
+      admin reviews page updated to match. Re-verified live against
+      the real Postgres database with both this round's and F53's
+      migrations applied: withdrawn-product-reviews 404, photo-upload-
+      before-check blocked with zero uploads, non-image photo
+      rejected, no `customer_id` on the wire — all self-created rows,
+      cleaned up after.

@@ -219,7 +219,13 @@ def get_product_reviews(slug: str, db: Session = Depends(get_db)) -> ProductRevi
     only this router does, the same layering reviews/router.py's own
     admin/customer endpoints use."""
     product = db.execute(select(Product).where(Product.slug == slug)).scalar_one_or_none()
-    if product is None:
+    # `not product.is_active` folded into the same 404 as "doesn't
+    # exist" — a pentest pass found a withdrawn product's reviews stayed
+    # publicly reachable at this URL even though the product itself is
+    # hidden everywhere else (PDP, PLP, wishlist — see the wishlist
+    # pentest's own W1 fix for the same "withdrawn = 404, not a
+    # different error shape" reasoning).
+    if product is None or not product.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
     return reviews_service.get_product_reviews(db, product.id)
 

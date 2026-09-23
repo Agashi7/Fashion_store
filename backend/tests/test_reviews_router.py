@@ -1,5 +1,7 @@
 """HTTP-level smoke test for WP15's review submission, moderation, and
 public product-reviews endpoints."""
+import pytest
+
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
 from app.modules.cart import service as cart_service
 from app.modules.customers.models import Customer
@@ -128,3 +130,106 @@ def test_public_product_reviews_for_new_product_is_empty(client, db_session):
     resp = client.get(f"/api/v1/products/{product.slug}/reviews")
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"average_rating": None, "review_count": 0, "fit_feedback": None, "reviews": []}
+
+
+# --- RV1/RV2/RV6 pentest fixes ----------------------------------------------
+
+def test_review_photo_rejects_non_image_and_oversized_files(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919222400003")
+    product, order = _place_and_deliver(db_session, customer, pincode="631103")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = client.post(
+        "/api/v1/reviews",
+        data={"order_item_id": order.items[0].id, "rating": 4, "review_text": "ok"},
+        files={"photo": ("malware.exe", b"MZ" + b"\0" * 100, "application/octet-stream")},
+        headers=headers,
+    )
+    assert resp.status_code == 400, resp.text
+
+    oversized = b"\0" * (5 * 1024 * 1024 + 1)
+    resp = client.post(
+        "/api/v1/reviews",
+        data={"order_item_id": order.items[0].id, "rating": 4, "review_text": "ok"},
+        files={"photo": ("big.jpg", oversized, "image/jpeg")},
+        headers=headers,
+    )
+    assert resp.status_code == 413, resp.text
+
+
+def test_review_photo_upload_failure_leaves_no_stuck_review(client, db_session, monkeypatch):
+    """A pentest pass found the old flow created the review row *before*
+    uploading the photo — a failed upload left the shopper stuck with a
+    permanent, photo-less review and no way to retry (the duplicate
+    check 409s any second attempt). With validation and upload both
+    happening before the review is created, a failed upload leaves
+    nothing behind, so a retry can still succeed."""
+    from app.modules.reviews import router as reviews_router
+
+    customer, token = _customer_with_token(db_session, phone="+919222400004")
+    product, order = _place_and_deliver(db_session, customer, pincode="631104")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def failing_upload(contents, folder):
+        raise RuntimeError("cloudinary is down")
+
+    monkeypatch.setattr(reviews_router, "upload_image", failing_upload)
+    # TestClient re-raises an unhandled server exception rather than
+    # turning it into a response (a real deployment would 500) — the
+    # thing actually under test is what's asserted next: no Review row
+    # left behind for the retry to collide with.
+    with pytest.raises(RuntimeError):
+        client.post(
+            "/api/v1/reviews",
+            data={"order_item_id": order.items[0].id, "rating": 4, "review_text": "great"},
+            files={"photo": ("a.jpg", b"fake image bytes", "image/jpeg")},
+            headers=headers,
+        )
+
+    monkeypatch.setattr(reviews_router, "upload_image", lambda contents, folder: "https://x/ok.jpg")
+    resp = client.post(
+        "/api/v1/reviews",
+        data={"order_item_id": order.items[0].id, "rating": 4, "review_text": "great, retrying"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text  # not a 409 — nothing was left behind by the failed attempt
+
+
+def test_withdrawn_product_reviews_404(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919222400005")
+    product, order = _place_and_deliver(db_session, customer, pincode="631105")
+    resp = client.post(
+        "/api/v1/reviews",
+        data={"order_item_id": order.items[0].id, "rating": 5, "review_text": "Nice"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    review_id = resp.json()["id"]
+    staff_token = _staff_token(db_session, phone="+919222400006")
+    client.patch(
+        f"/api/v1/reviews/admin/{review_id}/moderate", json={"approve": True},
+        headers={"Authorization": f"Bearer {staff_token}"},
+    )
+    resp = client.get(f"/api/v1/products/{product.slug}/reviews")
+    assert resp.status_code == 200
+    assert resp.json()["review_count"] == 1
+
+    product.is_active = False
+    db_session.commit()
+
+    resp = client.get(f"/api/v1/products/{product.slug}/reviews")
+    assert resp.status_code == 404, resp.text
+
+
+def test_public_review_response_does_not_include_customer_id(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919222400007")
+    product, order = _place_and_deliver(db_session, customer, pincode="631106")
+    resp = client.post(
+        "/api/v1/reviews",
+        data={"order_item_id": order.items[0].id, "rating": 5, "review_text": "Nice"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert "customer_id" not in resp.json()
+
+    staff_token = _staff_token(db_session, phone="+919222400008")
+    resp = client.get("/api/v1/reviews/admin", headers={"Authorization": f"Bearer {staff_token}"})
+    assert all("customer_id" not in r for r in resp.json())
