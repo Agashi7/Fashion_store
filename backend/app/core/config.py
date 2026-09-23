@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     LOGIN_MAX_ATTEMPTS_PER_WINDOW: int = 5
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
 
+    # --- Wishlist alerts (Module 1.8) ---
+    # A pentest pass found each 0->positive stock transition or price
+    # decrease fired a fresh WhatsApp alert with zero suppression — a
+    # staff member toggling a price down/up/down (testing values, a
+    # correction) re-spammed every opted-in shopper on every toggle. A
+    # Redis TTL cooldown, not a DB column: the schema deliberately has
+    # no "already notified" tracking (see wishlist/service.py's own
+    # docstring on why), and this doesn't need one either — same
+    # "rate limit via Redis, not a persisted column" idiom OTP/login
+    # throttling above already use.
+    WISHLIST_ALERT_COOLDOWN_SECONDS: int = 24 * 60 * 60  # 24 hours
+
     # --- CORS ---
     CORS_ORIGINS: list[AnyHttpUrl] = []
 

@@ -5,28 +5,32 @@ Celery notification tasks" per the spec's own Technical Implementation
 note — both fire through the same `send_whatsapp_template` task every
 other WhatsApp send in this codebase uses.
 
-No de-duplication/suppression tracking beyond the schema the spec
-itself defines (customer_id, variant_id, notify_on_restock,
-notify_on_discount, created_at — no "already notified" column): each
-0->positive stock transition and each price decrease fires a fresh
-alert. For a single small store where these are staff-triggered,
-manual actions (adjust_stock, a price edit), not high-frequency
-automated ones, that's an acceptable simplification, not a silent gap —
-flagging it here rather than inventing an extra column the spec doesn't
-list.
+De-duplication is a Redis TTL cooldown (`_claim_alert_cooldown`), not a
+DB column: the schema still only has what the spec itself defines
+(customer_id, variant_id, notify_on_restock, notify_on_discount,
+created_at, plus phone_verified_at's own gate — no "already notified"
+column). A pentest pass found sending with zero suppression at all let
+a staff member toggling a price down/up/down (testing values, a
+correction) re-spam every opted-in shopper once per toggle; see
+`_claim_alert_cooldown`'s own docstring.
 """
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.modules.cart.models import Cart
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.core.redis import get_redis
+from app.modules.cart.models import Cart, CartItem
 from app.modules.cart.service import add_item
 from app.modules.customers.models import Customer
 from app.modules.products.models import Product, ProductVariant
 from app.modules.wishlist.models import Wishlist
 from app.modules.wishlist.schemas import WishlistAddIn, WishlistItemOut
 from app.tasks.notification_tasks import send_whatsapp_template
+
+logger = get_logger(__name__)
 
 # A pentest pass found no upper bound at all on a single customer's
 # wishlist — every item costs two extra queries in `list_wishlist`
@@ -35,6 +39,52 @@ from app.tasks.notification_tasks import send_whatsapp_template
 # Generous for a real shopper (a full seasonal catalogue is nowhere near
 # this many variants) — this is a sanity cap, not a product limit.
 _MAX_WISHLIST_ITEMS = 200
+
+_ALERT_COOLDOWN_KEY_PREFIX = "wishlist:alert:"
+
+
+def _claim_alert_cooldown(*, customer_id: str, variant_id: str, kind: str) -> bool:
+    """True the first time this exact (customer, variant, kind) fires
+    within `WISHLIST_ALERT_COOLDOWN_SECONDS`; False (skip, don't resend)
+    if another send already claimed the window. `SET key val NX EX` is
+    atomic, so two near-simultaneous triggers (e.g. two rapid price
+    edits) can't both claim it and both send. Same Redis-TTL rate-limit
+    idiom as `customers/service.py::_check_and_bump_login_rate_limit`,
+    kept out of the DB schema on purpose — see this module's own
+    docstring."""
+    cooldown_seconds = get_settings().WISHLIST_ALERT_COOLDOWN_SECONDS
+    if cooldown_seconds <= 0:
+        # Redis' SET ... EX rejects a non-positive expiry outright — a
+        # deployment that sets this to 0 meaning "no cooldown" would
+        # otherwise crash every single alert send instead of getting
+        # the "no cooldown" behaviour it asked for.
+        return True
+    r = get_redis()
+    key = f"{_ALERT_COOLDOWN_KEY_PREFIX}{kind}:{customer_id}:{variant_id}"
+    return bool(r.set(key, "1", nx=True, ex=cooldown_seconds))
+
+
+def _send_wishlist_alert(*, customer: Customer, template_name: str, params: dict) -> None:
+    """A pentest pass found a broker outage (Redis/Celery unreachable)
+    here propagated straight up through `products/stock.py::adjust_stock`
+    or `products/service.py::update_variant`, turning an
+    already-committed stock/price change into a raw 500 for the staff
+    member who made it — the change had already saved; only the
+    notification failed. `.delay()` publishes synchronously and can
+    raise on a connection failure (WP07-T38's own principle —
+    "API failure never blocks an order/payment response" — applies
+    here too, just for a staff action instead of a checkout one), so a
+    failure here is logged and swallowed rather than left to blow up
+    the caller's response or block the rest of this alert batch."""
+    try:
+        send_whatsapp_template.delay(
+            to=customer.phone, template_name=template_name, params=params, customer_id=customer.id,
+        )
+    except Exception:
+        logger.exception(
+            "wishlist_alert_enqueue_failed",
+            extra={"customer_id": customer.id, "template_name": template_name},
+        )
 
 
 def _existing_entry(db: Session, *, customer_id: str, variant_id: str) -> Wishlist | None:
@@ -199,6 +249,13 @@ def list_wishlist(db: Session, customer_id: str) -> list[WishlistItemOut]:
     return out
 
 
+def _cart_line_quantity(db: Session, cart: Cart, variant_id: str) -> int:
+    line = db.execute(
+        select(CartItem).where(CartItem.cart_id == cart.id, CartItem.variant_id == variant_id)
+    ).scalar_one_or_none()
+    return line.quantity if line is not None else 0
+
+
 def move_to_cart(db: Session, *, customer_id: str, wishlist_id: str, cart: Cart, quantity: int) -> Cart:
     """Module 1.8 — "can move an item directly to cart." Removes the
     wishlist entry once it's in the cart; a shopper who changes their
@@ -207,7 +264,26 @@ def move_to_cart(db: Session, *, customer_id: str, wishlist_id: str, cart: Cart,
     if item is None or item.customer_id != customer_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Wishlist item not found")
 
+    # A pentest pass found this deleted the wishlist entry even when
+    # `add_item`'s existing-line branch was a silent no-op — e.g. the
+    # cart already holds this variant at the full available stock, so
+    # `min(existing.quantity + quantity, max(stock_qty, existing.quantity))`
+    # doesn't move at all. Nothing was actually moved, so the shopper
+    # lost the saved item and got nothing in the cart for it. Comparing
+    # the line's quantity before and after catches that silent-no-op
+    # case without needing `add_item` itself to report back what it did
+    # — an out-and-out failure (e.g. a fully sold-out variant with no
+    # existing line) already raises inside `add_item` before any of
+    # this runs, so the wishlist entry is left alone there too.
+    quantity_before = _cart_line_quantity(db, cart, item.variant_id)
     cart = add_item(db, cart, variant_id=item.variant_id, quantity=quantity)
+    quantity_after = _cart_line_quantity(db, cart, item.variant_id)
+    if quantity_after <= quantity_before:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Your cart already has all the available stock of this item",
+        )
+
     db.delete(item)
     db.commit()
     db.refresh(cart)
@@ -237,9 +313,10 @@ def notify_restock_alerts(db: Session, variant: ProductVariant) -> None:
         # addresses are deleted there) and kept firing alerts afterward.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
-        send_whatsapp_template.delay(
-            to=customer.phone, template_name="wishlist_back_in_stock",
-            params={"product_name": product.name}, customer_id=customer.id,
+        if not _claim_alert_cooldown(customer_id=customer.id, variant_id=variant.id, kind="restock"):
+            continue  # already alerted this customer about this variant recently
+        _send_wishlist_alert(
+            customer=customer, template_name="wishlist_back_in_stock", params={"product_name": product.name}
         )
 
 
@@ -256,7 +333,9 @@ def notify_discount_alerts(db: Session, variant: ProductVariant, *, new_price: f
         # rechecked at send time, not just at opt-in time.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
-        send_whatsapp_template.delay(
-            to=customer.phone, template_name="wishlist_price_drop",
-            params={"product_name": product.name, "new_price": str(new_price)}, customer_id=customer.id,
+        if not _claim_alert_cooldown(customer_id=customer.id, variant_id=variant.id, kind="discount"):
+            continue  # already alerted this customer about this variant recently
+        _send_wishlist_alert(
+            customer=customer, template_name="wishlist_price_drop",
+            params={"product_name": product.name, "new_price": str(new_price)},
         )

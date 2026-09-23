@@ -3447,6 +3447,74 @@ version above:
   — `openapi.schema.json` and the generated `schema.d.ts` regenerated
   and committed alongside.
 
+## Architecture notes (Phase F52 — Closing the wishlist pentest's last two findings)
+
+- **The two findings F51 left open**, closed on request:
+  - **`move_to_cart` deleted the wishlist entry even when nothing was
+    actually moved.** `add_item`'s existing-line branch caps a cart
+    line at the variant's real stock
+    (`min(existing.quantity + quantity, max(stock_qty, existing.quantity))`)
+    — if the cart already holds this variant at the full available
+    stock, that's a silent no-op. `move_to_cart` deleted the wishlist
+    row regardless, so the shopper lost their saved item and got
+    nothing added to the cart in exchange. Fixed by comparing the
+    cart line's quantity for this variant before and after the
+    `add_item` call: no real increase now raises a 400
+    ("Your cart already has all the available stock of this item")
+    and leaves the wishlist entry alone; a partial add (capped below
+    the requested quantity, but still real progress) still completes
+    and removes the entry, same as before. An outright failure (a
+    fully sold-out variant with no existing line) already raised
+    inside `add_item` before reaching any of this, so that path was
+    never actually broken. Verified live: filled a cart to a
+    variant's full stock, wishlisted the same variant, attempted
+    move-to-cart, got the 400, and confirmed the wishlist entry
+    survived — self-created rows, cleaned up after.
+  - **No suppression on repeat alerts, and a broker outage at send
+    time turned an already-committed change into a 500.** Two
+    separate gaps bundled under one finding:
+    - *No suppression*: each 0 -> positive stock crossing or price
+      decrease fired a fresh alert with zero de-duplication — a
+      staff member toggling a price or stock value back and forth
+      (testing, a correction) re-spammed every opted-in shopper on
+      every single toggle. Fixed with a Redis TTL cooldown
+      (`_claim_alert_cooldown`, atomic `SET key val NX EX`, same
+      rate-limit idiom `customers/service.py`'s OTP/login throttling
+      already uses) — 24 hours by default
+      (`WISHLIST_ALERT_COOLDOWN_SECONDS`), independent per
+      (customer, variant, alert kind), so a restock alert and a
+      discount alert for the same variant don't share a cooldown
+      slot. Deliberately a Redis key, not a DB column — this
+      module's own docstring already explains why the schema has no
+      "already notified" tracking. A misconfigured `0` (meant as
+      "disable the cooldown") is guarded explicitly: Redis' `SET ...
+      EX` rejects a non-positive expiry outright, so `0` now means
+      "never suppress" instead of crashing every send.
+    - *No failure isolation*: `send_whatsapp_template.delay(...)`
+      publishes synchronously and can raise on a broker connection
+      failure; that exception propagated straight up through
+      `products/stock.py::adjust_stock` or
+      `products/service.py::update_variant`, so a Redis/Celery
+      outage turned an already-committed stock or price change into
+      a raw 500 for the staff member who made it — the change had
+      already saved, only the notification failed. Fixed by wrapping
+      the send in `_send_wishlist_alert`, which logs and swallows a
+      send failure instead of letting it escape — the same
+      "API failure never blocks the primary action" principle
+      `app/tasks/notification_tasks.py` already documents for
+      WP07-T38, applied here to a staff action instead of a checkout
+      one.
+- **8 new regression tests.** The cooldown and failure-isolation
+  fixes are covered by tests rather than a live check — a live
+  broker outage would mean taking Redis down mid-session, and a live
+  24-hour cooldown isn't practically provable on demand; both are
+  exercised directly (a simulated `.delay()` failure that must not
+  propagate; the cooldown key inspected/cleared directly to prove
+  both the suppression and its expiry). 455 backend tests all pass
+  (447 + 8 new). No OpenAPI/type changes — no route signature or
+  response schema changed, only internal service logic and a new
+  (unexposed) settings field.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4648,3 +4716,29 @@ version above:
       (self-created rows, cleaned up after); the concurrency, cap, and
       cancelled-order-alert fixes are covered by dedicated tests
       instead, not a live check.
+- [x] **F52 — Closed the wishlist pentest's last two findings**: on
+      request. `move_to_cart` deleted the wishlist entry even when
+      `add_item` silently no-op'd (the cart already held the variant
+      at its full available stock) — fixed by comparing the cart
+      line's quantity before/after and raising a 400 instead of
+      deleting anything when nothing actually moved; a partial add
+      still completes normally. And alert sending had no suppression
+      (a staff member toggling a price/stock value back and forth
+      re-spammed every opted-in shopper each time) and no failure
+      isolation (a Redis/Celery outage at send time turned an
+      already-committed stock/price change into a raw 500) — fixed
+      with a Redis TTL cooldown (`_claim_alert_cooldown`, same
+      rate-limit idiom as OTP/login throttling, 24h default via
+      `WISHLIST_ALERT_COOLDOWN_SECONDS`, independent per
+      customer+variant+alert-kind, `0` explicitly meaning "disabled"
+      rather than crashing) and a `_send_wishlist_alert` wrapper that
+      logs and swallows a send failure instead of letting it escape,
+      matching the "API failure never blocks the primary action"
+      principle WP07-T38 already established elsewhere. 8 new
+      regression tests; 455 backend tests all pass. Re-verified the
+      move-to-cart fix live (self-created rows, cleaned up after);
+      the cooldown and failure-isolation fixes are covered by tests
+      instead, not a live check (a live broker outage or a real
+      24-hour wait aren't practical to prove on demand). No
+      OpenAPI/type changes — no route signature or response schema
+      changed.

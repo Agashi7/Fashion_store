@@ -480,3 +480,172 @@ def test_restock_alert_fires_after_order_cancellation_restocks_a_sold_out_varian
     restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
     assert len(restock_sends) == 1
     assert restock_sends[0]["to_phone"] == watcher.phone
+
+
+# --- Move-to-cart no-op fix + alert cooldown/failure-isolation fixes -------
+
+def test_move_to_cart_rejects_a_silent_no_op_and_keeps_the_wishlist_entry(db_session):
+    """A pentest pass found this deleted the wishlist entry even when
+    `add_item`'s existing-line branch was a no-op (the cart already
+    holds this variant at the full available stock) — the shopper lost
+    the saved item and got nothing added to the cart in exchange."""
+    customer = _make_customer(db_session, phone="+919333300029")
+    _, variant = _seed_variant(db_session, slug="wl25", stock=2)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=2)  # cart already at full stock
+
+    item, _ = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        wishlist_service.move_to_cart(db_session, customer_id=customer.id, wishlist_id=item.id, cart=cart, quantity=1)
+    assert exc_info.value.status_code == 400
+
+    assert db_session.get(Wishlist, item.id) is not None  # not deleted — nothing was actually moved
+    cart_detail = cart_service.get_cart_detail(db_session, cart, customer_id=customer.id)
+    assert cart_detail.items[0].quantity == 2  # unchanged
+
+
+def test_move_to_cart_still_works_when_it_actually_adds_something(db_session):
+    """Regression: a partial add (capped below the requested quantity by
+    available stock) still counts as progress and completes normally —
+    only a genuine zero-progress no-op is rejected."""
+    customer = _make_customer(db_session, phone="+919333300030")
+    _, variant = _seed_variant(db_session, slug="wl26", stock=3)
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)  # 1 of 3 in cart already
+
+    item, _ = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+    )
+
+    cart = wishlist_service.move_to_cart(
+        db_session, customer_id=customer.id, wishlist_id=item.id, cart=cart, quantity=10  # more than available
+    )
+
+    cart_detail = cart_service.get_cart_detail(db_session, cart, customer_id=customer.id)
+    assert cart_detail.items[0].quantity == 3  # capped at stock, not the full requested 10
+    assert db_session.get(Wishlist, item.id) is None  # deleted — real progress was made
+
+
+def test_restock_alert_is_suppressed_within_the_cooldown_window(db_session, fake_whatsapp):
+    """A pentest pass found zero suppression at all: a staff member
+    toggling a price/stock change back and forth re-spammed every
+    opted-in shopper on every single toggle."""
+    customer = _make_customer(db_session, phone="+919333300031")
+    _, variant = _seed_variant(db_session, slug="wl27", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)  # 0 -> 5: fires
+    stock_service.adjust_stock(db_session, variant.id, delta=-5)  # 5 -> 0
+    stock_service.adjust_stock(db_session, variant.id, delta=5)  # 0 -> 5 again: suppressed by the cooldown
+
+    restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
+    assert len(restock_sends) == 1
+
+
+def test_restock_alert_fires_again_once_the_cooldown_expires(db_session, fake_whatsapp):
+    """Simulates the cooldown window elapsing by clearing its Redis key
+    directly, rather than a 0-second TTL (Redis itself rejects `EX 0` as
+    an invalid expire time, in fakeredis and for real)."""
+    from app.core.redis import get_redis
+    from app.modules.wishlist.service import _ALERT_COOLDOWN_KEY_PREFIX
+
+    customer = _make_customer(db_session, phone="+919333300032")
+    _, variant = _seed_variant(db_session, slug="wl28", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    stock_service.adjust_stock(db_session, variant.id, delta=-5)
+    get_redis().delete(f"{_ALERT_COOLDOWN_KEY_PREFIX}restock:{customer.id}:{variant.id}")  # window "elapses"
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+
+    restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
+    assert len(restock_sends) == 2
+
+
+def test_discount_alert_has_its_own_independent_cooldown_from_restock(db_session, fake_whatsapp):
+    """The two alert kinds must not share a cooldown slot — a shopper who
+    gets a restock alert should still get a *separate* discount alert
+    for the same variant."""
+    customer = _make_customer(db_session, phone="+919333300033")
+    _, variant = _seed_variant(db_session, slug="wl29", price=1000, stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id,
+        payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True, notify_on_discount=True),
+    )
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=800))
+
+    assert len([s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]) == 1
+    assert len([s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_price_drop"]) == 1
+
+
+def test_broker_failure_sending_a_restock_alert_does_not_break_the_stock_adjustment(db_session, monkeypatch):
+    """A pentest pass found a broker outage (Redis/Celery unreachable) at
+    send time propagated straight up through `adjust_stock`, turning an
+    already-committed stock change into a raw 500 for the staff member
+    who made it — the stock change had already saved; only the
+    notification failed."""
+    from app.modules.wishlist import service as wl_service
+
+    customer = _make_customer(db_session, phone="+919333300034")
+    _, variant = _seed_variant(db_session, slug="wl30", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+
+    def boom(**kwargs):
+        raise ConnectionError("broker unreachable")
+
+    monkeypatch.setattr(wl_service.send_whatsapp_template, "delay", boom)
+
+    # Must not raise — the stock change is real and already committed by
+    # the time the alert send is even attempted.
+    updated = stock_service.adjust_stock(db_session, variant.id, delta=5)
+    assert updated.stock_qty == 5
+
+
+def test_broker_failure_sending_a_discount_alert_does_not_break_the_price_update(db_session, monkeypatch):
+    from app.modules.wishlist import service as wl_service
+
+    customer = _make_customer(db_session, phone="+919333300035")
+    _, variant = _seed_variant(db_session, slug="wl31", price=1000)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_discount=True)
+    )
+
+    def boom(**kwargs):
+        raise ConnectionError("broker unreachable")
+
+    monkeypatch.setattr(wl_service.send_whatsapp_template, "delay", boom)
+
+    updated = product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=500))
+    assert float(updated.price) == 500
+
+
+def test_alert_cooldown_disabled_when_configured_to_zero(db_session, fake_whatsapp, monkeypatch):
+    """A deployment setting the cooldown to 0 (meaning "no cooldown")
+    must get that behaviour, not a crash — Redis' `SET ... EX` rejects
+    a non-positive expiry outright."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "WISHLIST_ALERT_COOLDOWN_SECONDS", 0)
+    customer = _make_customer(db_session, phone="+919333300036")
+    _, variant = _seed_variant(db_session, slug="wl32", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    stock_service.adjust_stock(db_session, variant.id, delta=-5)
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+
+    restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
+    assert len(restock_sends) == 2  # cooldown disabled — nothing suppressed, and no crash
