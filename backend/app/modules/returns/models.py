@@ -14,7 +14,7 @@ REFUNDED — see the ReturnStatus.APPROVED note below.
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
@@ -50,6 +50,34 @@ class RefundType(str, enum.Enum):
 
 class Return(UUIDPKMixin, Base):
     __tablename__ = "returns"
+    # REV-2 — "at most one active return per order item" was only ever
+    # enforced in Python (returns/service.py::request_return's own
+    # select-then-insert check), never at the database. A pentest pass
+    # found two requests submitted at once (a double-tap is enough) both
+    # pass that check and both insert — proved live: a single ₹1000 item
+    # credited to a shopper's wallet *twice*, and a later return request
+    # for that same item then crashed outright (MultipleResultsFound —
+    # request_return's own check assumed at most one active row). A
+    # partial unique index closes the actual race, not just the common
+    # case: only one of REQUESTED/APPROVED/REFUNDED may exist per
+    # order_item_id at a time — REJECTED is deliberately excluded, so a
+    # rejected return doesn't block a genuine second attempt.
+    __table_args__ = (
+        # The WHERE clause matches what actually lands in the `status`
+        # column, not `ReturnStatus`'s lowercase `.value`s: `Enum(...,
+        # native_enum=False)` stores each member's `.name` ("REQUESTED"),
+        # not `.value` ("requested") — confirmed by inspecting a live row
+        # rather than assumed, after a first attempt using the lowercase
+        # values silently created an index whose WHERE clause matched no
+        # row at all, so the "unique" constraint never actually fired.
+        Index(
+            "uq_returns_active_order_item",
+            "order_item_id",
+            unique=True,
+            postgresql_where=text("status IN ('REQUESTED', 'APPROVED', 'REFUNDED')"),
+            sqlite_where=text("status IN ('REQUESTED', 'APPROVED', 'REFUNDED')"),
+        ),
+    )
 
     order_id: Mapped[str] = mapped_column(String(UUID_LENGTH), ForeignKey("orders.id"), nullable=False, index=True)
     order_item_id: Mapped[str] = mapped_column(

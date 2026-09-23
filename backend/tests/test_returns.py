@@ -433,3 +433,134 @@ def test_coupon_scoped_to_one_category_does_not_discount_the_other_lines_refund(
         db_session, ret_other.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
     )
     assert float(refund_other) == 1000.0  # full price — this line never had a discount
+
+
+# --- RT1/RT2 pentest fixes: concurrent double-refund on the same item ------
+
+def test_concurrent_duplicate_return_requests_do_not_both_succeed(db_session, monkeypatch):
+    """A pentest pass found two return requests submitted at once (a
+    double-tap is enough) could both pass the Python "does an active
+    return already exist" check and both insert — proved live: a single
+    Rs 1000 item got credited to a shopper's wallet *twice*. Simulated
+    here by injecting a competing insert between this call's own
+    existence check and its own insert, the exact interleaving two real
+    concurrent requests would race into."""
+    from app.modules.returns import service as returns_service_module
+
+    customer = _make_customer(db_session, phone="+919777700020")
+    variant = _seed_variant(db_session, slug="rtn20")
+    order = _place_order(db_session, customer, delivery_method="cod", pincode="629020", variants_qty=[(variant, 1)])
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+
+    real_select = returns_service_module.select
+    calls = {"n": 0}
+
+    def racing_select(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # A concurrent request's own insert lands in between this
+            # call's existence check and its own insert attempt.
+            db_session.add(
+                returns_service_module.Return(
+                    order_id=order.id, order_item_id=item.id, reason=ReturnReason.OTHER
+                )
+            )
+            db_session.flush()
+        return real_select(*args, **kwargs)
+
+    monkeypatch.setattr(returns_service_module, "select", racing_select)
+
+    with pytest.raises(HTTPException) as exc_info:
+        returns_service.request_return(
+            db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+            reason=ReturnReason.DAMAGED, photo_url=None,
+        )
+    assert exc_info.value.status_code == 409
+
+    active_count = (
+        db_session.query(returns_service_module.Return)
+        .filter_by(order_item_id=item.id)
+        .filter(returns_service_module.Return.status.in_(returns_service_module._ACTIVE_RETURN_STATUSES))
+        .count()
+    )
+    assert active_count == 1  # the race resolved to exactly one active return, not two
+
+
+def test_a_rejected_return_does_not_block_a_new_request_for_the_same_item(db_session):
+    """The partial unique index must only cover the active statuses —
+    a shopper whose first request was rejected can still try again."""
+    customer = _make_customer(db_session, phone="+919777700021")
+    variant = _seed_variant(db_session, slug="rtn21")
+    order = _place_order(db_session, customer, delivery_method="cod", pincode="629021", variants_qty=[(variant, 1)])
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+    staff_id = _make_staff_id(db_session, phone="+919777799021")
+
+    first = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    returns_service.resolve_return(
+        db_session, first.id, approve=False, refund_type=None, note="not eligible",
+        gateway=None, staff_id=staff_id,
+    )
+    db_session.commit()
+
+    second = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.DAMAGED, photo_url=None,
+    )
+    assert second.id != first.id
+    assert second.status == ReturnStatus.REQUESTED
+
+
+def test_concurrent_approval_of_the_same_return_does_not_double_refund(db_session, fake_gateway, monkeypatch):
+    """A pentest pass found `resolve_return` was a plain check-then-act
+    with nothing serializing two concurrent approvals — a staff
+    double-click, or two staff on the same queue, could both read status
+    REQUESTED and both send the refund. Simulated here by having the
+    row-lock query itself flip the row to REFUNDED (as a "concurrent"
+    approval would, between two requests) before this call re-reads it."""
+    customer = _make_customer(db_session, phone="+919777700022")
+    variant = _seed_variant(db_session, slug="rtn22", price=1000)
+    order = _place_order(db_session, customer, delivery_method="cod", pincode="629022", variants_qty=[(variant, 1)])
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+    staff_id = _make_staff_id(db_session, phone="+919777799022")
+
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.DAMAGED, photo_url=None,
+    )
+
+    from app.modules.returns import service as returns_service_module
+
+    real_execute = db_session.execute
+    calls = {"n": 0}
+
+    def racing_execute(stmt, *args, **kwargs):
+        calls["n"] += 1
+        result = real_execute(stmt, *args, **kwargs)
+        if calls["n"] == 1:
+            # Simulates a concurrent approval having already committed
+            # between this transaction acquiring the row lock and its
+            # own status check — the row is REFUNDED by the time this
+            # call actually looks at it. Real Postgres row locking would
+            # make the second request *block* until the first commits,
+            # then see this same state on its own re-read; this
+            # simulates the outcome of that without spinning up real
+            # concurrent connections.
+            ret.status = returns_service_module.ReturnStatus.REFUNDED
+            db_session.flush()
+        return result
+
+    monkeypatch.setattr(db_session, "execute", racing_execute)
+
+    with pytest.raises(HTTPException) as exc_info:
+        returns_service.resolve_return(
+            db_session, ret.id, approve=True, refund_type=None, note=None,
+            gateway=fake_gateway, staff_id=staff_id,
+        )
+    assert exc_info.value.status_code == 409
+    assert len(fake_gateway.refunds) == 0  # never reached the gateway call a second time

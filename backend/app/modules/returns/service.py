@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -73,16 +74,39 @@ def request_return(
     if order_item is None or order_item.order_id != order.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Order item not found")
 
+    # `.first()`, not `.scalar_one_or_none()` — a pentest pass found two
+    # requests submitted at once could both pass this check and both
+    # insert (nothing serialized them, see the model's own comment on
+    # the partial unique index below), leaving two active rows for the
+    # same item. `scalar_one_or_none()` on that state raised a raw
+    # `MultipleResultsFound` -> 500 on every request afterward; `.first()`
+    # degrades gracefully instead, still rejecting with the same 409.
     existing = db.execute(
         select(Return).where(
             Return.order_item_id == order_item_id, Return.status.in_(_ACTIVE_RETURN_STATUSES)
         )
-    ).scalar_one_or_none()
+    ).scalars().first()
     if existing is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A return request already exists for this item")
 
     ret = Return(order_id=order.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url)
-    db.add(ret)
+    try:
+        # The check above is still the fast, common-case path — this
+        # SAVEPOINT only matters for the race it can't close on its own:
+        # two requests checking at once both see no existing row and
+        # both reach here. The database's own partial unique index
+        # (`uq_returns_active_order_item`, see the model's comment) is
+        # the actual guard; catching its `IntegrityError` here turns the
+        # loser into the same clean 409 the check above already gives
+        # the non-racing case, instead of a raw 500. Same pattern as
+        # payments/service.py::handle_webhook_event's replay guard and
+        # wishlist/service.py::add_to_wishlist's own insert race fix.
+        with db.begin_nested():
+            db.add(ret)
+            db.flush()
+    except IntegrityError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A return request already exists for this item") from None
+
     db.commit()
     db.refresh(ret)
     return ret
@@ -134,7 +158,18 @@ def resolve_return(
     refund_processed WhatsApp notification only after commit, without
     needing to re-derive the amount itself.
     """
-    ret = get_return_or_404(db, return_id)
+    # `with_for_update()`, not `get_return_or_404`'s plain `db.get` — a
+    # pentest pass found this was a check-then-act with nothing
+    # serializing two concurrent approvals (a staff double-click, or two
+    # staff on the same queue): both could read status REQUESTED, both
+    # send the refund, both mark it REFUNDED. Row-locked the same way
+    # coupons/service.py::redeem_coupon locks the coupon row before its
+    # own re-check — the second request blocks until the first commits
+    # or rolls back, then re-reads status and hits the 409 below instead
+    # of a second payout.
+    ret = db.execute(select(Return).where(Return.id == return_id).with_for_update()).scalar_one_or_none()
+    if ret is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Return request not found")
     if ret.status != ReturnStatus.REQUESTED:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This return has already been {ret.status.value}")
 

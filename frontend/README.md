@@ -3515,6 +3515,94 @@ version above:
   response schema changed, only internal service logic and a new
   (unexposed) settings field.
 
+## Architecture notes (Phase F53 — Returns module pentest: double-refund)
+
+- **A seventh module pentested with the same methodology**: read
+  `app/modules/returns/{models,schemas,service,router}.py` and
+  `app/modules/reviews/{models,schemas,service,router}.py`
+  adversarially, against self-created test-database rows — no live
+  destructive/looped attacks. 13 findings; fixing the two HIGHs here,
+  both of which move real money.
+- **HIGH — a return request race let one item get refunded twice.**
+  REV-2 ("at most one active return per order item") was only ever
+  enforced in Python — `request_return`'s own select-then-insert
+  check, with nothing in the database behind it. Proved live: two
+  requests for the same item, submitted at once (a double-tap is
+  enough), both pass the check and both insert; approving each one
+  separately credited a shopper's wallet with the same ₹1000 item's
+  refund *twice*. A later return request for that same item then
+  crashed outright — `request_return`'s own existence check assumed
+  at most one active row could ever exist, and a raw
+  `MultipleResultsFound` isn't caught anywhere. Fixed at the actual
+  source of truth: a partial unique index on `returns.order_item_id`
+  (migration `c7e1a94f2b6d`) covering only the three "active"
+  statuses (REQUESTED/APPROVED/REFUNDED) — REJECTED is deliberately
+  excluded, so a rejected return doesn't block a genuine second
+  attempt at the same item. `request_return` now wraps its insert in
+  a `db.begin_nested()` SAVEPOINT (the same pattern
+  `payments/service.py::handle_webhook_event`'s replay guard and
+  `wishlist/service.py::add_to_wishlist`'s own insert-race fix
+  already use) and turns the index's `IntegrityError` into the same
+  clean 409 the non-racing check already gives; the existence check
+  itself switched from `.scalar_one_or_none()` to `.first()` so
+  historical bad data can't crash it either. **A first attempt at the
+  index used `ReturnStatus`'s lowercase `.value`s
+  (`'requested'`/`'approved'`/`'refunded'`) in its `WHERE` clause and
+  silently created an index that matched zero rows** —
+  `Enum(ReturnStatus, native_enum=False)` actually stores each
+  member's `.name` (`'REQUESTED'`), not `.value` — caught only by
+  inspecting a live row's stored value directly rather than assuming,
+  before it ever shipped; the fix uses the uppercase names that
+  actually land in the column.
+- **HIGH — approving the same return twice could also double-refund.**
+  `resolve_return` was a plain check-then-act with nothing
+  serializing two concurrent approvals (a staff double-click, or two
+  staff on the same moderation queue): both could read status
+  REQUESTED, both send the refund, both mark it REFUNDED. Fixed by
+  row-locking the return with `SELECT ... FOR UPDATE` before the
+  status check — the same pattern
+  `coupons/service.py::redeem_coupon` already uses to lock the coupon
+  row before its own re-check — so a second concurrent approval
+  blocks until the first transaction commits, then re-reads REFUNDED
+  and hits the existing 409 instead of a second payout.
+- **Verified live against the real Postgres database, migration
+  applied.** Confirmed the partial index exists with the correct
+  `WHERE` clause via `\d returns`; re-ran the exact exploit — a first
+  return request, a duplicate through the service layer (409), a raw
+  duplicate `INSERT` bypassing the Python check entirely
+  (`IntegrityError` from the database itself), one approval (exactly
+  one ₹1000 wallet credit), and a second approval attempt on the same
+  now-REFUNDED return (409, wallet credits unchanged at one). All
+  test rows created for the live check were deleted afterward, no
+  real data touched.
+- **3 new regression tests** in `test_returns.py`: the concurrent
+  duplicate-request race (simulated by injecting a competing insert
+  between the existence check and the real insert, the same
+  interleaving technique used for the wishlist's own insert-race
+  test), a rejected return correctly *not* blocking a new request for
+  the same item, and the concurrent double-approval race (simulated
+  by flipping the row's status mid-call, the outcome real Postgres
+  row-locking would produce once the blocked second transaction's own
+  re-read runs). 458 backend tests all pass (455 + 3 new).
+- **Also found, not yet fixed** (11 more findings across returns and
+  reviews, none moving money): a partially-refunded prepaid order's
+  *second* item can't be refunded through the gateway at all (staff
+  get pushed into store credit for money the shopper paid by card);
+  a return's photo uploads before ownership/eligibility is checked,
+  so a stranger's rejected attempt on someone else's order still
+  leaves an orphaned file in that victim's folder, with no
+  file-type/size cap either; an unbounded `return_window_days`
+  crashes every return request with a raw 500; review photos accept
+  any file of any size with no image-type check; a failed review
+  photo upload leaves the shopper with an unremovable no-photo review
+  and no way to retry; public reviews expose the customer's internal
+  account ID and full name; a shopper can review an item they
+  returned for a refund; review text accepts whitespace-only or
+  multi-megabyte submissions; reviews of a withdrawn product stay
+  public; and submitting the same review twice at once raises a raw
+  500 instead of the intended 409 (the same unguarded race class as
+  RT1, one module over).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4742,3 +4830,46 @@ version above:
       24-hour wait aren't practical to prove on demand). No
       OpenAPI/type changes — no route signature or response schema
       changed.
+- [x] **F53 — Returns module pentest: fixed a double-refund race**: a
+      seventh module pentested, adversarial pass against
+      self-created test-database rows. 2 HIGH found and fixed, both
+      moving real money. First: REV-2 ("one active return per order
+      item") was only ever a Python check with nothing in the
+      database behind it — two requests submitted at once both pass
+      it and both insert; proved live, approving each one credited
+      the same ₹1000 item's refund to a shopper's wallet *twice*, and
+      a later request for that item then crashed outright
+      (`MultipleResultsFound`). Fixed with a partial unique index on
+      `returns.order_item_id` (migration `c7e1a94f2b6d`, covering
+      only REQUESTED/APPROVED/REFUNDED so a REJECTED return doesn't
+      block a genuine retry) plus a `db.begin_nested()` SAVEPOINT
+      around the insert to turn the resulting `IntegrityError` into a
+      clean 409 — same pattern as the payments webhook replay guard
+      and the wishlist's own insert-race fix. A first attempt at the
+      index used `ReturnStatus`'s lowercase `.value`s and silently
+      matched zero rows (`Enum(..., native_enum=False)` actually
+      stores each member's `.name`) — caught by inspecting a live row
+      before it shipped, not assumed. Second: approving the same
+      return twice (a staff double-click, or two staff on one queue)
+      could also both refund — fixed by row-locking the return with
+      `SELECT ... FOR UPDATE` before the status check, the same
+      pattern `redeem_coupon` uses for the coupon row. Re-verified
+      live against the real Postgres database with the migration
+      applied: confirmed the index's `WHERE` clause, then re-ran the
+      exact exploit end-to-end (duplicate request blocked at both the
+      service and the raw-insert level; a second approval attempt
+      blocked with the wallet credit unchanged at one). 3 new
+      regression tests; 458 backend tests all pass. 11 more findings
+      across returns and reviews noted, not fixed (none move money):
+      a partially-refunded prepaid order's second item can't be
+      gateway-refunded at all; a return photo uploads before
+      ownership is checked and accepts any file/size; an unbounded
+      return-window setting crashes every return request; review
+      photos have no type/size cap; a failed review photo upload
+      locks the shopper out of ever completing that review; public
+      reviews leak the customer's internal ID and full name; a
+      returned item can still be reviewed; review text accepts
+      whitespace-only or multi-megabyte submissions; withdrawn
+      products' reviews stay public; and a concurrent duplicate
+      review submission 500s instead of 409ing, the same race class
+      as the return-request one, unfixed.
