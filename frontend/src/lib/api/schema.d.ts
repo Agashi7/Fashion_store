@@ -168,6 +168,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Own Password
+         * @description A pentest pass found no staff member — Owner included — had any
+         *     way to rotate their own password; a leaked one had no fix short of
+         *     the Owner deactivating the whole account.
+         */
+        post: operations["change_own_password_api_v1_staff_me_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/{staff_id}/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Staff Password
+         * @description Owner-only. No `before`/`after` password material in the audit
+         *     row — only that a reset happened, and by whom.
+         */
+        post: operations["reset_staff_password_api_v1_staff__staff_id__password_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff": {
         parameters: {
             query?: never;
@@ -4015,6 +4058,27 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * StaffPasswordChangeRequest
+         * @description Self-service: any authenticated staff member changing their own
+         *     password, proving they still know the current one.
+         */
+        StaffPasswordChangeRequest: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /**
+         * StaffPasswordResetRequest
+         * @description Owner-only: sets someone else's password without needing to know
+         *     the old one — e.g. after a leaked-credential report, or onboarding
+         *     a new hire with a temporary password.
+         */
+        StaffPasswordResetRequest: {
+            /** New Password */
+            new_password: string;
+        };
         /** StaffRefreshRequest */
         StaffRefreshRequest: {
             /** Refresh Token */
@@ -4635,6 +4699,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffOut"];
+                };
+            };
+        };
+    };
+    change_own_password_api_v1_staff_me_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffPasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_staff_password_api_v1_staff__staff_id__password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffPasswordResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

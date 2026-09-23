@@ -3783,6 +3783,82 @@ version above:
   all pass (475 + 7 new). No OpenAPI/type changes — no route
   signature or response schema changed, only internal service logic.
 
+## Architecture notes (Phase F56 — Closing the staff pentest's remaining findings)
+
+- **All seven findings F55 left open**, closed on request.
+- **MEDIUM — the last active Owner could lock everyone out.** Nothing
+  stopped an Owner demoting or deactivating themselves — or another
+  Owner doing the same to the last other Owner — leaving the store
+  with no one able to manage staff/settings short of a direct
+  database edit. Fixed with `_would_remove_the_last_active_owner`:
+  before any update that would take a staff row out of the
+  active-Owner set (role changed away from `OWNER`, or deactivated),
+  it counts *other* active Owners and blocks the change at 400 if
+  there are none. Deliberately not "you can never touch your own
+  row" — a second Owner makes the first's self-demotion safe, and the
+  guard only fires on the specific row that would leave the count at
+  zero. Verified by 5 new tests (both directions, self and
+  other-Owner, plus the case where a second Owner makes it safe) —
+  not live: the real dev database already has nine active Owner rows
+  from earlier phases, so there's no safe way to construct a genuine
+  "last Owner" scenario against it without touching real accounts.
+- **MEDIUM — no way to change a staff password.** Added
+  `POST /staff/me/password` (self-service, requires the current
+  password) and `POST /staff/{id}/password/reset` (Owner-only, no
+  proof of the old one needed — for a leaked-credential report or
+  onboarding). Neither writes password material into the audit row,
+  only that a reset happened and by whom. Verified live: reset a
+  target's password as Owner, logged in with it; the target then
+  changed it again themselves and logged in with the new one.
+- **LOW — duplicate email, over-length fields, and unnormalised
+  phones all raw-500'd instead of a clean error.** `create_staff` only
+  ever checked for a duplicate *phone*; a duplicate email hit the
+  column's own unique constraint as a raw `IntegrityError`. Fixed by
+  checking email too (on both create and update), wrapped in the same
+  `db.begin_nested()` SAVEPOINT pattern used throughout this pentest
+  series for the race the check-then-insert can't close on its own.
+  `name`/`phone`/`email` gained `max_length` bounds matching their
+  actual column widths (a value too long for the column was the exact
+  same class of raw-500 the wishlist and returns pentests already
+  fixed elsewhere). Phone now runs through
+  `customers/service.py::normalize_phone` — reused directly, not
+  reimplemented — so "+91 9000000501" and "9000000501" are recognised
+  as the same staff member instead of silently creating two. Verified
+  live: a duplicate email 409s cleanly; an over-length name 422s; the
+  same real number in two different formats is caught as a duplicate
+  on the second create.
+- **LOW — login timing leaked whether an identifier exists.**
+  `verify_password` (a deliberately slow bcrypt comparison) only ever
+  ran when a matching `Staff` row was found, so an unknown identifier
+  returned measurably faster than a known one with a wrong password —
+  enough to enumerate real staff phones/emails with no password
+  needed at all. Fixed by running `verify_password` against a
+  pre-computed dummy hash even when no row matches, closing the gap
+  without ever touching real credential data. Verified by a test that
+  spies on `verify_password` to confirm it actually runs for an
+  unknown identifier (wall-clock timing isn't reliably assertable in
+  a unit test); the functional path (still a clean 401, no crash) was
+  also checked live.
+- **LOW — staff logins weren't audit-logged.** Successful and failed
+  (wrong-password, against a real account) logins now write
+  `staff.login_success`/`staff.login_failed` audit rows, alongside
+  the existing `staff.create`/`staff.update` ones. A rejection because
+  the account is deactivated isn't logged — that's an existing
+  permission gate working as intended, not a credential guess worth a
+  security record. Verified live: one row each for a successful login
+  and a wrong-password attempt against the same account.
+- **16 new regression tests** in `test_staff_security.py` (23 total in
+  the file now, up from 7). 498 backend tests all pass (482 + 16).
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+  OpenAPI schema changed (two new endpoints; `max_length` added to
+  `StaffCreateRequest`/`StaffUpdateRequest`) —
+  `openapi.schema.json`/`schema.d.ts` regenerated; no frontend UI
+  added for the new password endpoints (out of scope for this pass —
+  the API is usable directly in the meantime). Re-verified live
+  against the real running API with self-created staff rows, cleaned
+  up after; the last-Owner guard is covered by tests only, for the
+  reason given above.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5116,3 +5192,35 @@ version above:
       staff logins aren't audit-logged. 7 new regression tests in a
       new `test_staff_security.py`; 482 backend tests all pass (475 +
       7). No OpenAPI/type changes.
+- [x] **F56 — Closed the staff pentest's remaining findings**: all
+      seven, on request. The last active Owner can no longer lock
+      everyone out — an update that would demote/deactivate the only
+      remaining active Owner (self, or another Owner doing it to the
+      last one) now 400s; a second Owner makes it safe again. Added
+      self-service password change (`POST /staff/me/password`,
+      requires the current password) and Owner-only reset
+      (`POST /staff/{id}/password/reset`, no proof needed — for a
+      leaked-credential report or onboarding). `create_staff`/
+      `update_staff` now check for a duplicate *email* too (previously
+      only phone, so a duplicate email raw-500'd on the column's own
+      constraint), wrapped in the same SAVEPOINT pattern as the rest
+      of this pentest series; `name`/`phone`/`email` gained
+      `max_length` bounds matching their columns; phone now runs
+      through the same `normalize_phone` shoppers already get, so
+      differently-formatted duplicates of the same number are caught.
+      Login timing no longer leaks whether an identifier exists —
+      `verify_password` now runs against a dummy hash even when no
+      staff row matches, closing the short-circuit that let an
+      unknown identifier skip the slow bcrypt comparison. Staff logins
+      (success and wrong-password-against-a-real-account) are now
+      audit-logged alongside staff creation/edits. 16 new regression
+      tests; 498 backend tests all pass (482 + 16); `tsc --noEmit`,
+      `eslint`, and a clean production build all pass. OpenAPI schema
+      changed (two new endpoints, new `max_length` bounds) —
+      `openapi.schema.json`/`schema.d.ts` regenerated; no frontend UI
+      added for the new password endpoints yet. Re-verified live
+      against the real running API with self-created staff rows,
+      cleaned up after; the last-Owner guard is covered by tests only
+      — the real dev database already has nine active Owners from
+      earlier phases, so there's no way to safely construct a genuine
+      last-Owner scenario against it live.

@@ -18,6 +18,8 @@ from app.modules.staff.schemas import (
     StaffCreateRequest,
     StaffLoginRequest,
     StaffOut,
+    StaffPasswordChangeRequest,
+    StaffPasswordResetRequest,
     StaffRefreshRequest,
     StaffTokenResponse,
     StaffUpdateRequest,
@@ -66,6 +68,41 @@ def logout(
 @router.get("/me", response_model=StaffOut)
 def me(staff: Staff = Depends(get_current_staff)) -> Staff:
     return staff
+
+
+@router.post("/me/password", response_model=StaffOut)
+def change_own_password(
+    payload: StaffPasswordChangeRequest,
+    db: Session = Depends(get_db),
+    staff: Staff = Depends(get_current_staff),
+) -> Staff:
+    """A pentest pass found no staff member — Owner included — had any
+    way to rotate their own password; a leaked one had no fix short of
+    the Owner deactivating the whole account."""
+    return service.change_own_password(
+        db, staff, current_password=payload.current_password, new_password=payload.new_password
+    )
+
+
+@router.post("/{staff_id}/password/reset", response_model=StaffOut)
+def reset_staff_password(
+    staff_id: str,
+    payload: StaffPasswordResetRequest,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_owner),
+) -> Staff:
+    """Owner-only. No `before`/`after` password material in the audit
+    row — only that a reset happened, and by whom."""
+    target = db.get(Staff, staff_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Staff member not found")
+    updated = service.reset_staff_password(db, target, new_password=payload.new_password)
+    record_audit(
+        db, staff=acting_staff, action="staff.password_reset", entity_type="staff", entity_id=updated.id
+    )
+    db.commit()
+    db.refresh(updated)
+    return updated
 
 
 @router.get("", response_model=list[StaffOut], dependencies=[Depends(require_owner)])

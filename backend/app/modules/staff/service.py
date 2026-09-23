@@ -2,7 +2,8 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from jose import JWTError
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -17,10 +18,24 @@ from app.core.security import (
 )
 from app.core.time import utcnow
 from app.core.token_blacklist import blacklist_jti, is_blacklisted
-from app.modules.staff.models import Staff
+from app.modules.audit.service import record_audit
+from app.modules.customers.service import normalize_phone
+from app.modules.staff.models import Staff, StaffRole
 from app.modules.staff.schemas import StaffCreateRequest, StaffUpdateRequest
 
 settings = get_settings()
+
+# A pentest pass found an unknown login identifier returned faster than
+# a known one with a wrong password — `verify_password` (a deliberately
+# slow bcrypt comparison) only ever ran when a matching `Staff` row was
+# found, so the response-time gap alone let an attacker enumerate real
+# staff phones/emails without ever needing a correct password. Running
+# `verify_password` against *some* hash even when no row matches (see
+# `authenticate_staff`) closes the gap without touching real credential
+# data. Computed once at import time, not embedded as a literal, so it's
+# a real bcrypt hash of an unguessable-but-irrelevant string, not a
+# hardcoded value that could be mistaken for a real password's hash.
+_TIMING_GUARD_HASH = hash_password("staff-login-timing-guard-3f2a9c")
 
 # A pentest pass found staff login — which protects the Owner account —
 # had no throttle at all, unlike customer email/password login
@@ -50,7 +65,21 @@ def authenticate_staff(db: Session, *, identifier: str, password: str) -> Staff:
     _check_and_bump_staff_login_rate_limit(identifier)
     stmt = select(Staff).where(or_(Staff.phone == identifier, Staff.email == identifier))
     staff = db.execute(stmt).scalar_one_or_none()
-    if staff is None or not staff.is_active or not verify_password(password, staff.password_hash):
+    if staff is None:
+        verify_password(password, _TIMING_GUARD_HASH)  # see _TIMING_GUARD_HASH's own comment
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+    if not staff.is_active or not verify_password(password, staff.password_hash):
+        if staff.is_active:
+            # A pentest pass found staff logins — successful or failed —
+            # were never written to the audit log, unlike staff
+            # creation/edits. An inactive account's rejection isn't
+            # logged here: it's a permission gate on an account the
+            # Owner already deactivated on purpose, not a credential
+            # guess worth a security record.
+            record_audit(
+                db, staff=staff, action="staff.login_failed", entity_type="staff", entity_id=staff.id
+            )
+            db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
     # A successful login clears the budget — the limit exists to stop
     # guessing, not to lock out a real user logging in from several
@@ -58,6 +87,7 @@ def authenticate_staff(db: Session, *, identifier: str, password: str) -> Staff:
     # customer login rate limit this mirrors).
     get_redis().delete(f"{_STAFF_LOGIN_RATE_PREFIX}{identifier.strip().lower()}")
     staff.last_login_at = utcnow()
+    record_audit(db, staff=staff, action="staff.login_success", entity_type="staff", entity_id=staff.id)
     db.commit()
     db.refresh(staff)
     return staff
@@ -108,24 +138,113 @@ def logout_staff(*, access_jti: str, access_exp: int, refresh_jti: str | None, r
 
 
 def create_staff(db: Session, payload: StaffCreateRequest) -> Staff:
-    existing = db.execute(select(Staff).where(Staff.phone == payload.phone)).scalar_one_or_none()
+    # A pentest pass found phone wasn't normalised the way
+    # customers/service.py::normalize_phone already handles for
+    # shoppers — "+91 9000000501" and "9000000501" counted as different
+    # staff members, and duplicate-phone detection (below) could be
+    # trivially dodged by formatting the same real number differently.
+    phone = normalize_phone(payload.phone)
+    existing = db.execute(select(Staff).where(Staff.phone == phone)).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A staff member with this phone already exists")
+    # A pentest pass found only phone was ever checked here — a
+    # duplicate *email* hit the column's own unique constraint as a
+    # raw, unhandled IntegrityError -> 500 instead of a clean 409.
+    if payload.email is not None:
+        existing_email = db.execute(select(Staff).where(Staff.email == payload.email)).scalar_one_or_none()
+        if existing_email is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "A staff member with this email already exists")
+
     staff = Staff(
         name=payload.name,
-        phone=payload.phone,
+        phone=phone,
         email=payload.email,
         password_hash=hash_password(payload.password),
         role=payload.role,
     )
-    db.add(staff)
-    db.flush()
+    try:
+        # The checks above are still the fast, common-case path — this
+        # SAVEPOINT only matters for the race they can't close on their
+        # own (two concurrent creates for the same phone/email). Same
+        # pattern as wishlist/service.py::add_to_wishlist's own insert
+        # race fix.
+        with db.begin_nested():
+            db.add(staff)
+            db.flush()
+    except IntegrityError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "A staff member with this phone or email already exists"
+        ) from None
     return staff
+
+
+def _would_remove_the_last_active_owner(db: Session, staff: Staff, data: dict) -> bool:
+    """True if this update would take `staff` out of the active-Owner
+    set (demoted away from OWNER, or deactivated) while they're
+    currently the *only* active Owner. A pentest pass found nothing
+    stopped an Owner demoting or deactivating themselves — or another
+    Owner doing the same to the last other Owner — leaving the store
+    with no one able to manage staff/settings short of a direct
+    database edit."""
+    losing_owner_status = staff.role == StaffRole.OWNER and staff.is_active and (
+        ("role" in data and data["role"] != StaffRole.OWNER)
+        or ("is_active" in data and data["is_active"] is False)
+    )
+    if not losing_owner_status:
+        return False
+    other_active_owners = db.execute(
+        select(func.count()).select_from(Staff).where(
+            Staff.role == StaffRole.OWNER, Staff.is_active.is_(True), Staff.id != staff.id
+        )
+    ).scalar_one()
+    return other_active_owners == 0
 
 
 def update_staff(db: Session, staff: Staff, payload: StaffUpdateRequest) -> Staff:
     data = payload.model_dump(exclude_unset=True)
+
+    if _would_remove_the_last_active_owner(db, staff, data):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Cannot remove the last active Owner — promote another staff member to Owner first",
+        )
+
+    if "email" in data and data["email"] is not None and data["email"] != staff.email:
+        # Same duplicate-email gap as create_staff, on the update path.
+        existing_email = db.execute(
+            select(Staff).where(Staff.email == data["email"], Staff.id != staff.id)
+        ).scalar_one_or_none()
+        if existing_email is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "A staff member with this email already exists")
+
     for field, value in data.items():
         setattr(staff, field, value)
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A staff member with this email already exists") from None
+    return staff
+
+
+def change_own_password(db: Session, staff: Staff, *, current_password: str, new_password: str) -> Staff:
+    """Self-service — the caller must prove they still know the current
+    password. A pentest pass found there was no way for a staff member
+    to rotate their own password at all, so a leaked one had no fix
+    short of the Owner deactivating the account."""
+    if not verify_password(current_password, staff.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Current password is incorrect")
+    staff.password_hash = hash_password(new_password)
+    db.commit()
+    db.refresh(staff)
+    return staff
+
+
+def reset_staff_password(db: Session, staff: Staff, *, new_password: str) -> Staff:
+    """Owner-only — sets someone else's password with no proof of the
+    old one, for a leaked-credential report or onboarding. Does not
+    commit — the caller (staff/router.py) pairs this with its own
+    audit_log row (RBAC-3 pattern)."""
+    staff.password_hash = hash_password(new_password)
     db.flush()
     return staff

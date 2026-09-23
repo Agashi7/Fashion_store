@@ -425,6 +425,111 @@
                 ]
             }
         },
+        "/api/v1/staff/me/password": {
+            "post": {
+                "tags": [
+                    "staff"
+                ],
+                "summary": "Change Own Password",
+                "description": "A pentest pass found no staff member \u2014 Owner included \u2014 had any\nway to rotate their own password; a leaked one had no fix short of\nthe Owner deactivating the whole account.",
+                "operationId": "change_own_password_api_v1_staff_me_password_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/StaffPasswordChangeRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StaffOut"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/staff/{staff_id}/password/reset": {
+            "post": {
+                "tags": [
+                    "staff"
+                ],
+                "summary": "Reset Staff Password",
+                "description": "Owner-only. No `before`/`after` password material in the audit\nrow \u2014 only that a reset happened, and by whom.",
+                "operationId": "reset_staff_password_api_v1_staff__staff_id__password_reset_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "staff_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Staff Id"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/StaffPasswordResetRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StaffOut"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/staff": {
             "get": {
                 "tags": [
@@ -12631,11 +12736,13 @@
                 "properties": {
                     "name": {
                         "type": "string",
-                        "title": "Name"
+                        "title": "Name",
+                        "maxLength": 200
                     },
                     "phone": {
                         "type": "string",
-                        "title": "Phone"
+                        "title": "Phone",
+                        "maxLength": 20
                     },
                     "email": {
                         "anyOf": [
@@ -12647,7 +12754,8 @@
                                 "type": "null"
                             }
                         ],
-                        "title": "Email"
+                        "title": "Email",
+                        "maxLength": 255
                     },
                     "password": {
                         "type": "string",
@@ -12749,6 +12857,41 @@
                 ],
                 "title": "StaffOut"
             },
+            "StaffPasswordChangeRequest": {
+                "properties": {
+                    "current_password": {
+                        "type": "string",
+                        "title": "Current Password"
+                    },
+                    "new_password": {
+                        "type": "string",
+                        "minLength": 8,
+                        "title": "New Password"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "current_password",
+                    "new_password"
+                ],
+                "title": "StaffPasswordChangeRequest",
+                "description": "Self-service: any authenticated staff member changing their own\npassword, proving they still know the current one."
+            },
+            "StaffPasswordResetRequest": {
+                "properties": {
+                    "new_password": {
+                        "type": "string",
+                        "minLength": 8,
+                        "title": "New Password"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "new_password"
+                ],
+                "title": "StaffPasswordResetRequest",
+                "description": "Owner-only: sets someone else's password without needing to know\nthe old one \u2014 e.g. after a leaked-credential report, or onboarding\na new hire with a temporary password."
+            },
             "StaffRefreshRequest": {
                 "properties": {
                     "refresh_token": {
@@ -12804,7 +12947,8 @@
                                 "type": "null"
                             }
                         ],
-                        "title": "Name"
+                        "title": "Name",
+                        "maxLength": 200
                     },
                     "email": {
                         "anyOf": [
@@ -12816,7 +12960,8 @@
                                 "type": "null"
                             }
                         ],
-                        "title": "Email"
+                        "title": "Email",
+                        "maxLength": 255
                     },
                     "role": {
                         "anyOf": [
