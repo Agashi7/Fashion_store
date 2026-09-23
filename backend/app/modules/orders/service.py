@@ -156,7 +156,17 @@ def _resolve_or_create_address(
 
 def _check_cod_eligibility(db: Session, *, pincode: str, total: Decimal) -> None:
     """COD-1 (order-value cap) / COD-2 (per-pincode disable). Blocked COD
-    guides the shopper to prepaid rather than a dead end."""
+    guides the shopper to prepaid rather than a dead end.
+
+    A pentest pass found this only ever enforced the store-wide
+    `cod_max_order_value` — a pincode's own, tighter
+    `cod_max_order_value_override` (settings/models.py::ServiceablePincode,
+    meant for e.g. a remote taluk with a lower local COD risk appetite)
+    was silently never checked, so a ₹1,050 COD order sailed through on a
+    pincode configured with a ₹100 local cap. The effective cap is the
+    pincode's own override when one is set, falling back to the
+    store-wide value only when it isn't — never the looser of the two.
+    """
     settings_row = get_or_create_settings(db)
     serviceability = check_serviceability(db, pincode)
     if not serviceability.cod_enabled:
@@ -164,10 +174,15 @@ def _check_cod_eligibility(db: Session, *, pincode: str, total: Decimal) -> None
             status.HTTP_400_BAD_REQUEST,
             "Cash on Delivery isn't available for this pincode. Please choose prepaid payment instead.",
         )
-    if settings_row.cod_max_order_value is not None and total > Decimal(str(settings_row.cod_max_order_value)):
+    effective_max = (
+        serviceability.cod_max_order_value_override
+        if serviceability.cod_max_order_value_override is not None
+        else settings_row.cod_max_order_value
+    )
+    if effective_max is not None and total > Decimal(str(effective_max)):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            f"Cash on Delivery is only available for orders up to ₹{settings_row.cod_max_order_value}. "
+            f"Cash on Delivery is only available for orders up to ₹{effective_max}. "
             "Please choose prepaid payment instead.",
         )
 

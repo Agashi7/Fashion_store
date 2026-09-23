@@ -3976,6 +3976,8 @@ export interface components {
             standard_delivery_days?: number | null;
             /** Message */
             message?: string | null;
+            /** Cod Max Order Value Override */
+            cod_max_order_value_override?: number | null;
         };
         /** ServiceablePincodeIn */
         ServiceablePincodeIn: {

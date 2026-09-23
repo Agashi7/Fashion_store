@@ -4238,6 +4238,123 @@ version above:
   an earlier round's live-verification pass, cleaned up in the same
   pass).
 
+## Architecture notes (Phase F61 — Settings/orders/payments pentest: nine findings fixed)
+
+- **Nine findings from a local pentest run, fixed on request** — store
+  settings, pincode serviceability, COD eligibility, and the payment
+  amount anti-drift check (Modules 2.6, 2.7/3.2, 4.3, WP06-T32). Settings
+  changes remain Owner-only; no permission bypass was found or is
+  claimed here.
+- **N1 (Medium) — pincode-specific COD limits were ignored.**
+  `orders/service.py::_check_cod_eligibility` only ever enforced the
+  store-wide `cod_max_order_value`; a pincode's own, tighter
+  `cod_max_order_value_override` was never read at checkout at all, so a
+  ₹1,050 COD order sailed through on a pincode configured with a ₹100
+  local cap. Fixed in two parts: `ServiceabilityCheckOut` (returned by
+  `check_serviceability`) now carries the override, and the eligibility
+  check uses it as the effective cap whenever it's set, falling back to
+  the store-wide value only when it isn't — the override wins in both
+  directions, not just as an extra restriction on top.
+- **N2 (Medium) — changing the COD advance setting retroactively
+  blocked existing orders.** `payments/service.py::create_payment_order`
+  recomputed its anti-drift check from the *current*
+  `cod_token_advance_amount` setting rather than what was actually
+  frozen onto the order's own Payment row at placement — an order placed
+  with a ₹50 advance got a 409 on payment the moment the owner changed
+  the setting to ₹100, even though nothing about what that specific
+  order owed had changed. Fixed: for a COD_TOKEN_ADVANCE payment, the
+  check now only enforces that `payment.amount` is positive and never
+  exceeds the order's own payable total — the real invariant this check
+  exists for — rather than pinning a historical payment to a setting
+  that was never meant to be static.
+- **N3/N4 (Medium) — negative tax rate / negative COD advance amount
+  accepted.** Neither `default_tax_rate_percent` nor
+  `cod_token_advance_amount` had a lower bound: -50% tax *reduced* an
+  order's total instead of rejecting the configuration, and a -50
+  advance reached `min(cod_token_advance_amount, payable_total)`
+  unclamped in `place_order`, creating a negative-amount Payment row and
+  passing negative paise to the gateway. Fixed at both layers (same
+  "belt and suspenders" reasoning as the existing `return_window_days`
+  bound): Pydantic `Field(ge=0, le=99.99)` / `Field(gt=0)` in
+  `StoreSettingsUpdateIn`, plus two new DB-level `CHECK` constraints
+  (migration applied) — the tax rate's upper bound is capped just under
+  100 rather than at it, since the column is `Numeric(4, 2)`, which
+  can't store a value that rounds to 100.00 in the first place.
+- **N5 (Medium) — a settings or pincode change could persist without
+  its audit record.** `update_settings`/`create_pincode`/
+  `update_pincode` each committed on their own, before the router's own
+  `record_audit` call; a simulated audit-logging failure returned a 500
+  but left the mutation durably saved with no audit trail for it at
+  all. Fixed by having each service function `db.flush()` instead of
+  `db.commit()` — the router already paired the mutation with its
+  `record_audit` write in one `db.commit()` (the RBAC-3 pattern this
+  codebase already uses everywhere else), it just didn't get the chance
+  to, since the service layer had already committed first.
+- **N6 (Medium) — a saved cancellation cutoff could be silently
+  ignored.** `cancellation_cutoff_status` accepted `returned`,
+  `cancelled`, and outright invalid strings, but
+  `orders/service.py::self_service_cancel`'s own `_FORWARD_SEQUENCE`
+  (the sequence a cancellation cutoff is measured against) doesn't
+  include CANCELLED/RETURNED at all — any of these silently fell back
+  to the default "packed" cutoff at cancellation time, so the owner's
+  actually-saved setting was quietly ignored, not applied. Fixed with a
+  schema-level validator restricting the field to the six real
+  forward-sequence values; the service-layer fallback stays in place as
+  defense-in-depth for any row saved before this fix.
+- **N7 (Low) — null for a required field crashed settings updates.**
+  Sending JSON `null` for `business_name`, `home_state`, or
+  `return_window_days` returned a raw 500: these back NOT NULL columns,
+  and `exclude_unset=True` (the partial-update mechanism) only drops an
+  *omitted* field — an explicit null still reached `setattr()` and then
+  a raw, uncaught `IntegrityError`. Fixed with a `field_validator` that
+  rejects an explicit null for every NOT NULL-backed field while still
+  allowing the field to be omitted entirely.
+- **N8 (Low) — invalid pincodes and delivery estimates were accepted.**
+  `"ABCDEF"` (six characters, so it passed the length-only check) was
+  saved and then publicly reported serviceable; a delivery estimate of
+  `-365` days was accepted outright. Fixed with a digits-only validator
+  on `pincode` and a `[0, 365]` bound on `standard_delivery_days`,
+  mirroring `return_window_days`'s own real-world ceiling.
+- **N9 (Low) — concurrent duplicate pincode creation crashed instead of
+  a clean 409.** `create_pincode`'s existence pre-check is a fast-path
+  UX nicety, not the real guarantee: two simultaneous submissions for
+  the same pincode both pass it (a plain SELECT-then-INSERT race) and
+  both attempt the insert — the loser hit the column's own DB-level
+  UNIQUE constraint as a raw, uncaught `IntegrityError`. Fixed with a
+  SAVEPOINT (`db.begin_nested()`) around the insert, catching the
+  collision into a clean 409 — the same pattern this session's
+  compliance-module round (C2) already established for an identical
+  race elsewhere.
+- **New `default_tax_rate_percent_non_negative` and
+  `cod_token_advance_amount_positive` CHECK constraints** on
+  `store_settings` (migration `e2a5c8f14d7b`) are the only schema
+  change this round. `ServiceabilityCheckOut` gained a new
+  `cod_max_order_value_override` field (N1) — the only OpenAPI-visible
+  change; `openapi.schema.json`/`schema.d.ts` regenerated. No other
+  frontend changes: the pincode override field already had a full admin
+  UI (built in an earlier phase) — this round only made the backend
+  actually enforce the value that UI was already collecting.
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+- **26 new backend regression tests** across `test_settings.py`,
+  `test_orders.py`, and `test_payments.py`; every one of the nine fixes
+  was individually reverted and confirmed to reproduce its exact
+  reported symptom (a silently-ignored pincode cap, a false 409 on an
+  existing order, an accepted negative rate, a settings change
+  surviving a simulated audit failure, a raw `IntegrityError` from a
+  concurrent pincode race) before being restored. One test-only fix
+  along the way: the SAVEPOINT-based N9 regression test surfaced a
+  genuine pysqlite driver quirk (a released SAVEPOINT staying durable
+  across a later rollback, SQLite-only — Postgres has no such issue),
+  isolated to that one test's own local engine rather than widened onto
+  the shared test fixture, which would have changed transaction timing
+  broadly enough to break unrelated tests. 565 backend tests all pass.
+  Migration applied and verified against the real Postgres schema
+  (`\d store_settings`). Verified live end-to-end against the real
+  running API and database — including a real two-request race for N9
+  fired over real threads, a real order blocked by a pincode-specific
+  cap, and a real advance-amount setting change that no longer 409'd an
+  existing order — all self-created rows cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5722,3 +5839,40 @@ version above:
       running API and real Postgres database, including a real call to
       the Meta Graph API and a real SMTP TLS context check; all
       self-created rows cleaned up, zero left behind.
+- [x] **F61 — Settings/orders/payments pentest: nine findings fixed
+      (local pentest run)**: store settings, pincode serviceability,
+      COD eligibility, and the payment amount anti-drift check. Medium:
+      a pincode's own, tighter `cod_max_order_value_override` was never
+      enforced at checkout — only the store-wide cap was, so a ₹1,050
+      COD order sailed through a pincode configured with a ₹100 local
+      cap (now the effective cap either way); changing the COD advance
+      setting retroactively 409'd existing orders, since the anti-drift
+      check recomputed against the *current* setting instead of the
+      order's own frozen `payment.amount` (now only enforces the real
+      invariant — positive and never over the payable total); negative
+      tax rate/COD advance amounts were accepted outright (now bounded
+      at both the Pydantic and DB-CHECK-constraint layers, migration
+      applied); a settings or pincode change could persist even when
+      its paired audit-log write failed, since the service layer
+      committed on its own before the router's own audit write got a
+      chance to run (now flushes only, letting the router's existing
+      commit pair the two together). Low: a saved cancellation cutoff
+      of "returned"/"cancelled"/garbage silently fell back to the
+      default "packed" instead of being rejected; null for a required
+      settings field crashed with a raw 500 instead of a validation
+      error; invalid pincodes ("ABCDEF") and negative delivery
+      estimates were accepted and shown to shoppers as-is; a concurrent
+      duplicate pincode submission crashed instead of a clean 409 (a
+      SAVEPOINT now catches the race, the same pattern the compliance
+      round's C2 fix already established). 26 new regression tests,
+      each fix individually reverted and confirmed to reproduce its
+      exact symptom before being restored; 565 backend tests all pass.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+      One new OpenAPI-visible field (`cod_max_order_value_override` on
+      the serviceability check) — schema/`schema.d.ts` regenerated; no
+      other frontend changes, since the pincode override already had a
+      full admin UI from an earlier phase. Migration applied and
+      verified against the real Postgres schema. Verified live
+      end-to-end against the real running API, including a genuine
+      concurrent-request race for the pincode fix fired over real
+      threads; all self-created rows cleaned up, zero left behind.

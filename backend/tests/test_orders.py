@@ -128,6 +128,43 @@ def test_COD_2_pincode_level_cod_disable_blocks_cod(db_session):
     assert "prepaid" in exc_info.value.detail.lower()
 
 
+def test_COD_pincode_specific_cap_blocks_below_the_store_wide_cap(db_session):
+    """A pentest pass found this only ever enforced the store-wide
+    `cod_max_order_value` — a pincode's own, tighter
+    `cod_max_order_value_override` was silently never checked, so a
+    ₹1,050 COD order sailed through on a pincode configured with a ₹100
+    local cap."""
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(cod_max_order_value=5000))
+    settings_service.create_pincode(
+        db_session, ServiceablePincodeIn(pincode="628503", area_name="Remote taluk", cod_max_order_value_override=100)
+    )
+    product = _seed_product(db_session, price=1050, stock=5)
+    customer = _make_customer(db_session)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _place(db_session, cart, customer, address=dict(line1="X", city="Y", state="Tamil Nadu", pincode="628503"))
+    assert exc_info.value.status_code == 400
+    assert "prepaid" in exc_info.value.detail.lower()
+
+
+def test_COD_pincode_specific_cap_overrides_a_stricter_store_wide_cap(db_session):
+    """The pincode's own override wins in both directions — it isn't
+    just an additional, tighter restriction on top of the store-wide
+    cap: a looser pincode override correctly allows an order the
+    store-wide cap alone would have blocked."""
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(cod_max_order_value=100))
+    settings_service.create_pincode(
+        db_session, ServiceablePincodeIn(pincode="628504", area_name="Trusted taluk", cod_max_order_value_override=5000)
+    )
+    product = _seed_product(db_session, price=1050, stock=5, slug="looser-override")
+    customer = _make_customer(db_session, phone="+919555500002")
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, address=dict(line1="X", city="Y", state="Tamil Nadu", pincode="628504"))
+    assert order.status == OrderStatus.CONFIRMED
+
+
 def test_ORD_1_illegal_transition_returns_409(db_session):
     _seed_pincode(db_session)
     product = _seed_product(db_session, stock=5)

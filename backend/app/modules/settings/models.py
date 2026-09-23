@@ -24,6 +24,21 @@ class StoreSettings(UpdatedAtMixin, Base):
         # range in returns/service.py::request_return, crashing every
         # return request with a raw 500.
         CheckConstraint("return_window_days >= 1 AND return_window_days <= 365", name="return_window_days_range"),
+        # Same "belt and suspenders, not just the service layer" reasoning
+        # as return_window_days_range above — a pentest pass found a
+        # negative `default_tax_rate_percent` (e.g. -50) *reduced* an
+        # order's total instead of taxing it; settings/schemas.py now
+        # rejects it there, but this is the real, always-enforced floor.
+        # The column is `Numeric(4, 2)` below, whose own storage already
+        # refuses anything that doesn't round to strictly less than 100.
+        CheckConstraint("default_tax_rate_percent >= 0", name="default_tax_rate_percent_non_negative"),
+        # Same reasoning again — a pentest pass found a negative
+        # `cod_token_advance_amount` (e.g. -50) reached
+        # `min(cod_token_advance_amount, payable_total)` in
+        # orders/service.py::place_order unclamped, creating a
+        # negative-amount Payment row and passing a negative paise amount
+        # to the payment gateway.
+        CheckConstraint("cod_token_advance_amount > 0", name="cod_token_advance_amount_positive"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)

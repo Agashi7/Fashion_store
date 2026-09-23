@@ -239,6 +239,73 @@ def test_PAY_5_token_advance_toggle_off_skips_gateway_entirely(db_session, fake_
     assert fake_gateway.created_orders == []
 
 
+# --- MEDIUM (pentest follow-up): changing the COD advance setting must ---
+# --- not retroactively block an already-placed order's own payment -------
+
+
+def test_changing_cod_token_advance_amount_does_not_block_an_existing_order(db_session, fake_gateway):
+    """A pentest pass found `create_payment_order` recomputed its
+    anti-drift check from the *current* `cod_token_advance_amount`
+    setting rather than what was actually frozen onto the order's own
+    Payment row at placement — an order placed with a ₹50 advance
+    (correctly, from the setting's value at that time) got a 409 on
+    payment if the owner later changed the setting to ₹100, even though
+    nothing about what this specific order owes had changed."""
+    settings_service.update_settings(
+        db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True, cod_token_advance_amount=50)
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501"))
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="advance-drift")
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    assert float(payment.amount) == 50.0
+
+    # The owner changes the advance amount after this order was placed.
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(cod_token_advance_amount=100))
+
+    result = payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+    assert result.amount_paise == 5000  # still the order's own frozen ₹50 advance, not the new ₹100 setting
+
+
+def test_create_payment_order_still_rejects_an_advance_amount_exceeding_payable_total(db_session, fake_gateway):
+    """The anti-drift protection itself must still hold: an advance
+    payment can never legitimately exceed what the order actually owes,
+    regardless of what the live setting says."""
+    settings_service.update_settings(
+        db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True, cod_token_advance_amount=50)
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501"))
+    customer = _make_customer(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="advance-overcharge")
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+        ),
+    )
+    payment = db_session.execute(select(Payment).where(Payment.order_id == order.id)).scalar_one()
+    payment.amount = 2000  # tampered/drifted to exceed the ₹1000 order total
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        payment_service.create_payment_order(db_session, order=order, gateway=fake_gateway)
+    assert exc_info.value.status_code == 409
+
+
 # --- RazorpayGateway itself (not FakePaymentGateway) — Master Plan F4 ------
 # Caught for real while verifying the frontend's payment-initiation error
 # handling against a live backend with no real Razorpay credentials

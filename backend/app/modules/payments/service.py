@@ -22,7 +22,6 @@ from app.modules.orders.service import transition_order_status
 from app.modules.payments.gateway import PaymentGateway
 from app.modules.payments.models import Payment, PaymentStatus, PaymentType, WebhookLog
 from app.modules.payments.schemas import CreatePaymentOrderOut
-from app.modules.settings.service import get_or_create_settings
 
 logger = get_logger(__name__)
 
@@ -47,7 +46,6 @@ def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) 
     # decides how much Razorpay is told to charge. Asserting it here
     # turns any future drift bug into a loud, refused request instead
     # of a silently wrong charge.
-    settings_row = get_or_create_settings(db)
     # F57 — `order.total` is the pre-wallet order value; what's actually
     # collectible through a gateway is that minus whatever wallet balance
     # already covered at placement (orders/service.py::place_order sets
@@ -55,17 +53,30 @@ def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) 
     # `payable_total`, so this re-derives the same number independently
     # rather than trusting payment.amount circularly).
     payable_total = Decimal(str(order.total)) - Decimal(str(order.wallet_amount_used))
-    expected_amount = (
-        min(Decimal(str(settings_row.cod_token_advance_amount)), payable_total)
-        if payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
-        else payable_total
-    )
-    if Decimal(str(payment.amount)) != expected_amount:
+    if payment.payment_type == PaymentType.COD_TOKEN_ADVANCE:
+        # A pentest pass found this instead recomputed `expected_amount`
+        # from `settings_row.cod_token_advance_amount` — the *current*
+        # value of a live, owner-editable setting. `payment.amount` was
+        # correctly fixed at placement from whatever the setting was at
+        # that moment (orders/service.py::place_order); a later change to
+        # the setting doesn't retroactively change what this specific,
+        # already-placed order owes, so recomputing against it here
+        # permanently 409'd every advance order placed before the change
+        # (an order for ₹50 could no longer be paid once the setting
+        # moved to ₹100). What must hold regardless of when the setting
+        # was last changed is that a token advance never exceeds what's
+        # actually payable and is a real, positive amount — the same
+        # drift protection this check exists for, without pinning a
+        # historical payment to a value that was never meant to be
+        # static.
+        payment_amount = Decimal(str(payment.amount))
+        amount_is_valid = 0 < payment_amount <= payable_total
+    else:
+        amount_is_valid = Decimal(str(payment.amount)) == payable_total
+    if not amount_is_valid:
         logger.error(
             "payment_amount_mismatch",
-            extra={
-                "order_id": order.id, "payment_amount": str(payment.amount), "expected_amount": str(expected_amount),
-            },
+            extra={"order_id": order.id, "payment_amount": str(payment.amount), "payable_total": str(payable_total)},
         )
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This order's payment amount could not be verified. Please contact support."

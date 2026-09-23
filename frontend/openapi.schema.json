@@ -7538,9 +7538,9 @@
                     },
                     "review_text": {
                         "type": "string",
+                        "maxLength": 5000,
                         "minLength": 1,
-                        "title": "Review Text",
-                        "maxLength": 5000
+                        "title": "Review Text"
                     },
                     "fit_feedback": {
                         "anyOf": [
@@ -12576,6 +12576,17 @@
                             }
                         ],
                         "title": "Message"
+                    },
+                    "cod_max_order_value_override": {
+                        "anyOf": [
+                            {
+                                "type": "number"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Cod Max Order Value Override"
                     }
                 },
                 "type": "object",
@@ -12626,6 +12637,8 @@
                     },
                     "standard_delivery_days": {
                         "type": "integer",
+                        "maximum": 365.0,
+                        "minimum": 0.0,
                         "title": "Standard Delivery Days",
                         "default": 3
                     }
@@ -12742,7 +12755,9 @@
                     "standard_delivery_days": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "maximum": 365.0,
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -12769,26 +12784,26 @@
                 "properties": {
                     "name": {
                         "type": "string",
-                        "title": "Name",
-                        "maxLength": 200
+                        "maxLength": 200,
+                        "title": "Name"
                     },
                     "phone": {
                         "type": "string",
-                        "title": "Phone",
-                        "maxLength": 20
+                        "maxLength": 20,
+                        "title": "Phone"
                     },
                     "email": {
                         "anyOf": [
                             {
                                 "type": "string",
+                                "maxLength": 255,
                                 "format": "email"
                             },
                             {
                                 "type": "null"
                             }
                         ],
-                        "title": "Email",
-                        "maxLength": 255
+                        "title": "Email"
                     },
                     "password": {
                         "type": "string",
@@ -12974,27 +12989,27 @@
                     "name": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
                             }
                         ],
-                        "title": "Name",
-                        "maxLength": 200
+                        "title": "Name"
                     },
                     "email": {
                         "anyOf": [
                             {
                                 "type": "string",
+                                "maxLength": 255,
                                 "format": "email"
                             },
                             {
                                 "type": "null"
                             }
                         ],
-                        "title": "Email",
-                        "maxLength": 255
+                        "title": "Email"
                     },
                     "role": {
                         "anyOf": [
@@ -13284,7 +13299,8 @@
                     "cod_token_advance_amount": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "exclusiveMinimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -13307,8 +13323,8 @@
                         "anyOf": [
                             {
                                 "type": "integer",
-                                "minimum": 1,
-                                "maximum": 365
+                                "maximum": 365.0,
+                                "minimum": 1.0
                             },
                             {
                                 "type": "null"
@@ -13319,7 +13335,9 @@
                     "default_tax_rate_percent": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "maximum": 99.99,
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"
