@@ -49,9 +49,15 @@ def get_remittance_or_404(db: Session, order_id: str) -> CODRemittance:
 def expected_collection_amount(db: Session, order: Order) -> Decimal:
     """What staff should expect the courier to collect on delivery: the
     order total, minus any COD_TOKEN_ADVANCE already paid through the
-    gateway before dispatch — that portion was never cash-in-hand, so it
-    isn't the courier's to collect or remit."""
-    total = Decimal(str(order.total))
+    gateway before dispatch (that portion was never cash-in-hand, so it
+    isn't the courier's to collect or remit) and minus any wallet
+    balance the customer redeemed at checkout (F57 — that portion was
+    never owed in cash to begin with; a remittance only ever gets
+    created for the post-wallet payable amount, see place_order, but
+    this stays consistent even if that invariant ever changes)."""
+    total = Decimal(str(order.total)) - Decimal(str(order.wallet_amount_used))
+    if total < 0:
+        total = Decimal("0")
     advance_payments = db.execute(
         select(Payment).where(
             Payment.order_id == order.id,

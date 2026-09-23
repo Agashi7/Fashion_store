@@ -20,11 +20,13 @@ from app.modules.logistics.service import create_remittance_for_order
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import ManualOrderCreateIn, PlaceOrderIn
-from app.modules.payments.models import Payment, PaymentType
+from app.modules.payments.models import Payment, PaymentStatus, PaymentType
 from app.modules.products.models import Product, ProductVariant
 from app.modules.products.stock import maybe_alert_low_stock
 from app.modules.settings.service import check_serviceability, get_or_create_settings
 from app.modules.settings.tax import compute_tax
+from app.modules.wallet.models import WalletTransactionType
+from app.modules.wallet.service import post_wallet_entry
 from app.modules.wishlist.service import notify_restock_alerts
 
 # ORD-1 — the allowed-transition graph. Anything not listed here for a
@@ -313,21 +315,65 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
 
     db.add(OrderStatusLog(order_id=order.id, status=OrderStatus.PLACED, changed_by_staff_id=None))
 
-    payment_amount = (
-        settings_row.cod_token_advance_amount if payment_type == PaymentType.COD_TOKEN_ADVANCE else total
-    )
-    db.add(Payment(order_id=order.id, payment_type=payment_type, amount=payment_amount))
+    # F57 — wallet redemption, debited in this same not-yet-committed
+    # transaction so a later failure rolls it back with everything else.
+    # Clamped to `total` only (never negative, never more than what's
+    # owed) — the real balance check happens inside post_wallet_entry
+    # itself, under a row lock, the same way a coupon that went stale
+    # between quote and placement fails the whole order above rather
+    # than silently charging a different amount: if the client's number
+    # doesn't match the real balance, this raises 400 and nothing here
+    # commits. staff_id=None — this is the customer spending their own
+    # balance, not a staff-initiated adjustment.
+    wallet_amount_used = Decimal("0")
+    requested_wallet_amount = min(Decimal(str(payload.wallet_amount)), total)
+    if requested_wallet_amount > 0:
+        post_wallet_entry(
+            db, customer_id=customer.id, entry_type=WalletTransactionType.DEBIT,
+            amount=requested_wallet_amount, reason=f"Redeemed at checkout — order {order.id}",
+            staff_id=None, order_id=order.id,
+        )
+        wallet_amount_used = requested_wallet_amount
+    order.wallet_amount_used = float(wallet_amount_used)
+    payable_total = total - wallet_amount_used
+    # Wallet balance is the customer's own money, not a discount — it can
+    # cover a COD or a prepaid order exactly the same way, so full
+    # coverage skips the payment step regardless of which delivery_method
+    # was chosen (see the transition below).
+    fully_covered_by_wallet = payable_total <= 0
 
-    if payment_type in (PaymentType.COD, PaymentType.COD_TOKEN_ADVANCE):
+    if fully_covered_by_wallet:
+        payment_amount = Decimal("0")
+    elif payment_type == PaymentType.COD_TOKEN_ADVANCE:
+        # Never ask to advance more than what's actually left to pay.
+        payment_amount = min(Decimal(str(settings_row.cod_token_advance_amount)), payable_total)
+    else:
+        payment_amount = payable_total
+    db.add(
+        Payment(
+            order_id=order.id, payment_type=payment_type, amount=payment_amount,
+            # Fully wallet-covered means there's nothing left for a
+            # gateway or courier to ever collect — mark it paid now
+            # rather than leaving it PENDING forever with no collection
+            # step left to resolve it.
+            status=PaymentStatus.PAID if fully_covered_by_wallet else PaymentStatus.PENDING,
+        )
+    )
+
+    if not fully_covered_by_wallet and payment_type in (PaymentType.COD, PaymentType.COD_TOKEN_ADVANCE):
         # Module 10.5 — every COD order gets a remittance row from day
         # one, in the same not-yet-committed transaction as the order
         # itself, so the reconciliation screen never has to distinguish
-        # "not created yet" from "pending".
+        # "not created yet" from "pending". Skipped when wallet already
+        # covers the order in full — there's nothing left to collect or
+        # remit.
         create_remittance_for_order(db, order)
 
-    if payment_type == PaymentType.COD:
+    if fully_covered_by_wallet or payment_type == PaymentType.COD:
         # Module 3.2/Build Phasing — plain COD (no token advance) skips the
-        # payment flow entirely and moves straight to Confirmed.
+        # payment flow entirely and moves straight to Confirmed. F57
+        # extends the same skip to any order wallet balance covers in
+        # full, prepaid included — there's no payment left to wait for.
         transition_order_status(db, order, OrderStatus.CONFIRMED, staff_id=None)
         for item in list(cart.items):
             db.delete(item)

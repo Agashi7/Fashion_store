@@ -62,6 +62,7 @@ def _to_out(db: Session, order: Order) -> OrderOut:
         tax_type=order.tax_type,
         total=float(order.total),
         coupon_code=order.coupon_code,
+        wallet_amount_used=float(order.wallet_amount_used),
         items=items_out,
         status_history=[
             {

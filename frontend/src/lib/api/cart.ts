@@ -58,11 +58,13 @@ export async function getCheckoutQuote(input: {
   addressId?: string;
   address?: InlineAddress;
   guestPhone?: string;
+  walletAmount?: number;
 }): Promise<CheckoutQuote> {
   const { data } = await customerApi.post<CheckoutQuote>("/cart/checkout/quote", {
     address_id: input.addressId,
     address: input.address,
     guest_phone: input.guestPhone,
+    wallet_amount: input.walletAmount,
   });
   return data;
 }
@@ -72,6 +74,7 @@ export interface PlaceOrderInput {
   address?: InlineAddress;
   deliveryMethod: "cod" | "prepaid";
   guestPhone?: string;
+  walletAmount?: number;
 }
 
 export type Order = ApiComponents["schemas"]["OrderOut"];
@@ -82,6 +85,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     address: input.address,
     delivery_method: input.deliveryMethod,
     guest_phone: input.guestPhone,
+    wallet_amount: input.walletAmount,
   });
   return data;
 }

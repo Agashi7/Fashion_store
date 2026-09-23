@@ -20,7 +20,9 @@ class WalletLedgerOut(BaseModel):
     type: WalletTransactionType
     amount: float
     reason: str
-    created_by_staff_id: str
+    # F57 — a customer's own checkout-redemption debit has no staff
+    # behind it (see wallet_ledger.created_by_staff_id's own comment).
+    created_by_staff_id: str | None
     created_at: datetime
 
 

@@ -7,14 +7,17 @@ from fastapi import HTTPException
 from app.modules.cart import service as cart_service
 from app.modules.coupons.models import Coupon, DiscountType
 from app.modules.customers.models import Customer
+from app.modules.logistics.models import CODRemittance
 from app.modules.orders import service as order_service
 from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.schemas import PlaceOrderIn
+from app.modules.payments.models import Payment, PaymentStatus, PaymentType
 from app.modules.products import service as product_service
 from app.modules.products.models import ProductVariant
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
 from app.modules.settings import service as settings_service
 from app.modules.settings.schemas import ServiceablePincodeIn, StoreSettingsUpdateIn
+from app.modules.wallet.models import WalletLedger, WalletTransactionType
 
 
 def _make_customer(db_session, phone="+919555500001") -> Customer:
@@ -278,3 +281,174 @@ def test_place_order_rejects_a_withdrawn_product_already_in_cart(db_session):
 
     variant = db_session.get(ProductVariant, product.variants[0].id)
     assert variant.stock_qty == 5  # untouched — the order never went through
+
+
+# --- F57: wallet redemption at checkout -------------------------------------
+
+
+def _give_wallet_balance(db_session, customer, amount) -> None:
+    customer.wallet_balance = amount
+    db_session.commit()
+
+
+def test_wallet_partial_redemption_reduces_payable_and_debits_ledger(db_session):
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-1")
+    customer = _make_customer(db_session, phone="+919555500101")
+    _give_wallet_balance(db_session, customer, 300)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, wallet_amount=300)
+
+    assert float(order.wallet_amount_used) == 300
+    assert order.status == OrderStatus.CONFIRMED  # plain COD, unaffected by partial wallet
+    db_session.refresh(customer)
+    assert float(customer.wallet_balance) == 0
+
+    payment = db_session.query(Payment).filter_by(order_id=order.id).one()
+    assert float(payment.amount) == float(order.total) - 300
+
+    ledger = db_session.query(WalletLedger).filter_by(order_id=order.id).one()
+    assert ledger.type == WalletTransactionType.DEBIT
+    assert float(ledger.amount) == 300
+    assert ledger.created_by_staff_id is None  # self-service, no staff involved
+    assert "checkout" in ledger.reason.lower()
+
+
+def test_wallet_not_requested_leaves_balance_and_ledger_untouched(db_session):
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5, slug="saree-wallet-2")
+    customer = _make_customer(db_session, phone="+919555500102")
+    _give_wallet_balance(db_session, customer, 500)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer)  # wallet_amount omitted -> defaults to 0
+
+    assert float(order.wallet_amount_used) == 0
+    db_session.refresh(customer)
+    assert float(customer.wallet_balance) == 500
+    assert db_session.query(WalletLedger).filter_by(order_id=order.id).count() == 0
+
+
+def test_wallet_amount_clamped_to_order_total_not_overcharged(db_session):
+    """A shopper with more wallet balance than the order costs can't have
+    more than the order total debited — the excess stays in their wallet."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-3")
+    customer = _make_customer(db_session, phone="+919555500103")
+    _give_wallet_balance(db_session, customer, 5000)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, wallet_amount=5000)
+
+    assert float(order.wallet_amount_used) == float(order.total)
+    db_session.refresh(customer)
+    assert float(customer.wallet_balance) == 5000 - float(order.total)
+
+
+def test_wallet_insufficient_balance_rolls_back_the_whole_order(db_session):
+    """The client's requested wallet_amount is only clamped to the order
+    total here, not the real balance — post_wallet_entry's own
+    row-locked check is what's authoritative (mirrors how a coupon that
+    went stale between quote and placement fails the whole order above,
+    rather than silently applying a different amount). A mismatch must
+    roll back everything, not silently apply less wallet than asked."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-4")
+    customer = _make_customer(db_session, phone="+919555500104")
+    _give_wallet_balance(db_session, customer, 10)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _place(db_session, cart, customer, wallet_amount=500)
+    assert exc_info.value.status_code == 400
+    # place_order never calls db.commit() on this path, but within the
+    # same still-open session/transaction its own flush()es (the Order
+    # row, the stock deduction) stay visible to a same-session query
+    # regardless — exactly like production, where get_db()'s finally:
+    # db.close() is what actually discards them via an implicit
+    # rollback. Do that explicitly here to observe the same outcome a
+    # real request would.
+    db_session.rollback()
+
+    assert db_session.query(Order).count() == 0
+    variant = db_session.get(ProductVariant, product.variants[0].id)
+    assert variant.stock_qty == 5  # stock deduction rolled back too
+    db_session.refresh(customer)
+    assert float(customer.wallet_balance) == 10  # untouched
+
+
+def test_wallet_full_coverage_skips_payment_for_prepaid_order(db_session):
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-5")
+    customer = _make_customer(db_session, phone="+919555500105")
+    _give_wallet_balance(db_session, customer, 2000)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, delivery_method="prepaid", wallet_amount=2000)
+
+    assert float(order.wallet_amount_used) == float(order.total)
+    assert order.status == OrderStatus.CONFIRMED  # no gateway step needed
+    db_session.refresh(cart)
+    assert cart.items == []  # cleared immediately, same as plain COD
+
+    payment = db_session.query(Payment).filter_by(order_id=order.id).one()
+    assert payment.payment_type == PaymentType.PREPAID_FULL
+    assert payment.status == PaymentStatus.PAID
+    assert float(payment.amount) == 0
+
+
+def test_wallet_full_coverage_skips_remittance_for_cod_order(db_session):
+    """Nothing left to collect on delivery means no CODRemittance row —
+    the reconciliation queue shouldn't have to special-case a Rs 0 COD
+    collection."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-6")
+    customer = _make_customer(db_session, phone="+919555500106")
+    _give_wallet_balance(db_session, customer, 2000)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, delivery_method="cod", wallet_amount=2000)
+
+    assert order.status == OrderStatus.CONFIRMED
+    assert db_session.query(CODRemittance).filter_by(order_id=order.id).count() == 0
+
+
+def test_wallet_combines_with_a_coupon(db_session):
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-7")
+    customer = _make_customer(db_session, phone="+919555500107")
+    _give_wallet_balance(db_session, customer, 200)
+    coupon = Coupon(code="WALLET10", discount_type=DiscountType.PERCENT, value=10)
+    db_session.add(coupon)
+    db_session.commit()
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+    cart.coupon_code = "WALLET10"
+    db_session.commit()
+
+    order = _place(db_session, cart, customer, wallet_amount=200)
+
+    assert float(order.discount) == 100  # 10% of 1000, the coupon's own share
+    assert float(order.wallet_amount_used) == 200  # wallet still applied on top
+    payment = db_session.query(Payment).filter_by(order_id=order.id).one()
+    assert float(payment.amount) == float(order.total) - 200
+
+
+def test_wallet_reduces_cod_token_advance_when_it_partially_covers_the_order(db_session):
+    _seed_pincode(db_session)
+    settings_service.update_settings(db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True))
+    product = _seed_product(db_session, price=1000, stock=5, slug="saree-wallet-8")
+    customer = _make_customer(db_session, phone="+919555500108")
+    # Order total is ~1050 (5% tax); leave less than the Rs 50 default
+    # advance still payable so the advance itself must shrink to match.
+    _give_wallet_balance(db_session, customer, 1020)
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    order = _place(db_session, cart, customer, wallet_amount=1020)
+
+    payable = float(order.total) - 1020
+    assert 0 < payable < 50
+    payment = db_session.query(Payment).filter_by(order_id=order.id).one()
+    assert payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
+    assert float(payment.amount) == payable  # capped below the usual Rs 50 advance
+    assert order.status == OrderStatus.PLACED  # still awaiting that (small) advance

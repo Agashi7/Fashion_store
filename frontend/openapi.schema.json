@@ -8471,6 +8471,12 @@
                             }
                         ],
                         "title": "Guest Phone"
+                    },
+                    "wallet_amount": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "title": "Wallet Amount",
+                        "default": 0
                     }
                 },
                 "type": "object",
@@ -8536,6 +8542,18 @@
                         "type": "number",
                         "title": "Total"
                     },
+                    "wallet_balance": {
+                        "type": "number",
+                        "title": "Wallet Balance"
+                    },
+                    "wallet_amount_applied": {
+                        "type": "number",
+                        "title": "Wallet Amount Applied"
+                    },
+                    "payable_total": {
+                        "type": "number",
+                        "title": "Payable Total"
+                    },
                     "serviceable": {
                         "type": "boolean",
                         "title": "Serviceable"
@@ -8568,6 +8586,9 @@
                     "tax_type",
                     "shipping_fee",
                     "total",
+                    "wallet_balance",
+                    "wallet_amount_applied",
+                    "payable_total",
                     "serviceable",
                     "cod_eligible",
                     "standard_delivery_days"
@@ -10654,6 +10675,11 @@
                         ],
                         "title": "Coupon Code"
                     },
+                    "wallet_amount_used": {
+                        "type": "number",
+                        "title": "Wallet Amount Used",
+                        "default": 0
+                    },
                     "items": {
                         "items": {
                             "$ref": "#/components/schemas/OrderItemOut"
@@ -10914,6 +10940,12 @@
                         ],
                         "title": "Guest Phone",
                         "description": "Required when placing as a guest"
+                    },
+                    "wallet_amount": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "title": "Wallet Amount",
+                        "default": 0
                     }
                 },
                 "type": "object",
@@ -13673,7 +13705,14 @@
                         "title": "Reason"
                     },
                     "created_by_staff_id": {
-                        "type": "string",
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
                         "title": "Created By Staff Id"
                     },
                     "created_at": {

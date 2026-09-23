@@ -11,12 +11,31 @@ from decimal import Decimal
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from sqlalchemy import select
+
 from app.modules.cart.checkout_schemas import CheckoutQuoteIn, CheckoutQuoteOut
 from app.modules.cart.models import Cart
 from app.modules.cart.service import get_cart_detail
-from app.modules.customers.models import Address
+from app.modules.customers.models import Address, Customer
+from app.modules.customers.service import normalize_phone
 from app.modules.settings.service import check_serviceability, get_or_create_settings
 from app.modules.settings.tax import compute_tax
+
+
+def _lookup_wallet_balance(db: Session, *, customer_id: str | None, guest_phone: str | None) -> Decimal:
+    """Read-only — never creates a customer row, unlike
+    get_or_create_guest_customer. A guest previewing a quote before
+    they've placed a single order has no wallet history and no row to
+    find; that's balance 0, not an error."""
+    if customer_id is not None:
+        customer = db.get(Customer, customer_id)
+    elif guest_phone:
+        customer = db.execute(
+            select(Customer).where(Customer.phone == normalize_phone(guest_phone))
+        ).scalar_one_or_none()
+    else:
+        customer = None
+    return Decimal(str(customer.wallet_balance)) if customer is not None else Decimal("0")
 
 
 def _resolve_shipping_state_and_pincode(
@@ -69,10 +88,23 @@ def compute_checkout_quote(
 
     # Module 2.7 preview — a cap on the *order* value, and the pincode's own
     # cod_enabled flag; the authoritative gate is WP06-T31, applied again
-    # at order placement, never trusted from this quote.
+    # at order placement, never trusted from this quote. Deliberately
+    # checked against the pre-wallet `total`, same as place_order's own
+    # _check_cod_eligibility — COD eligibility is about the order's size,
+    # not how much of it the shopper happens to be paying with their own
+    # wallet balance.
     cod_eligible = serviceability.cod_enabled and (
         settings_row.cod_max_order_value is None or total <= Decimal(str(settings_row.cod_max_order_value))
     )
+
+    # F57 — clamp-and-never-trust, same reasoning as every other number
+    # in this quote: the requested amount is capped to what the shopper
+    # actually has and what the order actually needs.
+    wallet_balance = _lookup_wallet_balance(db, customer_id=customer_id, guest_phone=payload.guest_phone)
+    wallet_amount_applied = min(Decimal(str(payload.wallet_amount)), wallet_balance, total)
+    if wallet_amount_applied < 0:
+        wallet_amount_applied = Decimal("0")
+    payable_total = total - wallet_amount_applied
 
     return CheckoutQuoteOut(
         subtotal=cart_detail.subtotal,
@@ -86,6 +118,9 @@ def compute_checkout_quote(
         tax_type=tax.tax_type,
         shipping_fee=float(shipping_fee),
         total=float(total),
+        wallet_balance=float(wallet_balance),
+        wallet_amount_applied=float(wallet_amount_applied),
+        payable_total=float(payable_total),
         serviceable=True,
         cod_eligible=cod_eligible,
         standard_delivery_days=serviceability.standard_delivery_days,

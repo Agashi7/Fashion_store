@@ -14,6 +14,14 @@ class PlaceOrderIn(BaseModel):
     address: InlineAddressIn | None = None
     delivery_method: Literal["cod", "prepaid"]
     guest_phone: str | None = Field(default=None, description="Required when placing as a guest")
+    # F57 — how much of the customer's wallet balance to redeem against
+    # this order. Never trusted as-is: place_order clamps it to
+    # min(this, the customer's actual balance, the order total) and the
+    # wallet debit itself re-checks the real balance under a row lock
+    # (wallet/service.py::post_wallet_entry) — same "server-side
+    # recomputation only" posture checkout_schemas.py's own docstring
+    # already states for every other number in this flow.
+    wallet_amount: float = Field(default=0, ge=0)
 
 
 class AdminStatusUpdateIn(BaseModel):
@@ -80,6 +88,10 @@ class OrderOut(BaseModel):
     tax_type: str
     total: float
     coupon_code: str | None
+    # F57 — how much of `total` this order's wallet redemption covered;
+    # `total - wallet_amount_used` is what's actually payable via
+    # gateway/COD (0 means fully covered — no payment step follows).
+    wallet_amount_used: float = 0
     items: list[OrderItemOut]
     status_history: list[OrderStatusLogOut]
     created_at: datetime

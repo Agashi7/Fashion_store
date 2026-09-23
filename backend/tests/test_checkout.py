@@ -219,3 +219,78 @@ def test_guest_checkout_quote_with_a_never_before_seen_phone_still_shows_the_dis
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["coupon_discount"] == 100.0
+
+
+# --- F57: wallet redemption preview in the checkout quote -------------------
+
+
+def test_checkout_quote_shows_wallet_balance_and_clamps_applied_amount(client, db_session):
+    product = _seed_product(db_session, price=1000, stock=10)
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+    customer, token = _make_customer_with_token(db_session, phone="+919666600020")
+    customer.wallet_balance = 300
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    client.post("/api/v1/cart/items", json={"variant_id": product.variants[0].id, "quantity": 1}, headers=headers)
+
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={
+            "address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"},
+            "wallet_amount": 5000,  # far more than the real balance
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    quote = resp.json()
+    assert quote["wallet_balance"] == 300.0
+    assert quote["wallet_amount_applied"] == 300.0  # clamped to the real balance, not the requested 5000
+    assert quote["payable_total"] == quote["total"] - 300.0
+
+
+def test_checkout_quote_wallet_amount_also_clamped_to_the_order_total(client, db_session):
+    product = _seed_product(db_session, price=100, stock=10)
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+    customer, token = _make_customer_with_token(db_session, phone="+919666600021")
+    customer.wallet_balance = 5000  # far more than one Rs 100 item will ever cost
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    client.post("/api/v1/cart/items", json={"variant_id": product.variants[0].id, "quantity": 1}, headers=headers)
+
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={
+            "address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"},
+            "wallet_amount": 5000,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    quote = resp.json()
+    assert quote["wallet_amount_applied"] == quote["total"]  # never more than the order needs
+    assert quote["payable_total"] == 0.0
+
+
+def test_checkout_quote_wallet_balance_is_zero_for_a_never_before_seen_guest(client, db_session):
+    product = _seed_product(db_session, price=1000, stock=10)
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628501", area_name="Kovilpatti"))
+
+    resp = client.post("/api/v1/cart/items", json={"variant_id": product.variants[0].id, "quantity": 1})
+    headers = {"X-Guest-Cart-Token": resp.json()["guest_session_token"]}
+
+    resp = client.post(
+        "/api/v1/cart/checkout/quote",
+        json={
+            "address": {"line1": "X", "city": "Kovilpatti", "state": "Tamil Nadu", "pincode": "628501"},
+            "guest_phone": "+919777788888",
+            "wallet_amount": 100,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    quote = resp.json()
+    assert quote["wallet_balance"] == 0.0
+    assert quote["wallet_amount_applied"] == 0.0
+    assert quote["payable_total"] == quote["total"]

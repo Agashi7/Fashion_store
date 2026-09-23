@@ -55,6 +55,16 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     total: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
 
     coupon_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # F57 — wallet balance redeemed at checkout, debited from
+    # wallet_ledger via wallet/service.py::post_wallet_entry in the same
+    # transaction as the rest of this order's placement. Deliberately
+    # separate from `discount` (the coupon's share): a coupon reduces
+    # what's owed, wallet redemption is the customer's own money paying
+    # part of what's owed — `total` above stays the full pre-wallet
+    # order value so tax/reporting math elsewhere is unaffected; this
+    # column is what to subtract from it to get what's actually payable
+    # via gateway/COD (see logistics/service.py::expected_collection_amount).
+    wallet_amount_used: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
 
     courier_partner: Mapped[str | None] = mapped_column(String(100), nullable=True)
     tracking_number: Mapped[str | None] = mapped_column(String(100), nullable=True)

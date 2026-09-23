@@ -241,6 +241,18 @@ def resolve_return(
     # amount through the gateway or wallet.
     refund_amount = max(refund_amount, Decimal("0"))
 
+    # KNOWN GAP (flagged, not fixed, by F57): this line total has no
+    # awareness of order.wallet_amount_used (F57 — wallet redeemed at
+    # checkout). If part of *this order* was paid with wallet balance
+    # rather than gateway/COD cash, a gateway/COD refund here can refund
+    # more than was ever actually collected for this line, the same
+    # class of bug the coupon-discount subtraction above already closed
+    # for coupons specifically. wallet_amount_used is an order-level
+    # amount with no per-line apportionment today (unlike coupon
+    # discount, which apportion_discount_by_scope already snapshots per
+    # line) — closing this properly needs the same kind of per-line
+    # snapshot wallet redemption doesn't have yet. Deferred rather than
+    # guessed at here.
     if effective_refund_type == RefundType.GATEWAY_REFUND:
         # A pentest pass found this only ever accepted PaymentStatus.PAID
         # — the *first* return on a multi-item prepaid order refunds

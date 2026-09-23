@@ -48,10 +48,17 @@ def create_payment_order(db: Session, *, order: Order, gateway: PaymentGateway) 
     # turns any future drift bug into a loud, refused request instead
     # of a silently wrong charge.
     settings_row = get_or_create_settings(db)
+    # F57 — `order.total` is the pre-wallet order value; what's actually
+    # collectible through a gateway is that minus whatever wallet balance
+    # already covered at placement (orders/service.py::place_order sets
+    # both `payment.amount` and `order.wallet_amount_used` from the same
+    # `payable_total`, so this re-derives the same number independently
+    # rather than trusting payment.amount circularly).
+    payable_total = Decimal(str(order.total)) - Decimal(str(order.wallet_amount_used))
     expected_amount = (
-        Decimal(str(settings_row.cod_token_advance_amount))
+        min(Decimal(str(settings_row.cod_token_advance_amount)), payable_total)
         if payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
-        else Decimal(str(order.total))
+        else payable_total
     )
     if Decimal(str(payment.amount)) != expected_amount:
         logger.error(

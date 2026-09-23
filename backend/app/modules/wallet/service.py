@@ -1,11 +1,12 @@
 """Store credit / wallet ledger — Reconciled Spec Module 11.3.
 
 Ref: Master Plan WP13. `post_wallet_entry` is the single place
-`customers.wallet_balance` is ever mutated — both the admin manual-adjust
-endpoint (wallet/router.py) and the return-resolution store-credit path
-(returns/service.py, completing what WP12 left open) go through it, so
-the denormalised balance can never drift from the sum of its ledger
-entries.
+`customers.wallet_balance` is ever mutated — the admin manual-adjust
+endpoint (wallet/router.py), the return-resolution store-credit path
+(returns/service.py, completing what WP12 left open), and F57's
+checkout-redemption debit (orders/service.py::place_order) all go
+through it, so the denormalised balance can never drift from the sum
+of its ledger entries.
 """
 from decimal import Decimal
 
@@ -24,12 +25,15 @@ def post_wallet_entry(
     entry_type: WalletTransactionType,
     amount: Decimal,
     reason: str,
-    staff_id: str,
+    staff_id: str | None,
     order_id: str | None = None,
 ) -> WalletLedger:
     """Does not commit — the caller pairs this with its own audit_log row
-    (RBAC-3 pattern) or, for the return-resolution path, with the rest of
-    resolve_return's changes."""
+    (RBAC-3 pattern), with the rest of resolve_return's changes, or (F57)
+    with the rest of place_order's changes. `staff_id=None` is only valid
+    for a customer's own self-service action (currently: redeeming their
+    own balance at checkout) — every staff-initiated caller still passes
+    a real id."""
     if amount <= 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Amount must be positive")
 

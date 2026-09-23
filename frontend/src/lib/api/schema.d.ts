@@ -2610,6 +2610,11 @@ export interface components {
             address?: components["schemas"]["InlineAddressIn"] | null;
             /** Guest Phone */
             guest_phone?: string | null;
+            /**
+             * Wallet Amount
+             * @default 0
+             */
+            wallet_amount: number;
         };
         /** CheckoutQuoteOut */
         CheckoutQuoteOut: {
@@ -2635,6 +2640,12 @@ export interface components {
             shipping_fee: number;
             /** Total */
             total: number;
+            /** Wallet Balance */
+            wallet_balance: number;
+            /** Wallet Amount Applied */
+            wallet_amount_applied: number;
+            /** Payable Total */
+            payable_total: number;
             /** Serviceable */
             serviceable: boolean;
             /** Cod Eligible */
@@ -3394,6 +3405,11 @@ export interface components {
             total: number;
             /** Coupon Code */
             coupon_code: string | null;
+            /**
+             * Wallet Amount Used
+             * @default 0
+             */
+            wallet_amount_used: number;
             /** Items */
             items: components["schemas"]["OrderItemOut"][];
             /** Status History */
@@ -3469,6 +3485,11 @@ export interface components {
              * @description Required when placing as a guest
              */
             guest_phone?: string | null;
+            /**
+             * Wallet Amount
+             * @default 0
+             */
+            wallet_amount: number;
         };
         /**
          * ProductAdminListOut
@@ -4325,7 +4346,7 @@ export interface components {
             /** Reason */
             reason: string;
             /** Created By Staff Id */
-            created_by_staff_id: string;
+            created_by_staff_id: string | null;
             /**
              * Created At
              * Format: date-time

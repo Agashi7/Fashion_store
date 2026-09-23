@@ -3921,6 +3921,99 @@ version above:
   (which order types, partial vs. full redemption, coupon interaction)
   before it's built, not assumed.
 
+## Architecture notes (Phase F58 — Wallet redemption at checkout)
+
+- **Closes W2**, on request, after confirming the design: both prepaid
+  and COD orders can redeem wallet balance; the shopper chooses a
+  partial amount (not forced to max it out); it combines with a
+  coupon on the same order; and an order the wallet covers in full
+  skips the payment step entirely — no gateway charge, no COD
+  collection, whichever `delivery_method` was chosen.
+- **`orders/service.py::place_order`** now clamps the requested
+  `wallet_amount` to the order total and debits it through
+  `wallet/service.py::post_wallet_entry` — the same single mutation
+  point every other wallet change already goes through — inside the
+  order's existing single transaction, right alongside the coupon
+  redemption it already had. A request for more than the real balance
+  fails the whole placement atomically (400, nothing committed), the
+  same way a coupon that went stale between quote and placement
+  already did, rather than silently applying less than asked.
+- **A new column, `orders.wallet_amount_used`**, snapshots how much
+  was redeemed, kept deliberately separate from `discount` (the
+  coupon's own share) since `order.total` stays the full pre-wallet
+  order value — what a gateway or courier actually collects is
+  `total - wallet_amount_used`, computed fresh wherever it matters
+  (`payments/service.py::create_payment_order`'s own amount
+  cross-check, `logistics/service.py::expected_collection_amount`'s
+  COD-collection figure) rather than trusted from a single cached
+  number.
+- **Full coverage skips payment for either delivery method**: when
+  wallet balance covers the whole order, `place_order` marks the
+  `Payment` row `PAID` with `amount` 0 and transitions straight to
+  `CONFIRMED` — the same immediate-confirm path plain COD already
+  had, now shared by a "prepaid" order with nothing left to charge
+  and a COD order with nothing left to collect (no `CODRemittance`
+  row is created for either). Partial coverage instead reduces what's
+  actually asked for: a prepaid order's gateway charge, a COD order's
+  on-delivery collection, or — a case unique to this round — a
+  COD_TOKEN_ADVANCE order's advance itself, capped at whatever's left
+  payable so it's never asked to advance more than the order still
+  owes.
+- **`wallet_ledger.created_by_staff_id` is now nullable** (new
+  migration): every wallet entry before this feature was
+  staff-attributable, but a customer redeeming their own balance at
+  checkout has no staff behind it — `post_wallet_entry`'s `staff_id`
+  parameter is `None` for this call site, the same "NULL means
+  system- or self-service-triggered" convention
+  `order_status_log.changed_by_staff_id` already uses.
+  `WalletLedgerOut.created_by_staff_id` (surfaced on a customer's own
+  `GET /wallet`) updated to match.
+- **A genuine bug, not just an untested path, caught only by testing
+  live against real Postgres**: the very first live run of a fully
+  wallet-covered order landed on the correct numbers by coincidence of
+  how the test was shaped, but a follow-up check with a partial
+  redemption on a COD order surfaced that the real dev database
+  already had `cod_token_advance_enabled` on from an earlier round —
+  exercising a branch (the advance amount itself needing to shrink to
+  match a reduced payable total) the unit test suite's fresh-database
+  defaults never would have hit. Fixed by capping the advance at
+  `min(cod_token_advance_amount, payable_total)`, covered by a new
+  regression test that explicitly enables the setting rather than
+  relying on incidental defaults.
+- **Checkout quote preview** (`POST /cart/checkout/quote`) gained
+  matching fields — `wallet_balance`, `wallet_amount_applied`,
+  `payable_total` — computed with the same clamp-and-never-trust
+  posture the rest of the quote already uses; a guest with no matching
+  phone (or none given) sees balance 0, never an error. Frontend:
+  `checkout/page.tsx` gained a wallet redemption block (shown only
+  when balance > 0) with an amount input and an "Apply" button that
+  re-quotes, an updated order summary showing what's redeemed vs. what's
+  actually payable, and gating on `initiatePayment` so Razorpay is
+  never opened once a quote or placed order shows nothing left to pay.
+  The amount actually sent at placement is the last quote's own
+  server-clamped figure, not the raw text input, so there's no gap
+  between what's previewed and what's charged.
+- **11 new regression tests** across `test_orders.py` (8, covering
+  partial/full/clamped/insufficient-balance/coupon-combination/
+  token-advance-reduction), `test_checkout.py` (3, the quote preview),
+  and `test_orders_router.py` (1, full HTTP round-trip including the
+  post-order `/payments/create-order` 409 and the wallet balance
+  actually landing at the right number). 513 backend tests all pass
+  (501 + 12, net of one router test folded in with the others' count).
+  `tsc --noEmit`, `eslint`, and a clean production build all pass.
+  Migration applied and verified against the real Postgres schema
+  (`\d orders`, `\d wallet_ledger`). OpenAPI schema and `schema.d.ts`
+  regenerated (surgical patch — only the five touched schemas). Full
+  round re-verified live end-to-end against the real running API: the
+  checkout quote's clamping, a fully-wallet-covered prepaid order
+  (confirmed immediately, no gateway call, `create-order` correctly
+  409s afterward), and a partially-covered COD_TOKEN_ADVANCE order
+  (reduced advance, reduced `expected_collection_amount`) — plus a
+  real-browser check (Playwright, screenshots) of the checkout page
+  itself for both the partial-redemption and full-coverage paths, the
+  latter confirming Razorpay is never invoked. All self-created rows
+  cleaned up after; zero stray rows confirmed.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5310,3 +5403,33 @@ version above:
       fails without its fix); 501 backend tests all pass. No
       schema/model change — no migration, no OpenAPI/type regeneration.
       Verified live end-to-end with self-created rows, all cleaned up.
+- [x] **F58 — Wallet redemption at checkout**: closes W2 from the
+      wallet pentest, on request, after confirming the design. A
+      shopper can now redeem a partial amount of their wallet balance
+      against either a prepaid or COD order, combinable with a coupon;
+      an order the wallet covers in full skips the payment step
+      entirely (no gateway charge, no COD collection). New
+      `orders.wallet_amount_used` column (migration applied) keeps the
+      redeemed amount separate from the coupon's own `discount`, so
+      what a gateway or courier actually collects
+      (`total - wallet_amount_used`) is derived fresh wherever it
+      matters rather than trusted from one cached number.
+      `wallet_ledger.created_by_staff_id` is now nullable — the first
+      wallet entry with genuinely no staff behind it, since this is a
+      customer spending their own balance. A live run against the real
+      dev database (which already had `cod_token_advance_enabled` on
+      from an earlier round) caught a real gap the fresh-database unit
+      tests never would have: a partial redemption needs the COD token
+      advance itself capped at whatever's left payable, not the
+      settings-configured amount outright — fixed and covered by a new
+      test that explicitly enables the setting. 11 new regression
+      tests; 513 backend tests all pass (501 + 12). `tsc --noEmit`,
+      `eslint`, and a clean production build all pass. OpenAPI
+      schema/`schema.d.ts` regenerated (5 touched schemas). Checkout
+      page gained a wallet redemption block, an updated order summary,
+      and gating that never opens Razorpay once nothing is left to
+      pay. Verified live end-to-end against the real running API
+      (quote clamping, full-coverage confirm-without-gateway, reduced
+      COD advance) and in a real browser via Playwright for both the
+      partial and full-coverage paths; all self-created rows cleaned
+      up, zero left behind.

@@ -35,6 +35,11 @@ export default function CheckoutPage() {
 
   const [address, setAddress] = useState<InlineAddress>(EMPTY_ADDRESS);
   const [guestPhone, setGuestPhone] = useState("");
+  // F57 — how much wallet balance the shopper has typed in to redeem.
+  // Not trusted as the amount actually applied: `quote.wallet_amount_applied`
+  // (server-clamped to the real balance and the order total) is what
+  // gets shown and what's sent at placement — this is only the input.
+  const [walletInput, setWalletInput] = useState("");
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [isQuoting, setIsQuoting] = useState(false);
@@ -104,9 +109,10 @@ export default function CheckoutPage() {
       // discount honor the same per-account usage limit place_order
       // enforces — otherwise a guest could see a discount here that
       // payment goes on to reject as already used.
+      const walletAmount = Number(walletInput) || 0;
       const result = target
-        ? await cartApi.getCheckoutQuote({ addressId: target.addressId, guestPhone: loggedIn ? undefined : guestPhone })
-        : await cartApi.getCheckoutQuote({ address, guestPhone: loggedIn ? undefined : guestPhone });
+        ? await cartApi.getCheckoutQuote({ addressId: target.addressId, guestPhone: loggedIn ? undefined : guestPhone, walletAmount })
+        : await cartApi.getCheckoutQuote({ address, guestPhone: loggedIn ? undefined : guestPhone, walletAmount });
       setQuote(result);
       if (!result.cod_eligible && deliveryMethod === "cod") setDeliveryMethod("prepaid");
     } catch (err) {
@@ -126,15 +132,24 @@ export default function CheckoutPage() {
         address: isUsingInlineAddress ? address : undefined,
         deliveryMethod,
         guestPhone: loggedIn ? undefined : guestPhone,
+        // The last quote's server-clamped figure, not the raw text
+        // input — what's shown as "will be redeemed" is exactly what
+        // gets sent, so there's no gap between preview and placement.
+        walletAmount: quote?.wallet_amount_applied ?? 0,
       });
       setPlacedOrder(order);
-      fetchCart(); // reflects the now-cleared (COD) or unchanged (prepaid) cart
-      if (order.payment_type === "prepaid_full") {
+      fetchCart(); // reflects the now-cleared (COD/fully-wallet-covered) or unchanged (prepaid, partly owed) cart
+      // F57 — wallet balance can cover a "prepaid" order in full, in
+      // which case place_order already confirmed it with nothing left
+      // to charge through the gateway (payment_status "paid") — only
+      // open Razorpay when there's actually a remainder to collect.
+      if (order.payment_type === "prepaid_full" && order.payment_status !== "paid") {
         await initiatePayment(order);
       } else {
-        // A COD order is CONFIRMED the moment it's placed (no payment
-        // step) — that's the real conversion. A prepaid order isn't one
-        // yet; see initiatePayment's onSuccess for that case instead.
+        // A COD order (or any order wallet covered in full) is
+        // CONFIRMED the moment it's placed (no payment step) — that's
+        // the real conversion. A prepaid order with a remainder isn't
+        // one yet; see initiatePayment's onSuccess for that case instead.
         pingOrderPlaced();
       }
     } catch (err) {
@@ -178,15 +193,30 @@ export default function CheckoutPage() {
   }
 
   if (placedOrder) {
-    const isPrepaid = placedOrder.payment_type === "prepaid_full";
+    // F57 — wallet balance can fully cover a "prepaid" order, in which
+    // case place_order already confirmed it and there's no gateway
+    // step left (payment_status "paid") — that's not the "awaiting
+    // Razorpay" case the rest of this block is written for.
+    const isWalletCovered = placedOrder.wallet_amount_used >= placedOrder.total;
+    const isPrepaid = placedOrder.payment_type === "prepaid_full" && !isWalletCovered;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
         <h1 className="text-xl font-semibold text-ink">Order placed</h1>
         <p className="text-sm text-ink-soft">
           Order <span className="font-mono text-ink">{placedOrder.id.slice(0, 8)}</span> — {formatInr(placedOrder.total)}
         </p>
+        {placedOrder.wallet_amount_used > 0 && (
+          <p className="text-sm text-good">{formatInr(placedOrder.wallet_amount_used)} redeemed from your wallet.</p>
+        )}
 
-        {!isPrepaid && <p className="text-sm text-ink">Pay cash on delivery. We&rsquo;ll send updates as your order moves.</p>}
+        {isWalletCovered && (
+          <p className="rounded-md bg-good-soft px-4 py-3 text-sm text-good">
+            Fully paid with your wallet balance — nothing left to pay.
+          </p>
+        )}
+        {!isPrepaid && !isWalletCovered && (
+          <p className="text-sm text-ink">Pay cash on delivery. We&rsquo;ll send updates as your order moves.</p>
+        )}
 
         {isPrepaid && paymentStatus === "opening" && (
           <p className="text-sm text-ink-soft">Opening the secure payment window…</p>
@@ -242,6 +272,18 @@ export default function CheckoutPage() {
   // logged-in shopper can ever be on the saved-address picker.
   const isUsingInlineAddress = !loggedIn || useInlineForm;
   const canQuoteInline = address.line1 && address.city && address.pincode.length === 6;
+
+  /** Re-quotes against whichever address is currently selected — the
+   * same target resolution the address-driven callers above already
+   * use — so applying a wallet amount re-runs against the right
+   * address without duplicating that branch. */
+  function requoteWithCurrentAddress() {
+    if (!isUsingInlineAddress && selectedAddressId) {
+      void handleGetQuote({ addressId: selectedAddressId });
+    } else if (isUsingInlineAddress && canQuoteInline) {
+      void handleGetQuote();
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -400,6 +442,40 @@ export default function CheckoutPage() {
             {isQuoting && !isUsingInlineAddress && <p className="text-sm text-ink-soft">Checking delivery…</p>}
           </div>
 
+          {quote && quote.wallet_balance > 0 && (
+            <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
+              <h2 className="text-sm font-semibold text-ink">Wallet balance</h2>
+              <p className="text-xs text-ink-soft">
+                You have {formatInr(quote.wallet_balance)} in store credit — redeem some or all of it against this order.
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={quote.wallet_balance}
+                  value={walletInput}
+                  onChange={(e) => setWalletInput(e.target.value)}
+                  placeholder="0"
+                  className="w-32 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={requoteWithCurrentAddress}
+                  disabled={isQuoting}
+                  className="rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Apply
+                </button>
+              </div>
+              {quote.wallet_amount_applied > 0 && (
+                <p className="text-xs text-good">
+                  {formatInr(quote.wallet_amount_applied)} will be redeemed
+                  {quote.payable_total === 0 ? " — this order is fully covered, nothing left to pay." : "."}
+                </p>
+              )}
+            </div>
+          )}
+
           {quote && (
             <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
               <h2 className="text-sm font-semibold text-ink">Payment method</h2>
@@ -473,9 +549,19 @@ export default function CheckoutPage() {
                 <span>Shipping</span>
                 <span>{quote.shipping_fee > 0 ? formatInr(quote.shipping_fee) : "Free"}</span>
               </div>
-              <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
+              <div className="flex justify-between font-medium text-ink">
                 <span>Total</span>
                 <span>{formatInr(quote.total)}</span>
+              </div>
+              {quote.wallet_amount_applied > 0 && (
+                <div className="flex justify-between text-good">
+                  <span>Wallet redeemed</span>
+                  <span>−{formatInr(quote.wallet_amount_applied)}</span>
+                </div>
+              )}
+              <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
+                <span>{quote.wallet_amount_applied > 0 ? "Payable now" : "Total"}</span>
+                <span>{formatInr(quote.payable_total)}</span>
               </div>
               {quote.standard_delivery_days !== null && (
                 <p className="pt-1 text-xs text-ink-soft">Delivers in {quote.standard_delivery_days} days.</p>
