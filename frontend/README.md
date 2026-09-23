@@ -4014,6 +4014,90 @@ version above:
   latter confirming Razorpay is never invoked. All self-created rows
   cleaned up after; zero stray rows confirmed.
 
+## Architecture notes (Phase F59 — Compliance module: C1–C8 fixes)
+
+- **Eight findings from an external pentest report (C1–C8), fixed on
+  request** — the compliance module (DPDP export/deletion requests,
+  Module 5.4) had not been pentested in this session before now.
+- **C1 (HIGH) — deletion raw-500'd for any customer with an order.**
+  `anonymize_customer` unconditionally deleted every address row, but
+  `orders.address_id` is NOT NULL with no cascade — deleting an
+  address an order still points to hit that foreign key, and the
+  whole request stayed PENDING with the account still active. Fixed
+  by only deleting addresses no order references; a referenced
+  address is redacted in place instead (its free-text fields blanked,
+  `city`/`state`/`pincode` left — needed for the retained order's own
+  tax/GST jurisdiction, same reasoning already applied to the order
+  itself).
+- **C2 (Medium) — concurrent submissions bypassed the "one pending
+  request per type" rule**, the same select-then-insert race this
+  session's pentest series has found and fixed in returns/wishlist/
+  staff/data-requests-adjacent modules before: two double-tapped
+  submissions both passed the check and both inserted, and a third
+  request afterward crashed outright. Fixed with a new partial unique
+  index (`uq_data_requests_pending_per_customer_type`, migration
+  applied) plus a SAVEPOINT catching the resulting `IntegrityError`
+  into a clean 409 — the same pattern, not a new one. Regression-
+  tested with a genuinely separate database session (same technique
+  as the wallet round's own identity-map test): a same-session
+  injection can't actually isolate this fix from the pre-existing
+  Python-level check, so it wouldn't have proven the constraint or the
+  SAVEPOINT were doing anything.
+- **C3 (Medium) — a concurrent reject and anonymize on the same
+  request could both land**, proved live: a request left the account
+  anonymised while its own status still read "Rejected." Fixed by
+  row-locking the `DataRequest` before any of reject/export/anonymize
+  act on it (`with_for_update()` + `execution_options(populate_existing=True)`
+  — the second part matters here for the exact reason the wallet
+  round's own live-Postgres run found it matters: nothing else
+  pre-loads this row unlocked before these callers run today, but
+  omitting it would silently reintroduce the same race the lock
+  exists to close for any future caller that does).
+- **C4 (Medium) — anonymization left two identifying things behind**:
+  the account's avatar photo, and the *original* email/phone on this
+  customer's own notification send logs (`EmailLog.to_email`,
+  `WhatsAppLog.phone` snapshot their own contact info independently
+  of the customer row). Fixed by clearing `avatar_url` and redacting
+  (not deleting — the send itself is a legitimate audit record, same
+  "retain but scrub" reasoning as orders/returns/reviews) the
+  contact value on every log row tied to the customer.
+- **C5 (Medium) — a lost/interrupted download after the first
+  successful export had no way back** — every retry 409'd once
+  completed. Fixed: a `COMPLETED` export request is now
+  re-downloadable (rebuilds the export fresh from current data,
+  without re-running the completion transition a second time);
+  `REJECTED` still correctly refuses. Admin UI gained a "Re-download
+  export" button for a completed export request (previously the
+  export button only ever showed while pending).
+- **C6 (Medium) — exports omitted data the customer had actually
+  stored**: their avatar, and their wishlist notify-on-restock/
+  discount opt-ins. Both added to `build_customer_export`.
+- **C7 (Low) — rejection reasons had no real validation** — a
+  whitespace-only reason passed `min_length=1`, and nothing capped
+  length (a 100,000-character reason was accepted outright). Fixed
+  with the same `max_length` + strip-and-reject-whitespace-only
+  validator pattern already used for `ReviewCreateIn.review_text`.
+- **C8 (Low) — a customer had no way to see why their own request was
+  rejected**, despite the API already returning `resolution_note` on
+  their own `GET /data-requests` — the account page just never
+  rendered it. Fixed with one line on the data-request page.
+- **20 new backend regression tests** (14 service-level, 6 HTTP-level)
+  across `test_compliance.py`/`test_compliance_router.py`; each
+  confirmed to actually fail without its corresponding fix (reverted
+  and re-ran every one) before restoring. 526 backend tests all pass
+  (513 + 13, net of the C2/C3 tests sharing infrastructure with
+  existing ones). `tsc --noEmit`, `eslint`, and a clean production
+  build all pass. Migration applied and verified against the real
+  Postgres schema (`\d data_requests`). OpenAPI schema/`schema.d.ts`
+  regenerated (one touched schema — `RejectDataRequestIn`'s new
+  `max_length`; not visible in the generated TS types, since
+  JSON-Schema length constraints aren't representable there, but
+  kept in sync regardless). Re-verified live end-to-end against the
+  real running API with self-created customer/staff/order/address
+  rows — including a genuine two-request race for C2 fired via real
+  concurrent HTTP requests over real threads, not simulated — all
+  cleaned up after, zero stray rows confirmed.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5433,3 +5517,32 @@ version above:
       COD advance) and in a real browser via Playwright for both the
       partial and full-coverage paths; all self-created rows cleaned
       up, zero left behind.
+- [x] **F59 — Compliance module: eight pentest fixes (C1–C8)**: the
+      module DPDP export/deletion requests live in, fixed from an
+      external pentest report on request. HIGH: deletion raw-500'd
+      for any customer with an order, since anonymization
+      unconditionally deleted every address, including ones an
+      order's own `address_id` (NOT NULL, no cascade) still pointed
+      to — fixed by redacting a referenced address in place instead
+      of deleting it. Five Mediums: concurrent submissions bypassed
+      the one-pending-request rule (new partial unique index +
+      SAVEPOINT, same pattern as returns/wishlist/staff's own insert
+      races); a concurrent reject and anonymize on the same request
+      could both land (row-locked, same `with_for_update()` +
+      `populate_existing=True` pattern the wallet round's live testing
+      forced); anonymization left the avatar and the *original*
+      email/phone on linked notification logs behind (both now
+      cleared/redacted); a lost download after a completed export had
+      no way back (now re-downloadable); exports omitted the avatar
+      and wishlist notify preferences (both added). Two Lows:
+      rejection reasons had no real validation (whitespace-only and
+      100,000-character reasons both accepted — now validated);
+      customers couldn't see why their own request was rejected
+      (the API already returned it, the page just never rendered it).
+      20 new regression tests, each confirmed to fail without its own
+      fix; 526 backend tests all pass. `tsc --noEmit`, `eslint`, and a
+      clean production build all pass. Migration applied and verified
+      against the real Postgres schema. Verified live end-to-end
+      against the real running API, including a genuine two-request
+      race for the concurrency fix fired over real threads; all
+      self-created rows cleaned up, zero left behind.

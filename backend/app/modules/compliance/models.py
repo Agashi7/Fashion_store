@@ -12,7 +12,7 @@ visible to Owner in the admin queue, not automated.
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
@@ -33,6 +33,25 @@ class DataRequestStatus(str, enum.Enum):
 
 class DataRequest(UUIDPKMixin, Base):
     __tablename__ = "data_requests"
+    # A pentest pass found `create_data_request`'s own "any pending
+    # request of this type already?" check was a plain select-then-insert
+    # with nothing serializing it — two submissions fired at once (a
+    # double-tap is enough) both pass the check and both insert, and a
+    # third submission afterward crashes outright on the admin queue's
+    # own "at most one pending" assumptions. Same fix as
+    # returns.uq_returns_active_order_item: a partial unique index closes
+    # the actual race, not just the common case. Matches what
+    # `Enum(DataRequestStatus, native_enum=False)` actually stores — each
+    # member's `.name` ("PENDING"), not `.value` ("pending").
+    __table_args__ = (
+        Index(
+            "uq_data_requests_pending_per_customer_type",
+            "customer_id", "type",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+            sqlite_where=text("status = 'PENDING'"),
+        ),
+    )
 
     customer_id: Mapped[str] = mapped_column(String(UUID_LENGTH), ForeignKey("customers.id"), nullable=False, index=True)
     type: Mapped[DataRequestType] = mapped_column(Enum(DataRequestType, native_enum=False), nullable=False)

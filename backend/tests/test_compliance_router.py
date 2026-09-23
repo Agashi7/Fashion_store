@@ -127,3 +127,97 @@ def test_profile_update_no_longer_accepts_marketing_consent_field(client, db_ses
     assert resp.status_code == 200, resp.text
     assert resp.json()["name"] == "New Name"
     assert resp.json()["marketing_consent"] is False  # untouched — default
+
+
+# --- C1: anonymize must not 500 when an address is referenced by an order --
+
+
+def test_anonymize_with_an_address_referenced_by_an_order_via_http(client, db_session):
+    from app.modules.customers.models import Address
+    from app.modules.orders.models import Order
+
+    customer, token = _customer_with_token(db_session, phone="+919555600016")
+    address = Address(customer_id=customer.id, line1="1 Main St", city="Kovilpatti", state="Tamil Nadu", pincode="628501")
+    db_session.add(address)
+    db_session.flush()
+    db_session.add(Order(customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state"))
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "deletion"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600017")
+    resp = client.post(
+        f"/api/v1/data-requests/admin/{request_id}/anonymize", headers={"Authorization": f"Bearer {owner_token}"}
+    )
+    assert resp.status_code == 200, resp.text  # previously raw-500'd
+
+
+# --- C5: a completed export can be re-downloaded, not just the first time --
+
+
+def test_export_can_be_redownloaded_via_http(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919555600014")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600015")
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+
+    resp = client.post(f"/api/v1/data-requests/admin/{request_id}/export", headers=owner_headers)
+    assert resp.status_code == 200, resp.text
+
+    resp = client.post(f"/api/v1/data-requests/admin/{request_id}/export", headers=owner_headers)
+    assert resp.status_code == 200, resp.text  # previously 409'd on the second attempt
+    assert resp.json()["profile"]["id"] == customer.id
+
+
+# --- C7: a rejection reason must be validated, not accepted as-is ----------
+
+
+def test_reject_rejects_a_whitespace_only_reason(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919555600010")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600011")
+    resp = client.patch(
+        f"/api/v1/data-requests/admin/{request_id}/reject",
+        json={"reason": "   "},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_reject_rejects_an_overlong_reason(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919555600012")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600013")
+    resp = client.patch(
+        f"/api/v1/data-requests/admin/{request_id}/reject",
+        json={"reason": "x" * 2001},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_reject_strips_and_accepts_a_reasonable_reason(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919555600018")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600019")
+    resp = client.patch(
+        f"/api/v1/data-requests/admin/{request_id}/reject",
+        json={"reason": "  Could not verify identity  "},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["resolution_note"] == "Could not verify identity"

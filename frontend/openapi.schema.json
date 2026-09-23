@@ -11892,6 +11892,7 @@
                 "properties": {
                     "reason": {
                         "type": "string",
+                        "maxLength": 2000,
                         "minLength": 1,
                         "title": "Reason"
                     }

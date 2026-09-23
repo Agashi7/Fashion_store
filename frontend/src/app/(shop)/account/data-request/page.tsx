@@ -98,6 +98,13 @@ export default function DataRequestPage() {
                   {new Date(r.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                   {r.is_overdue && r.status === "pending" ? " · Overdue" : ""}
                 </span>
+                {/* A pentest pass found the API already returns why a
+                    request was rejected (resolution_note) but this page
+                    never rendered it — a shopper had no way to know
+                    without contacting support. */}
+                {r.status === "rejected" && r.resolution_note && (
+                  <span className="text-xs text-danger">Reason: {r.resolution_note}</span>
+                )}
               </div>
               <span
                 className={`rounded-full border px-2.5 py-1 text-xs ${

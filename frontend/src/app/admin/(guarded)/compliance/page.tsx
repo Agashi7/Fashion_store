@@ -291,6 +291,19 @@ function RequestRow({
           </button>
         </div>
       )}
+      {/* A pentest pass found a lost/interrupted download (closed tab,
+          dropped connection) after the first successful export had no
+          way back — this button only ever showed for a still-pending
+          request, and the backend 409'd on every retry once completed.
+          The backend now treats a completed export request as
+          re-downloadable; this just needed a way to trigger it. */}
+      {request.status === "completed" && request.type === "export" && (
+        <div className="flex items-center gap-2 border-t border-line pt-2">
+          <button type="button" onClick={handleExport} disabled={busy !== null} className="rounded-md border border-accent px-3 py-1.5 text-xs font-medium text-accent disabled:opacity-50">
+            {busy === "export" ? "Downloading…" : "Re-download export"}
+          </button>
+        </div>
+      )}
       {error && <p className="text-xs text-danger">{error}</p>}
     </li>
   );
