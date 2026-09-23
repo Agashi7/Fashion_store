@@ -35,6 +35,33 @@ def add_to_wishlist(db: Session, *, customer_id: str, payload: WishlistAddIn) ->
     variant = db.get(ProductVariant, payload.variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
+    product = db.get(Product, variant.product_id)
+    if product is None or not product.is_active:
+        # A pentest pass found a product withdrawn from sale
+        # (Product.is_active False) could still be wishlisted — its
+        # name/price leaking through WishlistItemOut, and from there
+        # bought via move-to-cart, since only variant.is_active was ever
+        # checked here. 404, not a "this product is unavailable" 400 —
+        # same not-found shape a bad variant_id gets, so a withdrawn
+        # product's existence isn't distinguishable from a nonexistent one.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
+
+    if payload.notify_on_restock or payload.notify_on_discount:
+        # A pentest pass found email/password registration (and Google
+        # sign-up) accept *any* phone number and mark the account
+        # verified with no OTP step — an attacker could sign up with a
+        # stranger's real number and opt it into these alerts, making
+        # the store's own WhatsApp Business number send that stranger
+        # unsolicited messages on every restock/price-drop. Only a
+        # phone actually OTP-verified (Customer.phone_verified_at, set
+        # solely by customers/service.py::verify_otp) can opt into
+        # alerts that page proactively texts a phone number.
+        customer = db.get(Customer, customer_id)
+        if customer is None or customer.phone_verified_at is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Verify your phone number (via OTP) to turn on restock/price alerts",
+            )
 
     existing = db.execute(
         select(Wishlist).where(Wishlist.customer_id == customer_id, Wishlist.variant_id == payload.variant_id)
@@ -73,7 +100,7 @@ def wishlist_item_out(db: Session, item: Wishlist) -> WishlistItemOut | None:
         id=item.id, variant_id=variant.id, product_id=variant.product_id,
         product_name=product.name if product else "", product_slug=product.slug if product else "",
         size=variant.size, color=variant.color, price=float(variant.price),
-        in_stock=variant.is_active and variant.stock_qty > 0,
+        in_stock=variant.is_active and (product.is_active if product else False) and variant.stock_qty > 0,
         notify_on_restock=item.notify_on_restock, notify_on_discount=item.notify_on_discount,
         created_at=item.created_at,
     )
@@ -104,12 +131,24 @@ def notify_restock_alerts(db: Session, variant: ProductVariant) -> None:
     """Call after a stock change that crosses 0 -> positive (see
     products/stock.py::adjust_stock)."""
     product = db.get(Product, variant.product_id)
-    if product is None:
+    if product is None or not product.is_active:
+        # A withdrawn product's wishlisters shouldn't be told "back in
+        # stock" for something they still can't see or buy (see
+        # add_to_wishlist's own comment on Product.is_active).
         return
     stmt = select(Wishlist).where(Wishlist.variant_id == variant.id, Wishlist.notify_on_restock.is_(True))
     for entry in db.execute(stmt).scalars().all():
         customer = db.get(Customer, entry.customer_id)
-        if customer is None:
+        # `phone_verified_at is None` also catches rows opted in before
+        # this fix landed (add_to_wishlist now refuses to set these
+        # flags for an unverified phone, but doesn't retroactively clear
+        # ones already set) — checked again here, at send time, not just
+        # at opt-in time, so those existing rows can't still reach an
+        # unverified/attacker-claimed number. `not customer.is_active`
+        # catches a DPDP-anonymised/deactivated account: a pentest pass
+        # found its wishlist rows survived `anonymize_customer` (only
+        # addresses are deleted there) and kept firing alerts afterward.
+        if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
         send_whatsapp_template.delay(
             to=customer.phone, template_name="wishlist_back_in_stock",
@@ -121,12 +160,14 @@ def notify_discount_alerts(db: Session, variant: ProductVariant, *, new_price: f
     """Call after a variant price decrease (see
     products/service.py::update_variant)."""
     product = db.get(Product, variant.product_id)
-    if product is None:
+    if product is None or not product.is_active:
         return
     stmt = select(Wishlist).where(Wishlist.variant_id == variant.id, Wishlist.notify_on_discount.is_(True))
     for entry in db.execute(stmt).scalars().all():
         customer = db.get(Customer, entry.customer_id)
-        if customer is None:
+        # See notify_restock_alerts's own comment on why this is
+        # rechecked at send time, not just at opt-in time.
+        if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
         send_whatsapp_template.delay(
             to=customer.phone, template_name="wishlist_price_drop",

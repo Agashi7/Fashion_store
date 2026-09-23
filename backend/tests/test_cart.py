@@ -232,3 +232,36 @@ def test_update_item_quantity_never_shrinks_below_current_when_out_of_stock(db_s
     # An explicit lower value is still honored.
     cart = cart_service.update_item_quantity(db_session, cart, item_id, 2)
     assert cart_service.get_cart_detail(db_session, cart).items[0].quantity == 2
+
+
+# --- W1 pentest fix: a withdrawn product must not be sellable via cart -----
+
+
+def test_add_item_rejects_a_withdrawn_product(client, db_session):
+    """A pentest pass found a variant of a withdrawn (Product.is_active
+    False) product could still be added directly to a cart by
+    variant_id — only `variant.is_active` was ever checked here, and the
+    product being pulled from sale/the catalogue said nothing about it."""
+    product = _make_product(db_session, slug="saree-withdrawn")
+    variant = product.variants[0]
+    product.is_active = False
+    db_session.commit()
+
+    resp = client.post("/api/v1/cart/items", json={"variant_id": variant.id, "quantity": 1})
+    assert resp.status_code == 404, resp.text
+
+
+def test_withdrawn_product_surfaces_a_cart_warning_on_existing_line(db_session):
+    """A line added before its product was withdrawn must warn, the same
+    as a deactivated variant does — not stay silent until checkout."""
+    product = _make_product(db_session, slug="saree-withdrawn-existing")
+    variant = product.variants[0]
+    cart = cart_service.get_or_create_cart(db_session, customer=None, guest_session_token=None)
+    cart = cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=1)
+
+    product.is_active = False
+    db_session.commit()
+
+    detail = cart_service.get_cart_detail(db_session, cart)
+    assert detail.items[0].stock_warning == "No longer available"
+    assert detail.has_stock_warnings is True

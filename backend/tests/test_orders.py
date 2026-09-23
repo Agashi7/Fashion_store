@@ -255,3 +255,26 @@ def test_cart_cleared_after_cod_confirmation_but_not_before(db_session):
 
     db_session.refresh(cart)
     assert cart.items == []
+
+
+# --- W1 pentest fix: a withdrawn product must not be checkable out ---------
+
+
+def test_place_order_rejects_a_withdrawn_product_already_in_cart(db_session):
+    """A pentest pass found a cart line added before its product was
+    withdrawn (Product.is_active False) could still be checked out — only
+    `variant.is_active` was ever checked in `_deduct_stock_or_raise`."""
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5, slug="saree-withdrawn-order")
+    customer = _make_customer(db_session, phone="+919555500099")
+    cart = _cart_with_item(db_session, customer, product.variants[0], qty=1)
+
+    product.is_active = False
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        _place(db_session, cart, customer)
+    assert exc_info.value.status_code == 400
+
+    variant = db_session.get(ProductVariant, product.variants[0].id)
+    assert variant.stock_qty == 5  # untouched — the order never went through

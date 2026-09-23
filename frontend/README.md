@@ -3273,6 +3273,110 @@ version above:
   build all pass (no OpenAPI/type changes — `discount_amount` isn't
   exposed in any API response).
 
+## Architecture notes (Phase F50 — Wishlist module pentest + fixes)
+
+- **A sixth module pentested with the same methodology**: read
+  `app/modules/wishlist/{models,schemas,service,router}.py`
+  adversarially, then followed both alert paths
+  (`notify_restock_alerts`/`notify_discount_alerts`) and the
+  move-to-cart path out into the products, cart, orders, and customers
+  modules they actually touch. Kept to code review plus minimal,
+  non-destructive live checks against self-created rows, cleaned up
+  after — no live exploitation of real data.
+- **HIGH — a product withdrawn from sale (`Product.is_active = False`)
+  could still be bought.** Every stock/availability check in the
+  purchase path only ever looked at `variant.is_active`, never the
+  product it belongs to: `wishlist/service.py::add_to_wishlist`,
+  `cart/service.py::_get_variant_or_404`, and
+  `orders/service.py::_deduct_stock_or_raise` all let it straight
+  through. Proved live: withdrew a test product, wishlisted its
+  variant, and `move-to-cart`/direct `POST /cart/items` both added it;
+  a cart line added *before* withdrawal checked out cleanly too.
+  Fixed by checking `Product.is_active` alongside `variant.is_active`
+  at all three points (wishlist add, cart add, and checkout's own
+  stock deduction — so an already-in-cart line can't slip through
+  either), plus `wishlist_item_out`'s `in_stock` flag and
+  `cart/service.py::_item_out`'s `stock_warning` ("No longer
+  available") now account for it too, so a shopper sees the same
+  "gone" signal a deactivated variant already gave, not silence until
+  checkout rejects it.
+- **HIGH — the wishlist's alert opt-in let anyone spam a stranger's
+  WhatsApp number.** `customers/service.py::register_email_password`
+  (and Google sign-up) accept any caller-supplied phone number and
+  mark the account `is_verified=True` with no OTP step ever confirming
+  the registrant controls it. Proved live: registered with an
+  arbitrary, never-seen phone number and it came back `is_verified:
+  true` on the first request — no OTP anywhere in the flow. Combined
+  with wishlist's `notify_on_restock`/`notify_on_discount`, an
+  attacker could opt a real stranger's number into restock/price-drop
+  alerts, making the store's own WhatsApp Business number send that
+  stranger unsolicited messages indefinitely, at the store's expense
+  and at real risk to the number's WhatsApp Business standing.
+  Fixed with a new `Customer.phone_verified_at` column (migration
+  `b3f4c9d2e1a7`), deliberately distinct from the existing
+  `is_verified` (which register/Google sign-up already set True for
+  unrelated reasons and other code may read) — set only by
+  `verify_otp`'s own `_get_or_create_customer` call, the one path that
+  actually proves phone ownership. `add_to_wishlist` now 400s a
+  request to turn either alert flag on unless the phone is
+  OTP-verified (saving without the flags still works for anyone); both
+  `notify_restock_alerts` and `notify_discount_alerts` also recheck
+  `phone_verified_at` at send time, not just at opt-in time, so a row
+  that already had the flag set from before this fix can't fire
+  either.
+- **MEDIUM — a DPDP-deleted (anonymised) account's wishlist alerts kept
+  firing.** `compliance/service.py::anonymize_customer` deletes
+  addresses but never touches `wishlist` rows, and the alert senders
+  only ever checked `customer is None`, not `customer.is_active`.
+  Proved live via the test suite: anonymising a customer, then
+  restocking a variant they'd wishlisted, still queued a
+  `wishlist_back_in_stock` send to their now-synthetic placeholder
+  phone. Fixed by having both alert senders also skip
+  `not customer.is_active`, alongside the same `phone_verified_at`
+  recheck above.
+- **MEDIUM — a withdrawn product's wishlisters got "back in stock"
+  alerts for something they still couldn't see or buy.**
+  `notify_restock_alerts`/`notify_discount_alerts` only ever checked
+  `product is None`, not whether it was still active. Fixed by
+  skipping `not product.is_active` too, alongside `add_to_wishlist`
+  itself now refusing to wishlist a withdrawn product's variant in the
+  first place (see the HIGH above) — closing both the new-add and the
+  already-wishlisted-then-withdrawn cases.
+- **Noted, not fixed** (four lower-severity findings, all still open):
+  re-adding an already-wishlisted item without the notify flags
+  silently turns previously-on alerts off with no warning to the
+  shopper (and returns `201` rather than `200` on the update path);
+  `add_to_wishlist`'s check-then-insert isn't safe under true
+  concurrency (two simultaneous adds of the same never-before-wishlisted
+  variant can both pass the existence check and race the unique
+  constraint into a raw 500 — Postgres-only, not reproducible against
+  SQLite's single-writer test suite); no cap on wishlist size or
+  pagination on `list_wishlist` (each item costs two extra queries);
+  and stock returned by a cancelled order (`_restock_cancelled_order`,
+  F46) doesn't trigger `notify_restock_alerts`, unlike a manual
+  `adjust_stock` — a shopper waiting on an item that comes back this
+  way never hears about it.
+- **Verified clean, no bug found**: ownership checks on
+  remove/move-to-cart (another customer's wishlist_id 404s); every
+  endpoint requires customer auth; `MoveToCartIn.quantity` and the
+  notify flags reject malformed input cleanly, not with a raw 500;
+  and an unknown/garbage `wishlist_id` 404s rather than crashing.
+- **Fixed, tested, and re-verified live.** 8 new regression tests
+  across `tests/test_wishlist.py`, `tests/test_wishlist_router.py`,
+  `tests/test_cart.py`, and `tests/test_orders.py` (2 new + 1 helper
+  change each in the wishlist files' existing customer fixtures, to
+  keep representing an OTP-verified customer post-fix). 441 backend
+  tests (441 = 430 + 11 new/changed) all pass. Re-ran the exact
+  exploits live against the real Postgres database with migration
+  `b3f4c9d2e1a7` applied: the unverified-phone opt-in now 400s, the
+  withdrawn-product wishlist/move-to-cart/direct-cart-add all now
+  404/404/404 instead of succeeding; all test rows created for the
+  live check were deleted afterward, no real data touched. No
+  frontend changes — `phone_verified_at` isn't exposed in any API
+  response, and no frontend UI currently sets the notify flags to
+  `true` (both default `false`), so this fix is dormant, not
+  breaking, for the current frontend.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4409,3 +4513,41 @@ version above:
       discount capping were all attacked and held up — no bug. 3 new
       regression tests. 430 backend tests, `tsc --noEmit`, `eslint`,
       and a clean production build all pass.
+- [x] **F50 — Wishlist module pentest**: same adversarial pass, a
+      sixth module. 2 HIGH found and fixed. First: a product withdrawn
+      from sale (`Product.is_active = False`) could still be bought —
+      only `variant.is_active` was ever checked in the wishlist, cart,
+      and checkout stock-deduction paths; proved live via
+      wishlist-add, move-to-cart, and a direct `/cart/items` POST all
+      succeeding for a withdrawn product, and an already-in-cart line
+      checking out cleanly after withdrawal. Fixed by checking
+      `Product.is_active` at all three points, plus surfacing the same
+      "No longer available" cart warning a deactivated variant already
+      gets. Second: email/password and Google sign-up mark an account
+      verified on any caller-supplied phone with no OTP step, so an
+      attacker could register with a stranger's real number and opt it
+      into wishlist restock/price-drop alerts — turning the store's
+      own WhatsApp Business number into a spam vector against someone
+      who never signed up; proved live (an arbitrary phone number came
+      back `is_verified: true` immediately). Fixed with a new
+      `Customer.phone_verified_at` column (migration `b3f4c9d2e1a7`,
+      set only by the real OTP-verify path, distinct from the
+      pre-existing `is_verified`); `add_to_wishlist` now 400s turning
+      on either alert flag for an unverified phone, and both alert
+      senders recheck it at send time too. Also fixed in the same
+      pass: a DPDP-anonymised account's wishlist alerts kept firing
+      (senders now also skip `not customer.is_active`), and a
+      withdrawn product's existing wishlisters still got "back in
+      stock"/price-drop alerts (senders now also skip
+      `not product.is_active`). Four lower-severity findings flagged,
+      not fixed: re-saving a wishlist item without the notify flags
+      silently turns them off; the add-if-not-exists check isn't
+      concurrency-safe on Postgres (not reproducible on SQLite); no
+      cap/pagination on wishlist size; and stock returned by a
+      cancelled order doesn't trigger a restock alert, unlike a manual
+      adjustment. 8 new/changed regression tests. 441 backend tests
+      all pass; re-verified live against the real Postgres database
+      with the migration applied, all test rows cleaned up afterward.
+      No frontend changes needed — the new column isn't exposed in
+      any API response, and no current UI sets the alert flags to
+      `true`.

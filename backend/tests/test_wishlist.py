@@ -4,8 +4,10 @@ discount alerts.
 import pytest
 from fastapi import HTTPException
 
+from app.core.time import utcnow
 from app.modules.cart import service as cart_service
 from app.modules.customers.models import Customer
+from app.modules.compliance.service import anonymize_customer
 from app.modules.products import service as product_service
 from app.modules.products import stock as stock_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn, VariantUpdateIn
@@ -15,7 +17,11 @@ from app.modules.wishlist.schemas import WishlistAddIn
 
 
 def _make_customer(db_session, phone="+919333300001") -> Customer:
-    customer = Customer(phone=phone, is_guest=False, is_verified=True)
+    # `phone_verified_at` set here so every pre-existing test in this file
+    # represents an OTP-verified customer, same as before this column
+    # existed — the unverified-phone path gets its own dedicated tests
+    # below (see the W2 pentest-fix block).
+    customer = Customer(phone=phone, is_guest=False, is_verified=True, phone_verified_at=utcnow())
     db_session.add(customer)
     db_session.commit()
     db_session.refresh(customer)
@@ -208,5 +214,109 @@ def test_discount_alert_not_fired_when_flag_off(db_session, fake_whatsapp):
     )
 
     product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=500))
+
+    assert fake_whatsapp.sent == []
+
+
+# --- W1/W2/W3 pentest fixes -------------------------------------------------
+
+def test_add_withdrawn_product_404s(db_session):
+    """A pentest pass found a variant of a withdrawn (Product.is_active
+    False) product could still be wishlisted, leaking its name/price and
+    letting it be bought via move-to-cart."""
+    customer = _make_customer(db_session, phone="+919333300017")
+    product, variant = _seed_variant(db_session, slug="wl14")
+    product.is_active = False
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        wishlist_service.add_to_wishlist(
+            db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_list_shows_withdrawn_product_as_out_of_stock(db_session):
+    """An item wishlisted before its product was withdrawn stays listed
+    (so the shopper can see/remove it) but must not claim in_stock."""
+    customer = _make_customer(db_session, phone="+919333300018")
+    product, variant = _seed_variant(db_session, slug="wl15")
+    wishlist_service.add_to_wishlist(db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id))
+    product.is_active = False
+    db_session.commit()
+
+    items = wishlist_service.list_wishlist(db_session, customer.id)
+    assert len(items) == 1
+    assert items[0].in_stock is False
+
+
+def test_restock_alert_skipped_for_withdrawn_product(db_session, fake_whatsapp):
+    customer = _make_customer(db_session, phone="+919333300019")
+    product, variant = _seed_variant(db_session, slug="wl16", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+    product.is_active = False
+    db_session.commit()
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+
+    assert fake_whatsapp.sent == []
+
+
+def test_add_with_notify_flags_requires_verified_phone(db_session):
+    """A pentest pass found email/password sign-up marks an account
+    verified on any caller-supplied phone with no OTP — letting an
+    attacker opt a stranger's real number into these alerts. Only a
+    phone actually OTP-verified (phone_verified_at set) may opt in."""
+    customer = Customer(phone="+919333300020", is_guest=False, is_verified=True)  # no phone_verified_at
+    db_session.add(customer)
+    db_session.commit()
+    db_session.refresh(customer)
+    _, variant = _seed_variant(db_session, slug="wl17")
+
+    with pytest.raises(HTTPException) as exc_info:
+        wishlist_service.add_to_wishlist(
+            db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+        )
+    assert exc_info.value.status_code == 400
+
+    # Saving without the notify flags still works for an unverified phone.
+    item = wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id)
+    )
+    assert item.notify_on_restock is False
+
+
+def test_restock_alert_skipped_for_unverified_phone_even_if_flag_set(db_session, fake_whatsapp):
+    """Defence in depth: a row that somehow already has the flag set
+    (e.g. from before this fix) must not fire either — rechecked at
+    send time, not just at opt-in time."""
+    customer = Customer(phone="+919333300021", is_guest=False, is_verified=True)
+    db_session.add(customer)
+    db_session.commit()
+    db_session.refresh(customer)
+    _, variant = _seed_variant(db_session, slug="wl18", stock=0)
+    db_session.add(Wishlist(customer_id=customer.id, variant_id=variant.id, notify_on_restock=True))
+    db_session.commit()
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
+
+    assert fake_whatsapp.sent == []
+
+
+def test_restock_alert_skipped_for_anonymised_customer(db_session, fake_whatsapp):
+    """A pentest pass found a DPDP-deleted (anonymised) customer's
+    wishlist rows survive `anonymize_customer` and kept firing alerts to
+    the synthetic placeholder phone afterward."""
+    customer = _make_customer(db_session, phone="+919333300022")
+    _, variant = _seed_variant(db_session, slug="wl19", stock=0)
+    wishlist_service.add_to_wishlist(
+        db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
+    )
+    anonymize_customer(db_session, customer)
+    db_session.commit()
+
+    stock_service.adjust_stock(db_session, variant.id, delta=5)
 
     assert fake_whatsapp.sent == []

@@ -167,7 +167,13 @@ def _deduct_stock_or_raise(db: Session, variant_id: str, quantity: int) -> Produ
     variant = db.execute(
         select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update()
     ).scalar_one_or_none()
-    if variant is None or not variant.is_active:
+    # A pentest pass found a cart line survived a product being withdrawn
+    # after it was added (cart itself has no active-product check at read
+    # time — only at add time, see cart/service.py::_get_variant_or_404's
+    # own comment) and could still be checked out: `variant.is_active`
+    # alone doesn't cover the product being pulled from sale.
+    product = db.get(Product, variant.product_id) if variant is not None else None
+    if variant is None or not variant.is_active or product is None or not product.is_active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "One of the selected items is no longer available")
     if variant.stock_qty < quantity:
         raise HTTPException(

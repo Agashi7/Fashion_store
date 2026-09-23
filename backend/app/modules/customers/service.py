@@ -112,11 +112,21 @@ def _get_or_create_customer(db: Session, *, phone: str, mark_verified: bool) -> 
     existing order history rather than getting a second, disconnected row."""
     customer = db.execute(select(Customer).where(Customer.phone == phone)).scalar_one_or_none()
     if customer is None:
-        customer = Customer(phone=phone, is_guest=not mark_verified, is_verified=mark_verified)
+        customer = Customer(
+            phone=phone, is_guest=not mark_verified, is_verified=mark_verified,
+            phone_verified_at=utcnow() if mark_verified else None,
+        )
         db.add(customer)
-    elif mark_verified and not customer.is_verified:
-        customer.is_verified = True
-        customer.is_guest = False
+    else:
+        if mark_verified and not customer.is_verified:
+            customer.is_verified = True
+            customer.is_guest = False
+        # Set independently of `is_verified` above: a customer who
+        # registered by email/password (is_verified already True, no
+        # phone check) and later actually OTP-verifies the same phone
+        # here wouldn't otherwise ever pick up `phone_verified_at`.
+        if mark_verified and customer.phone_verified_at is None:
+            customer.phone_verified_at = utcnow()
     db.commit()
     db.refresh(customer)
     return customer

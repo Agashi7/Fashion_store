@@ -60,6 +60,14 @@ def _get_variant_or_404(db: Session, variant_id: str) -> ProductVariant:
     variant = db.get(ProductVariant, variant_id)
     if variant is None or not variant.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
+    # A pentest pass found a variant whose *product* had been withdrawn
+    # (Product.is_active False — hidden from the catalogue/PDP) could
+    # still be added to a cart directly by variant_id, and from there
+    # checked out normally: `variant.is_active` alone says nothing about
+    # whether the product it belongs to is still on sale.
+    product = db.get(Product, variant.product_id)
+    if product is None or not product.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
     return variant
 
 
@@ -179,8 +187,12 @@ def _item_out(item: CartItem, variant: ProductVariant, product: Product) -> Cart
     # was added stayed silent in the cart — `stock_warning` only ever
     # looked at `quantity > stock_qty`, so a deactivated variant with
     # plenty of stock left showed no warning at all until checkout
-    # rejected it outright with no advance notice.
-    if not variant.is_active:
+    # rejected it outright with no advance notice. A later pass found the
+    # same gap for the *product* being withdrawn (Product.is_active
+    # False) while a variant of it sat in an existing cart — checkout
+    # (_deduct_stock_or_raise) blocks it, but the cart itself said
+    # nothing until then.
+    if not variant.is_active or not product.is_active:
         warning = "No longer available"
     elif item.quantity > in_stock_qty:
         warning = (

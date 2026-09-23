@@ -29,6 +29,18 @@ class Customer(UUIDPKMixin, TimestampMixin, Base):
     is_guest: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Distinct from `is_verified`, which register_email_password and
+    # complete_google_signup also set True even though neither proves the
+    # registrant controls the *phone* on the row (email/password takes an
+    # arbitrary phone with no OTP step; Google OAuth verifies the email,
+    # not the phone). Only `verify_otp`'s own `_get_or_create_customer`
+    # call sets this — a pentest pass found an attacker could register
+    # with a stranger's real number and opt that number into wishlist
+    # restock/price alerts, turning the store's own WhatsApp Business
+    # number into a spam vector against someone who never signed up.
+    # wishlist/service.py::add_to_wishlist checks this before honouring
+    # notify_on_restock/notify_on_discount.
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
 
     preferred_language: Mapped[str] = mapped_column(String(2), default="en", nullable=False)
     marketing_consent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
