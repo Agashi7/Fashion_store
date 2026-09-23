@@ -163,7 +163,26 @@ def resolve_return(
     # crediting only the taxable line total (not a proportional share of
     # GST) is a simplification neither source document resolves;
     # flagging it here rather than guessing at a tax allocation rule.
-    refund_amount = Decimal(str(order_item.price_at_purchase)) * order_item.quantity
+    #
+    # `price_at_purchase` is the pre-discount list price; subtracting
+    # this line's own snapshotted share of the order's coupon discount
+    # (OrderItem.discount_amount, set once at placement — see its own
+    # comment) refunds what the shopper actually paid for this line, not
+    # what it would have cost with no coupon applied. A pentest pass
+    # found the un-subtracted version let a discounted order refund more
+    # than it was ever paid for — proved live: a Rs 1696 order (Rs 2000
+    # list, a Rs 400 coupon) credited the full Rs 2000 back on return.
+    refund_amount = (
+        Decimal(str(order_item.price_at_purchase)) * order_item.quantity
+        - Decimal(str(order_item.discount_amount))
+    )
+    # Defensive floor: `apportion_discount_by_scope` never assigns a
+    # line more than its own list total under a normal (<=100%) coupon,
+    # but a percent coupon has no upper-bound validation today (a
+    # separate, lower-severity finding) — never let a pathological
+    # >100% coupon's discount exceed the line and refund a negative
+    # amount through the gateway or wallet.
+    refund_amount = max(refund_amount, Decimal("0"))
 
     if effective_refund_type == RefundType.GATEWAY_REFUND:
         if payment is None or payment.status != PaymentStatus.PAID or not payment.razorpay_payment_id:

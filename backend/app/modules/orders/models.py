@@ -82,6 +82,16 @@ class OrderItem(UUIDPKMixin, Base):
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     price_at_purchase: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    # This line's own share of the order's coupon discount, snapshotted
+    # at placement (orders/service.py::place_order via
+    # coupons/service.py::apportion_discount_by_scope) — same reasoning
+    # as price_at_purchase itself: freeze the truth now so a return
+    # months later refunds what this specific line actually cost, not
+    # its full pre-discount price, without re-deriving coupon scope
+    # eligibility against product/category data that may have since
+    # changed. A pentest pass found returns/service.py::resolve_return
+    # ignoring the discount entirely, refunding more than was ever paid.
+    discount_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
 
     order: Mapped[Order] = relationship("Order", back_populates="items")
 

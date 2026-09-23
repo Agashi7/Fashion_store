@@ -66,18 +66,28 @@ def get_active_coupon_by_code(db: Session, code: str) -> Coupon | None:
     ).scalar_one_or_none()
 
 
-def _eligible_subtotal(db: Session, coupon: Coupon, cart_lines: list[ScopedCartLine]) -> Decimal:
+def _scope_membership(db: Session, coupon: Coupon) -> tuple[set[str], set[str]] | None:
+    """`None` means unscoped — every line is eligible. Otherwise the
+    (category_ids, product_ids) a line must match at least one of."""
     scopes = db.execute(select(CouponScope).where(CouponScope.coupon_id == coupon.id)).scalars().all()
     if not scopes:
-        return sum((line.line_total for line in cart_lines), Decimal("0"))
+        return None
+    return (
+        {s.category_id for s in scopes if s.category_id},
+        {s.product_id for s in scopes if s.product_id},
+    )
 
-    scoped_category_ids = {s.category_id for s in scopes if s.category_id}
-    scoped_product_ids = {s.product_id for s in scopes if s.product_id}
-    eligible = [
-        line
-        for line in cart_lines
-        if line.product_id in scoped_product_ids or line.category_id in scoped_category_ids
-    ]
+
+def _is_eligible(line: ScopedCartLine, membership: tuple[set[str], set[str]] | None) -> bool:
+    if membership is None:
+        return True
+    scoped_category_ids, scoped_product_ids = membership
+    return line.product_id in scoped_product_ids or line.category_id in scoped_category_ids
+
+
+def _eligible_subtotal(db: Session, coupon: Coupon, cart_lines: list[ScopedCartLine]) -> Decimal:
+    membership = _scope_membership(db, coupon)
+    eligible = [line for line in cart_lines if _is_eligible(line, membership)]
     return sum((line.line_total for line in eligible), Decimal("0"))
 
 
@@ -142,6 +152,50 @@ def redeem_coupon(db: Session, *, code: str, customer_id: str, order_id: str, ca
     db.add(redemption)
     db.flush()
     return redemption
+
+
+def apportion_discount_by_scope(
+    db: Session, *, code: str, cart_lines: list[ScopedCartLine], discount_total: Decimal
+) -> list[Decimal]:
+    """Splits an already-computed `discount_total` (e.g. `validate_coupon`'s
+    own `discount_amount`) across `cart_lines`, in the same order,
+    proportional to each line's share of the coupon's own eligible
+    subtotal — a line outside the coupon's scope gets 0. Used by
+    `orders/service.py::place_order` to snapshot each `OrderItem`'s own
+    share of the discount at placement (see that model field's own
+    comment for why): a pentest pass found returns refunding a
+    discounted line's full pre-discount price because nothing recorded
+    what portion of the order-level discount that specific line
+    actually absorbed.
+
+    Takes `discount_total` as a parameter rather than re-deriving it via
+    another `validate_coupon` call — the caller has always already
+    validated the coupon once (the cart's own quote) by the time it
+    needs a per-line split, and re-checking usage limits a second time
+    here would be redundant, not more correct.
+    """
+    shares = [Decimal("0")] * len(cart_lines)
+    if discount_total <= 0:
+        return shares
+
+    coupon = get_active_coupon_by_code(db, code)
+    if coupon is None:
+        return shares
+
+    membership = _scope_membership(db, coupon)
+    eligible_indices = [i for i, line in enumerate(cart_lines) if _is_eligible(line, membership)]
+    eligible_subtotal = sum((cart_lines[i].line_total for i in eligible_indices), Decimal("0"))
+    if eligible_subtotal <= 0:
+        return shares
+
+    allocated = Decimal("0")
+    for position, i in enumerate(eligible_indices):
+        if position == len(eligible_indices) - 1:
+            shares[i] = discount_total - allocated  # last eligible line absorbs the rounding remainder
+        else:
+            shares[i] = _round(discount_total * cart_lines[i].line_total / eligible_subtotal)
+            allocated += shares[i]
+    return shares
 
 
 def get_coupon_analytics(db: Session, *, trend_days: int = 7) -> CouponAnalyticsOut:

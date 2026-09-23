@@ -5,6 +5,9 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.cart import service as cart_service
+from app.modules.coupons import service as coupon_service
+from app.modules.coupons.models import DiscountType
+from app.modules.coupons.schemas import CouponCreateIn
 from app.modules.customers.models import Customer
 from app.modules.orders import service as order_service
 from app.modules.orders.models import Order, OrderStatus
@@ -69,6 +72,23 @@ def _advance_to_delivered(db_session, order: Order) -> Order:
     db_session.commit()
     db_session.refresh(order)
     return order
+
+
+def _place_order_with_coupon(
+    db_session, customer, *, delivery_method, pincode, variants_qty: list[tuple], coupon_code: str
+):
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode=pincode))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    for variant, qty in variants_qty:
+        cart_service.add_item(db_session, cart, variant_id=variant.id, quantity=qty)
+    cart_service.apply_coupon(db_session, cart, code=coupon_code, customer_id=customer.id)
+    return order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method=delivery_method,
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode=pincode),
+        ),
+    )
 
 
 def test_cannot_request_return_before_delivered(db_session):
@@ -295,3 +315,121 @@ def test_gateway_refund_without_captured_payment_400s(db_session, fake_gateway):
             gateway=fake_gateway, staff_id=staff_id,
         )
     assert exc_info.value.status_code == 400
+
+
+# --- HIGH (pentest): a discounted order must not refund the full ------------
+# --- pre-discount price ------------------------------------------------------
+
+
+def test_return_refund_excludes_coupon_discount(db_session):
+    """The exploit as actually run: a Rs 2000 order (2 x Rs 1000) with a
+    flat Rs 400 coupon is paid at Rs 1696 (post-discount + GST) — the old
+    code refunded the full Rs 2000 list price on return, a Rs 304 gain
+    per cycle. The refund must now reflect what was actually paid for
+    this line."""
+    customer = _make_customer(db_session, phone="+919777700011")
+    variant = _seed_variant(db_session, slug="rtn11", price=1000, stock=5)
+    coupon_service.create_coupon(
+        db_session, CouponCreateIn(code="RTN-FLAT400", discount_type=DiscountType.FLAT, value=400, per_user_limit=5)
+    )
+
+    order = _place_order_with_coupon(
+        db_session, customer, delivery_method="cod", pincode="629011",
+        variants_qty=[(variant, 2)], coupon_code="RTN-FLAT400",
+    )
+    order = _advance_to_delivered(db_session, order)
+
+    item = order.items[0]
+    assert float(item.price_at_purchase) * item.quantity == 2000.0
+    assert float(item.discount_amount) == 400.0  # the whole coupon, one line, one order
+
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    staff_id = _make_staff_id(db_session, phone="+919777799011")
+    updated, refund_amount = returns_service.resolve_return(
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
+    )
+
+    assert float(refund_amount) == 1600.0  # 2000 list - 400 coupon, never the full 2000
+    assert float(refund_amount) < float(order.total)  # cannot even claim GST was double-counted — still under total paid
+
+
+def test_return_refund_splits_discount_proportionally_across_lines(db_session):
+    """Two different-priced lines under one flat coupon: each line's
+    share of the discount is proportional to its own share of the
+    order subtotal, not split evenly or applied to just one line."""
+    customer = _make_customer(db_session, phone="+919777700012")
+    variant_a = _seed_variant(db_session, slug="rtn12a", price=1500, stock=5)
+    variant_b = _seed_variant(db_session, slug="rtn12b", price=500, stock=5)
+    coupon_service.create_coupon(
+        db_session, CouponCreateIn(code="RTN-FLAT200", discount_type=DiscountType.FLAT, value=200, per_user_limit=5)
+    )
+
+    order = _place_order_with_coupon(
+        db_session, customer, delivery_method="cod", pincode="629012",
+        variants_qty=[(variant_a, 1), (variant_b, 1)], coupon_code="RTN-FLAT200",
+    )
+    order = _advance_to_delivered(db_session, order)
+
+    item_a = next(i for i in order.items if float(i.price_at_purchase) == 1500)
+    item_b = next(i for i in order.items if float(i.price_at_purchase) == 500)
+    # subtotal 2000, discount 200: line A (1500/2000 share) = 150, line B (500/2000 share) = 50
+    assert float(item_a.discount_amount) == 150.0
+    assert float(item_b.discount_amount) == 50.0
+    assert float(item_a.discount_amount) + float(item_b.discount_amount) == 200.0  # sums exactly to the coupon
+
+    staff_id = _make_staff_id(db_session, phone="+919777799012")
+    ret_a = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item_a.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    _, refund_a = returns_service.resolve_return(
+        db_session, ret_a.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
+    )
+    assert float(refund_a) == 1350.0  # 1500 - 150
+
+
+def test_coupon_scoped_to_one_category_does_not_discount_the_other_lines_refund(db_session):
+    """A coupon scoped to a specific category must not apportion any
+    discount to a line outside that scope — that line's return refunds
+    its full price, unaffected by a coupon it was never eligible for."""
+    customer = _make_customer(db_session, phone="+919777700013")
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Scoped", slug="rtn13-scoped"))
+    scoped_product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="Scoped Item", slug="rtn13-scoped-item", category_id=category.id, base_price=1000,
+            variants=[VariantIn(size="M", color="Red", sku="SKU-rtn13-scoped", price=1000, stock_qty=5)],
+        ),
+    )
+    other_variant = _seed_variant(db_session, slug="rtn13other", price=1000, stock=5)
+
+    coupon_service.create_coupon(
+        db_session, CouponCreateIn(
+            code="RTN-SCOPED50", discount_type=DiscountType.PERCENT, value=50, per_user_limit=5,
+            category_ids=[category.id],
+        )
+    )
+
+    order = _place_order_with_coupon(
+        db_session, customer, delivery_method="cod", pincode="629013",
+        variants_qty=[(scoped_product.variants[0], 1), (other_variant, 1)], coupon_code="RTN-SCOPED50",
+    )
+    order = _advance_to_delivered(db_session, order)
+
+    scoped_item = next(i for i in order.items if i.variant_id == scoped_product.variants[0].id)
+    other_item = next(i for i in order.items if i.variant_id == other_variant.id)
+    assert float(scoped_item.discount_amount) == 500.0  # 50% of its own Rs 1000
+    assert float(other_item.discount_amount) == 0.0  # out of scope, untouched
+
+    staff_id = _make_staff_id(db_session, phone="+919777799013")
+    ret_other = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=other_item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    _, refund_other = returns_service.resolve_return(
+        db_session, ret_other.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
+    )
+    assert float(refund_other) == 1000.0  # full price — this line never had a discount

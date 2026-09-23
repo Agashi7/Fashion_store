@@ -3202,6 +3202,77 @@ version above:
   production build all pass (no OpenAPI/type changes — both fixes are
   entirely internal to the service layer).
 
+## Architecture notes (Phase F49 — Coupons module pentest)
+
+- **A fifth module pentested with the same methodology**: read
+  `app/modules/coupons/{models,schemas,service,router}.py`
+  adversarially, then chased the discount all the way through to the
+  one place it can turn into real money leaving the store — a return.
+- **HIGH — a discounted order refunded the full, undiscounted price.**
+  `returns/service.py::resolve_return` computed
+  `refund_amount = price_at_purchase * quantity` — the pre-discount
+  list price — with no idea `order.discount` existed. Proved live: a
+  2 × ₹1,000 order with a flat ₹400 coupon is paid at ₹1,696
+  (post-discount + GST); returning one line credited the full ₹2,000
+  list price. **Net gain ₹304 per buy-and-return cycle**, repeatable
+  with any coupon, no special access needed — the `STORE_CREDIT` path
+  (every COD order, per REV-3) posts straight to `wallet_ledger` with
+  no external sanity check, so a staff member approving the return in
+  good faith had no signal anything was wrong.
+- **Fixed by snapshotting each line's own share of the discount at
+  placement**, the same "freeze the truth now, read it back later"
+  reasoning `price_at_purchase` itself already exists for — rather
+  than re-deriving coupon scope eligibility against product/category
+  data that may have changed by the time a return is requested months
+  later. A new `OrderItem.discount_amount` column (migration
+  `6a9245cd73bc`) is populated by a new
+  `coupons/service.py::apportion_discount_by_scope()`, which splits an
+  already-validated discount total across cart lines proportional to
+  each line's share of the coupon's *eligible* subtotal — a line
+  outside the coupon's scope gets exactly 0, not an unfair slice of a
+  discount it was never eligible for. `resolve_return` now computes
+  `price_at_purchase * quantity - discount_amount`, floored at 0 as a
+  defensive guard against a separate, lower-severity finding (percent
+  coupons have no upper-bound validation today, so a pathological
+  >100% coupon could otherwise push a line's share past its own list
+  price).
+- **Verified live against the real Postgres database, migration
+  applied.** Re-ran the exact original exploit end-to-end after
+  `alembic upgrade head`: same order shape, same coupon — refund
+  dropped from ₹2,000 to ₹1,600, now correctly *under* the ₹1,696
+  paid (the remaining gap is GST, an existing, documented, unrelated
+  simplification — a shortfall to the customer, not a new gain).
+- **Existing orders are unaffected going forward, not retroactively
+  fixed.** The new column defaults to 0 for every order placed before
+  this migration — there's no way to recover a historical order's
+  true per-line split after the fact, so a return against an old,
+  pre-fix order still refunds full price. Only newly placed orders get
+  an accurate split; noted in the migration's own docstring.
+- **Noted, not fixed** (four lower-severity findings, all still
+  open): a cancelled order never releases its coupon redemption
+  (`used_count`/`CouponRedemption` only ever increment — the same
+  never-undone pattern F46 found and fixed for stock, one module
+  over); coupon `value`/`min_order_value`/`usage_limit`/
+  `per_user_limit` have no upper or lower bounds, so a >100% percent
+  coupon or a `per_user_limit=0` (silently bricking the coupon for
+  everyone) can be created; coupon codes are exact-match with no
+  case/whitespace normalization; and `CouponRedemption.order_id` has
+  no foreign key, a stale "add once orders exist" TODO from WP06.
+- **Verified clean, no bug found**: the CPN-4 concurrency guard
+  (`SELECT … FOR UPDATE` on the coupon row, re-validated *and*
+  incremented under the same lock — no double-redemption race);
+  `redeem_coupon` re-validating rather than trusting the cart's
+  earlier verdict; and `FLAT` discounts already correctly capped at
+  the eligible subtotal.
+- **Fixed, tested, and re-verified live.** 3 new regression tests in
+  `tests/test_returns.py`: the exact exploit scenario now refunding
+  under what was paid, a two-line order proving the discount splits
+  proportionally to each line's own price, and a scoped coupon proving
+  an out-of-scope line's return is untouched. 430 backend tests
+  (427 + 3 new), `tsc --noEmit`, `eslint`, and a clean production
+  build all pass (no OpenAPI/type changes — `discount_amount` isn't
+  exposed in any API response).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -4308,3 +4379,33 @@ version above:
       parameter with no convenient default. 3 new regression tests.
       427 backend tests, `tsc --noEmit`, `eslint`, and a clean
       production build all pass.
+- [x] **F49 — Coupons module pentest**: same adversarial pass, a
+      fifth module — chased the discount through to the one place it
+      becomes real money, a return. 1 HIGH found and fixed: a
+      discounted order's return refunded the full, undiscounted list
+      price — `resolve_return` had no idea `order.discount` existed.
+      Proved live: a 2 × ₹1,000 order with a flat ₹400 coupon, paid at
+      ₹1,696, credited the full ₹2,000 on return — ₹304 free per
+      cycle, repeatable with any coupon, no special access needed.
+      Fixed by snapshotting each line's own share of the discount at
+      placement (a new `OrderItem.discount_amount` column, migration
+      `6a9245cd73bc`, populated by a new
+      `apportion_discount_by_scope()` that correctly zeroes out any
+      line outside a scoped coupon's eligible categories/products),
+      the same "freeze the truth now" reasoning `price_at_purchase`
+      itself already exists for. Re-verified against the real
+      Postgres database with the migration applied: the exact
+      original exploit now refunds ₹1,600 — under the ₹1,696 paid,
+      not over it. Orders placed before the migration default to 0
+      and aren't retroactively fixed, by the nature of the data (no
+      way to recover their historical split). Four lower-severity
+      findings flagged, not fixed: a cancelled order never releases
+      its coupon redemption (the same never-undone pattern F46 fixed
+      for stock, one module over); no upper/lower bounds on coupon
+      value or limits; coupon codes are exact-match with no
+      case/whitespace normalization; and a stale "add FK once orders
+      exist" TODO on `CouponRedemption.order_id` from WP06. The CPN-4
+      concurrency guard, `redeem_coupon`'s re-validation, and `FLAT`
+      discount capping were all attacked and held up — no bug. 3 new
+      regression tests. 430 backend tests, `tsc --noEmit`, `eslint`,
+      and a clean production build all pass.

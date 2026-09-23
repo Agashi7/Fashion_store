@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.modules.cart.checkout_schemas import InlineAddressIn
 from app.modules.cart.models import Cart
 from app.modules.cart.service import get_cart_detail
-from app.modules.coupons.service import ScopedCartLine, redeem_coupon
+from app.modules.coupons.service import ScopedCartLine, apportion_discount_by_scope, redeem_coupon
 from app.modules.customers.models import Address, Customer
 from app.modules.customers.service import get_or_create_guest_customer
 from app.modules.logistics.service import create_remittance_for_order
@@ -250,12 +250,13 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
     db.flush()  # assigns order.id
 
     scoped_lines: list[ScopedCartLine] = []
+    order_items: list[OrderItem] = []
     stock_before_by_variant: dict[str, int] = {}
     for item in cart.items:
         stock_before_by_variant[item.variant_id] = db.get(ProductVariant, item.variant_id).stock_qty
         variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
         product = db.get(Product, variant.product_id)
-        db.add(
+        order_items.append(
             OrderItem(
                 order_id=order.id,
                 variant_id=variant.id,
@@ -278,6 +279,19 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
             db, code=order.coupon_code, customer_id=customer.id, order_id=order.id,
             cart_lines=scoped_lines, subtotal=Decimal(str(cart_detail.subtotal)),
         )
+        # Snapshots each line's own share of the order-level discount
+        # (see OrderItem.discount_amount's own comment) — a return
+        # against this order reads it back rather than assuming the
+        # line's full price_at_purchase was actually paid.
+        line_discounts = apportion_discount_by_scope(
+            db, code=order.coupon_code, cart_lines=scoped_lines,
+            discount_total=Decimal(str(cart_detail.coupon_discount)),
+        )
+        for order_item, discount_share in zip(order_items, line_discounts):
+            order_item.discount_amount = discount_share
+
+    for order_item in order_items:
+        db.add(order_item)
 
     db.add(OrderStatusLog(order_id=order.id, status=OrderStatus.PLACED, changed_by_staff_id=None))
 
