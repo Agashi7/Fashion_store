@@ -3702,6 +3702,87 @@ version above:
   — all against self-created rows, cleaned up after, no real data
   touched.
 
+## Architecture notes (Phase F55 — Staff module pentest: session revocation + login throttle)
+
+- **An eighth module pentested with the same methodology**: read
+  `app/modules/staff/{models,schemas,service,router}.py`,
+  `app/api/deps.py`, and `app/core/security.py` adversarially — this
+  is the module everything else's RBAC rests on, so getting it wrong
+  is the highest-leverage finding in the whole app. Fixed the two
+  HIGHs; re-verified both live against the real running API with
+  self-created staff rows, cleaned up after.
+- **HIGH — logging out never actually ended a staff session.**
+  `staff/router.py`'s `/auth/logout` blacklists the access and refresh
+  token's `jti`s (Redis, keyed by `jti`), and `refresh_staff_tokens`
+  itself blacklists the refresh token it just consumed as part of its
+  own rotation — but nothing anywhere ever *checked* that blacklist
+  before honouring an incoming refresh token. The consequence was
+  two-fold: (1) a logged-out session's refresh token kept minting
+  fresh access/refresh pairs indefinitely — logout was cosmetic; (2) a
+  refresh token replayed *after* its own legitimate rotation (a
+  network log, a stale browser tab, a copy made before rotation) also
+  kept working, defeating the entire point of single-use rotation.
+  Fixed with one check — `is_blacklisted(decoded.jti)` — added to
+  `refresh_staff_tokens` right after decoding, before anything else
+  runs; same 401 shape as an invalid/expired token, so a revoked token
+  isn't distinguishable from a garbage one. Proved live: logged in,
+  logged out (sending the refresh token), replayed it — 401. Logged in
+  again, refreshed once (succeeds), replayed the same now-rotated
+  refresh token — 401.
+- **HIGH — staff login (which protects the Owner account) had no
+  throttle at all.** Customer email/password login already has a
+  Redis-backed rate limit
+  (`customers/service.py::_check_and_bump_login_rate_limit`, added in
+  an earlier pentest pass); staff login was never given the same
+  treatment, so unlimited password guesses were possible against any
+  known staff phone or email — the only friction was bcrypt's own
+  cost. Fixed by mirroring that exact function
+  (`_check_and_bump_staff_login_rate_limit`) — same
+  `LOGIN_MAX_ATTEMPTS_PER_WINDOW`/`LOGIN_RATE_LIMIT_WINDOW_SECONDS`
+  settings (already audience-agnostic names), a separate Redis key
+  prefix so a staff account's attempt budget is never shared with a
+  customer's, and the same "a successful login clears the budget"
+  behaviour so a legitimate staff member logging in from several
+  devices doesn't get locked out. Covers both accepted login
+  identifiers (phone and email), keyed by the identifier itself.
+  Proved live: 6 wrong-password attempts against a real staff account
+  — the 6th 429s before the password is even checked; the *correct*
+  password submitted immediately after still 429s (the lockout isn't
+  bypassable by finally getting it right).
+- **Noted, not fixed** (seven lower-severity findings, flagged for a
+  future pass): the last active Owner can demote or deactivate
+  themselves with nothing stopping it, locking everyone out of admin
+  short of a direct database edit; there's no way for a staff member
+  to change their own password or for the Owner to reset someone
+  else's; creating a staff member only checks for a duplicate phone,
+  not email, so a duplicate email hits the database's own uniqueness
+  constraint as a raw 500 (same for changing an existing member's
+  email); `name`/`phone` have no length caps in the request schema,
+  so a value too long for the column also raw-500s on Postgres; staff
+  phone numbers aren't normalised the way customer phones are
+  (`+91 98…` and `98…` count as different accounts); login timing
+  leaks whether an identifier exists (an unknown one skips the
+  password-hash comparison entirely); and staff logins (successful or
+  failed) aren't written to the audit log, unlike staff creation and
+  edits.
+- **Verified clean, no bug found**: staff and customer tokens are
+  signed with different secrets, so one can never be accepted where
+  the other is expected (the actual RBAC-4 boundary, not just a claim
+  check); every admin route explicitly names its allowed role(s) with
+  no default-allow path; and a role change or deactivation takes
+  effect on the very next request, since every check re-reads the
+  staff row from the database rather than trusting a cached token
+  claim.
+- **7 new regression tests** in the new `test_staff_security.py`
+  (mirroring `test_customers_security.py`'s own structure for the
+  earlier customer login-throttle fix): logout-then-replay, rotate-
+  then-replay, a normal not-yet-used refresh token still working
+  (guards against an over-eager fix), the 429 threshold, per-identifier
+  isolation, the budget resetting on success, and the throttle
+  covering the email identifier as well as phone. 482 backend tests
+  all pass (475 + 7 new). No OpenAPI/type changes — no route
+  signature or response schema changed, only internal service logic.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5010,3 +5091,28 @@ version above:
       before-check blocked with zero uploads, non-image photo
       rejected, no `customer_id` on the wire — all self-created rows,
       cleaned up after.
+- [x] **F55 — Staff module pentest: session revocation + login
+      throttle**: an eighth module, the one RBAC itself rests on. 2
+      HIGH found and fixed. First: logging out never actually ended a
+      staff session — `/auth/logout` and the refresh-rotation path
+      both blacklist a refresh token's `jti`, but nothing ever checked
+      that blacklist on an incoming refresh token, so a logged-out
+      session (or a refresh token replayed after its own rotation)
+      kept minting fresh token pairs indefinitely. Fixed with one
+      `is_blacklisted()` check added to `refresh_staff_tokens`.
+      Second: staff login (protecting the Owner account) had no
+      throttle at all, unlike customer login's existing one — unlimited
+      password guesses against any known staff phone/email. Fixed by
+      mirroring the customer login rate limiter exactly, under its own
+      Redis key prefix, covering both accepted identifiers. Both
+      proved live: logout-then-replay and rotate-then-replay of a
+      refresh token both now 401; 6 wrong staff-login attempts 429s on
+      the 6th, and the correct password right after still 429s. Seven
+      lower-severity findings flagged for later: the last Owner can
+      lock everyone out by demoting/deactivating themselves; no way to
+      change a staff password; duplicate-email and over-length
+      name/phone both raw-500 instead of a clean error; staff phones
+      aren't normalised; login timing leaks account existence; and
+      staff logins aren't audit-logged. 7 new regression tests in a
+      new `test_staff_security.py`; 482 backend tests all pass (475 +
+      7). No OpenAPI/type changes.
