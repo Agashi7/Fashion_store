@@ -7,6 +7,7 @@ import { getAuditLogFacets, getAuditLogStats, listAuditLog } from "@/lib/api/adm
 import type { AuditLogEntry, AuditLogFacets, AuditLogStats } from "@/lib/api/admin-audit";
 import { listStaff } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 
 const PAGE_SIZE = 15;
 // The list endpoint caps a single request at 200 rows (le=200) — plenty
@@ -30,10 +31,6 @@ const OPERATION_STYLE: Record<Operation, string> = {
   Delete: "bg-danger/10 text-danger",
   Other: "bg-line/40 text-ink-soft",
 };
-
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
 
 function parseJsonSafe(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;

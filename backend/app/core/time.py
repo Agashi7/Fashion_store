@@ -38,6 +38,31 @@ def ist_today_utc_bounds() -> tuple[datetime, datetime]:
     )
 
 
+def ist_date_to_utc_bounds(d: date) -> tuple[datetime, datetime]:
+    """Converts a single IST calendar date into (start, end) naive-UTC
+    bounds — the same convention `ist_today_utc_bounds` already uses for
+    "today", for a caller-supplied date instead. A pentest pass found
+    reporting/service.py's own sales/returns report date_from/date_to
+    filters used raw UTC midnight instead of this, misfiling anything
+    placed in the evening IST into the wrong day's report — the exact
+    class of bug `ist_today_utc_bounds` already existed to prevent for
+    the dashboard, just never applied to a caller-supplied date range.
+
+    Special-cases `date.max` (9999-12-31): the naive "+timedelta(days=1)"
+    a caller would otherwise do to build an exclusive upper bound
+    overflows past `datetime.max` for that date — a pentest pass found
+    this crashed every report/export endpoint with a raw 500 given
+    `date_to=9999-12-31`. Capping at `datetime.max` here instead keeps
+    the bound a real, usable value.
+    """
+    start_ist = datetime.combine(d, datetime.min.time(), tzinfo=_IST)
+    start_utc = start_ist.astimezone(UTC).replace(tzinfo=None)
+    if d >= date.max:
+        return start_utc, datetime.max
+    end_utc = (start_ist + timedelta(days=1)).astimezone(UTC).replace(tzinfo=None)
+    return start_utc, end_utc
+
+
 def ist_last_n_days_utc_bounds(n: int) -> list[tuple[date, datetime, datetime]]:
     """F20 — the admin customer-overview daily series needs the same
     IST-calendar-day boundaries `ist_today_utc_bounds` uses for "today",

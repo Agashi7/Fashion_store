@@ -12,6 +12,7 @@ import type { Coupon, CouponAnalytics, CouponCreateInput, CouponUpdateInput, Dis
 import { flattenCategoryTree, getCategoryTree, listAdminProducts } from "@/lib/api/admin-catalog";
 import type { Category, ProductAdmin } from "@/lib/api/admin-catalog";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 
 // Design reference: a user-provided screenshot of a multi-platform
 // loyalty/fintech admin's "Coupon" screen (platforms like "Al Rajhi",
@@ -72,10 +73,6 @@ const emptyForm = (): CouponCreateInput => ({
 
 function discountLabel(coupon: Coupon): string {
   return coupon.discount_type === "percent" ? `${coupon.value}%` : INR.format(coupon.value);
-}
-
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 // Beyond ~10 points the line chart's per-point x-axis labels overlap —

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.export_safety import sanitize_export_cell as _csv_safe
 from app.modules.products.models import Category, Product, ProductVariant
 
 COLUMNS = [
@@ -21,28 +22,6 @@ COLUMNS = [
     "fabric", "tags", "low_stock_threshold", "product_is_active",
     "sku", "size", "color", "barcode", "price", "stock_qty", "variant_is_active",
 ]
-
-# CSV formula injection (OWASP): a cell whose text begins with one of
-# these is evaluated as a formula the moment Excel/LibreOffice/Google
-# Sheets opens the export, not shown as plain text — e.g. a product
-# named `=cmd|'/c calc'!A1`. Every free-text field here is staff-entered
-# with no character restriction, and this export is read by the store
-# owner's own spreadsheet, so a malicious catalog entry becomes code
-# execution on the owner's machine, not just ugly data.
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _csv_safe(value: str) -> str:
-    """Prefixes a leading single quote to defuse a formula-looking cell —
-    the standard mitigation, since spreadsheet apps treat a quote-led
-    cell as forced-text without displaying the quote itself. Export-only:
-    re-importing a defused cell keeps that leading quote in the stored
-    name, which only matters for the vanishingly rare real product name
-    that starts with =/+/-/@, and is a one-time cosmetic cost next to the
-    alternative of shipping code execution in a routine export."""
-    if value and value[0] in _FORMULA_PREFIXES:
-        return "'" + value
-    return value
 
 
 @dataclass

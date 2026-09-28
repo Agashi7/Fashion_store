@@ -4597,6 +4597,85 @@ version above:
   status pill renders correctly with no stray action buttons and
   accurate KPI totals.
 
+## Architecture notes (Phase F64 — Reporting module pentest: five findings fixed, plus a repo-wide CSV-injection sweep)
+
+- **Five findings from an adversarial pentest pass, fixed on request** —
+  the owner-only dashboard/sales/returns reporting module (WP09/WP22):
+  `reporting/service.py` and the two CSV/XLSX export pairs it renders.
+  A large batch of other reported findings for this codebase turned out
+  to describe bugs already fixed in earlier rounds here (COD pincode
+  overrides, negative tax rates, settings-commit-before-audit, analytics
+  fake conversions, the analytics rate-limit bypass, marketing consent/
+  concurrency) — verified against this repo's current code before
+  touching anything, so no time was spent re-fixing already-fixed code.
+- **Medium — an unpaid order counted as real revenue everywhere it was
+  aggregated.** Every dashboard/sales-report query excluded CANCELLED
+  orders but nothing else — a PREPAID_FULL order still sitting at
+  PLACED (the gateway webhook hasn't confirmed payment yet) counted as
+  a real sale, identical to a paid one. Fixed: `_COUNTS_AS_SALE` now
+  also excludes PLACED. (A COD order never reaches this table still
+  PLACED — plain COD moves straight to CONFIRMED, and COD_TOKEN_ADVANCE
+  only reaches CONFIRMED once its advance is paid — so this only ever
+  affected prepaid orders.) A RETURNED order deliberately still counts
+  here — a delivered-then-refunded order is a real, completed sale; the
+  Returns & Refunds report is where that money gets reconciled back
+  out, not this one.
+- **Medium — report date filters compared against raw UTC midnight
+  instead of the IST calendar day the owner actually meant**, misfiling
+  up to 5.5 hours of orders/returns into the wrong day — the exact bug
+  `ist_today_utc_bounds` already exists to prevent for the dashboard,
+  just never applied to a caller-supplied date range. Fixed with a new
+  `ist_date_to_utc_bounds(date)` helper (`app/core/time.py`), used by
+  both the sales and returns report's date_from/date_to filters.
+- **Low — the Returns & Refunds report overstated every refund on a
+  discounted order.** Its own docstring claimed to recompute the refund
+  "the same way `resolve_return` does," but it had drifted: it used the
+  pre-discount line total alone, while `resolve_return` (the function
+  that actually moves money) already subtracts the line's own
+  snapshotted coupon-discount share. A Rs 2,000 line discounted to
+  Rs 1,600 showed as a Rs 2,000 refund in this report, while the
+  customer's wallet only ever actually received Rs 1,600. Fixed by
+  applying the identical subtraction (and defensive floor at 0) here.
+- **Low — CSV/XLSX exports had no formula-injection guard.** Staff-
+  entered product/category/size/color text went straight into export
+  cells — a product named `=1+1` (or `=cmd|'/c calc'!A1`) became a live
+  formula the moment the owner's own spreadsheet opened the file. The
+  catalog CSV export (WP10) already had this exact defense
+  (`_csv_safe`/`_FORMULA_PREFIXES`); centralized it into a new shared
+  `app/core/export_safety.py::sanitize_export_cell` (products/csv_io.py
+  now imports it too, one line, no behavior change) and applied it to
+  all four sales/returns CSV and XLSX renderers.
+- **Low — an extreme `date_to` (e.g. `9999-12-31`) crashed every report
+  and export endpoint with a raw 500** — building the exclusive upper
+  bound as `+timedelta(days=1)` overflowed past `datetime.max`.
+  `ist_date_to_utc_bounds` special-cases `date.max`, capping the bound
+  at `datetime.max` instead of overflowing past it.
+- **Repo-wide follow-on: the same CSV formula-injection gap, duplicated
+  six times on the frontend.** While centralizing the backend's
+  defense, the same unguarded `csvCell` (quote-escaping only, no
+  formula-prefix check) turned up copy-pasted identically across the
+  audit-log, coupons, marketing, orders, reviews, and staff admin
+  pages' own client-side CSV exports. Extracted into a single shared
+  `frontend/src/lib/csv.ts::csvCell` (same defense, same reasoning as
+  the backend's `sanitize_export_cell`) and all six pages now import it
+  instead of each carrying its own copy.
+- **34 new backend regression tests** across `test_reporting.py`; every
+  one of the five fixes was individually reverted and confirmed to
+  reproduce its exact reported symptom (including the real
+  `OverflowError: date value out of range` for the extreme-date crash)
+  before being restored — the shared export-safety helper's revert was
+  confirmed against both this round's new tests *and* the pre-existing
+  catalog-export test suite (`test_products_security.py`), proving the
+  reuse actually took effect rather than silently duplicating logic.
+  603 backend tests all pass. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass. No schema changes, no migration. Verified
+  live end-to-end against the real running API and database: a real
+  unpaid prepaid order excluded from both the dashboard and sales
+  report, a real 200 (not a 500) on every report/export endpoint given
+  `date_to=9999-12-31`, and a real defused `'=1+1` in a live CSV export
+  instead of a live formula — all self-created rows cleaned up, zero
+  left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6192,3 +6271,39 @@ version above:
       database — all self-created rows cleaned up, zero left behind —
       and manually in a real browser against the admin COD page's new
       "Voided" filter tab.
+- [x] **F64 — Reporting module pentest: five findings fixed, plus a
+      repo-wide CSV-injection sweep**: the owner-only dashboard/sales/
+      returns reporting module (WP09/WP22). A large batch of other
+      reported findings turned out to already be fixed in earlier
+      rounds here — verified against the current code before touching
+      anything. Medium: an unpaid PLACED (prepaid, not yet paid) order
+      counted as real revenue everywhere it was aggregated, identical
+      to a paid one (now excluded — a RETURNED order deliberately still
+      counts, since that's a real completed sale the Returns report
+      reconciles separately); report date filters compared against raw
+      UTC midnight instead of the IST calendar day the owner meant,
+      misfiling up to 5.5 hours of orders/returns into the wrong day
+      (new `ist_date_to_utc_bounds` helper). Low: the Returns & Refunds
+      report overstated every refund on a discounted order — its own
+      docstring claimed to match `resolve_return`'s math but had
+      drifted, missing the coupon-discount subtraction (now fixed to
+      match); CSV/XLSX exports had no formula-injection guard on
+      staff-entered product/category/size/color text (centralized the
+      catalog export's own existing defense into a shared
+      `app/core/export_safety.py`, now used by both); an extreme
+      `date_to` (`9999-12-31`) crashed every report/export endpoint
+      with a raw 500 (`ist_date_to_utc_bounds` caps at `datetime.max`
+      instead of overflowing past it). Repo-wide follow-on: the same
+      formula-injection gap, copy-pasted identically across six admin
+      pages' own client-side CSV exports (audit log, coupons,
+      marketing, orders, reviews, staff) — extracted into one shared
+      `frontend/src/lib/csv.ts`. 34 new regression tests, every fix
+      individually reverted and confirmed to reproduce its exact
+      symptom (including the real `OverflowError` for the date crash)
+      before being restored — the shared helper's revert was confirmed
+      against both this round's tests and the pre-existing catalog-
+      export suite, proving the reuse actually took effect. 603 backend
+      tests all pass. `tsc --noEmit`, `eslint`, and a clean production
+      build all pass. No schema changes, no migration. Verified live
+      end-to-end against the real running API and database — all
+      self-created rows cleaned up, zero left behind.

@@ -13,7 +13,7 @@ same "no new table needed" note WP09 made for the original baseline.
 """
 import csv
 import io
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from openpyxl import Workbook
@@ -21,8 +21,9 @@ from openpyxl.styles import Font
 from sqlalchemy import extract, func, select
 from sqlalchemy.orm import Session
 
+from app.core.export_safety import sanitize_export_cell
 from app.core.stats import percent_change
-from app.core.time import ist_last_n_days_utc_bounds, ist_today_utc_bounds, utcnow
+from app.core.time import ist_date_to_utc_bounds, ist_last_n_days_utc_bounds, ist_today_utc_bounds, utcnow
 from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.customers.models import Address, Customer
 from app.modules.orders import service as orders_service
@@ -47,7 +48,19 @@ from app.modules.returns.models import Return, ReturnStatus
 # Cancelled orders never generated real revenue or a real sale — every
 # aggregation below excludes them explicitly rather than counting them and
 # hoping a later "minus refunds" step fixes it.
-_NON_CANCELLED = Order.status != OrderStatus.CANCELLED
+#
+# A pentest pass found this was the *only* status ever excluded: a
+# PREPAID_FULL order still sitting at PLACED — payment not yet captured,
+# the gateway webhook hasn't confirmed it — counted as real revenue and a
+# real sale here, identical to a paid one. (A COD order never reaches
+# this table still PLACED: orders/service.py::place_order moves plain
+# COD straight to CONFIRMED, and COD_TOKEN_ADVANCE only reaches CONFIRMED
+# once its advance is actually paid — so PLACED here only ever means
+# "prepaid, not yet paid".) RETURNED orders are deliberately still
+# counted — a delivered-then-refunded order is a real, completed sale;
+# the Returns & Refunds report below is where that money gets
+# reconciled back out, not here.
+_COUNTS_AS_SALE = Order.status.notin_((OrderStatus.PLACED, OrderStatus.CANCELLED))
 
 
 def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_products_limit: int = 5) -> DashboardSummaryOut:
@@ -56,12 +69,12 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
     today_orders_count = db.execute(
         select(func.count())
         .select_from(Order)
-        .where(Order.created_at >= today_start, Order.created_at < today_end, _NON_CANCELLED)
+        .where(Order.created_at >= today_start, Order.created_at < today_end, _COUNTS_AS_SALE)
     ).scalar_one()
 
     today_revenue = db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.created_at >= today_start, Order.created_at < today_end, _NON_CANCELLED)
+        .where(Order.created_at >= today_start, Order.created_at < today_end, _COUNTS_AS_SALE)
     ).scalar_one()
 
     pending_to_pack_count = db.execute(
@@ -99,7 +112,7 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
         .join(Order, OrderItem.order_id == Order.id)
         .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
-        .where(_NON_CANCELLED)
+        .where(_COUNTS_AS_SALE)
         .group_by(Product.id, Product.name)
         .order_by(func.sum(OrderItem.quantity).desc())
         .limit(top_products_limit)
@@ -122,12 +135,12 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
     for ist_date, day_start, day_end in day_bounds:
         day_revenue = db.execute(
             select(func.coalesce(func.sum(Order.total), 0))
-            .where(Order.created_at >= day_start, Order.created_at < day_end, _NON_CANCELLED)
+            .where(Order.created_at >= day_start, Order.created_at < day_end, _COUNTS_AS_SALE)
         ).scalar_one()
         day_orders = db.execute(
             select(func.count())
             .select_from(Order)
-            .where(Order.created_at >= day_start, Order.created_at < day_end, _NON_CANCELLED)
+            .where(Order.created_at >= day_start, Order.created_at < day_end, _COUNTS_AS_SALE)
         ).scalar_one()
         day_new_customers = db.execute(
             select(func.count())
@@ -145,12 +158,12 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
 
     revenue_prev_period = db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _NON_CANCELLED)
+        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _COUNTS_AS_SALE)
     ).scalar_one()
     orders_prev_period = db.execute(
         select(func.count())
         .select_from(Order)
-        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _NON_CANCELLED)
+        .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _COUNTS_AS_SALE)
     ).scalar_one()
 
     cancelled_orders_period = db.execute(
@@ -192,7 +205,7 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
         )
         .select_from(Order)
         .join(Address, Order.address_id == Address.id)
-        .where(Order.created_at >= period_start, Order.created_at < period_end, _NON_CANCELLED)
+        .where(Order.created_at >= period_start, Order.created_at < period_end, _COUNTS_AS_SALE)
         .group_by(Address.state)
         .order_by(func.sum(Order.total).desc())
         .limit(5)
@@ -242,13 +255,25 @@ def _sales_report_query(
         .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
         .join(Category, Product.category_id == Category.id)
-        .where(_NON_CANCELLED)
+        .where(_COUNTS_AS_SALE)
         .order_by(Order.created_at.desc())
     )
+    # `date_from`/`date_to` are calendar dates the owner picks meaning
+    # "that IST day" — a pentest pass found this compared them against
+    # raw UTC midnight instead, misfiling up to 5.5 hours of orders into
+    # the wrong day's report (an order placed at 1am IST landed in
+    # *yesterday's* report), the exact class of bug `ist_today_utc_bounds`
+    # already exists to prevent for the dashboard above, just never
+    # applied here. `ist_date_to_utc_bounds` also caps the upper bound at
+    # `datetime.max` for `date_to=9999-12-31` instead of overflowing past
+    # it, which a pentest pass found crashed this report (and its CSV/
+    # XLSX exports) with a raw 500.
     if date_from is not None:
-        stmt = stmt.where(Order.created_at >= datetime.combine(date_from, datetime.min.time()))
+        start, _ = ist_date_to_utc_bounds(date_from)
+        stmt = stmt.where(Order.created_at >= start)
     if date_to is not None:
-        stmt = stmt.where(Order.created_at < datetime.combine(date_to, datetime.min.time()) + timedelta(days=1))
+        _, end = ist_date_to_utc_bounds(date_to)
+        stmt = stmt.where(Order.created_at < end)
     if category_id is not None:
         stmt = stmt.where(Category.id == category_id)
     if product_id is not None:
@@ -266,7 +291,7 @@ def _current_year_monthly_revenue(db: Session) -> list[MonthlyRevenueOut]:
     year = utcnow().year
     rows = db.execute(
         select(extract("month", Order.created_at), func.coalesce(func.sum(Order.total), 0))
-        .where(extract("year", Order.created_at) == year, _NON_CANCELLED)
+        .where(extract("year", Order.created_at) == year, _COUNTS_AS_SALE)
         .group_by(extract("month", Order.created_at))
     ).all()
     revenue_by_month = {int(month): float(revenue) for month, revenue in rows}
@@ -290,7 +315,7 @@ def _current_year_revenue_by_category(db: Session) -> list[CategorySalesOut]:
         .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
         .join(Category, Product.category_id == Category.id)
-        .where(extract("year", Order.created_at) == year, _NON_CANCELLED)
+        .where(extract("year", Order.created_at) == year, _COUNTS_AS_SALE)
         .group_by(Category.id, Category.name)
         .order_by(func.sum(OrderItem.price_at_purchase * OrderItem.quantity).desc())
     )
@@ -364,10 +389,19 @@ def render_sales_report_csv(report: SalesReportOut) -> str:
         ["order_id", "order_date", "order_status", "product_name", "category_name", "size", "color", "quantity", "unit_price", "line_total"]
     )
     for row in report.rows:
+        # A pentest pass found product_name/category_name/size/color —
+        # all staff-entered, no character restriction — written into
+        # these cells raw: a product named `=1+1` (or worse, e.g.
+        # `=cmd|'/c calc'!A1`) became a live formula the moment the
+        # owner's own spreadsheet opened this export. Same
+        # sanitize_export_cell defense products/csv_io.py's catalog
+        # export already uses, now shared (app/core/export_safety.py).
         writer.writerow(
             [
-                row.order_id, row.order_date.isoformat(), row.order_status, row.product_name, row.category_name,
-                row.size, row.color, row.quantity, f"{row.unit_price:.2f}", f"{row.line_total:.2f}",
+                row.order_id, row.order_date.isoformat(), row.order_status,
+                sanitize_export_cell(row.product_name), sanitize_export_cell(row.category_name),
+                sanitize_export_cell(row.size), sanitize_export_cell(row.color),
+                row.quantity, f"{row.unit_price:.2f}", f"{row.line_total:.2f}",
             ]
         )
     writer.writerow([])
@@ -406,8 +440,10 @@ def render_sales_report_xlsx(report: SalesReportOut) -> bytes:
     ]
     rows = [
         [
-            r.order_id, r.order_date, r.order_status, r.product_name, r.category_name,
-            r.size, r.color, r.quantity, r.unit_price, r.line_total,
+            r.order_id, r.order_date, r.order_status,
+            sanitize_export_cell(r.product_name), sanitize_export_cell(r.category_name),
+            sanitize_export_cell(r.size), sanitize_export_cell(r.color),
+            r.quantity, r.unit_price, r.line_total,
         ]
         for r in report.rows
     ]
@@ -425,10 +461,17 @@ def get_returns_report(
     signal even before a return reaches resolution), while
     `refund_amount`/`refund_type` stay unset for anything not yet
     resolved. Refund amount is recomputed the same way
-    returns/service.py::resolve_return computes it at resolution time
-    (price_at_purchase * quantity) rather than reading a stored total —
-    the `returns` table itself carries no amount column, by design (see
-    its own models.py docstring)."""
+    returns/service.py::resolve_return computes it at resolution time —
+    price_at_purchase * quantity, minus this line's own snapshotted share
+    of any coupon discount (OrderItem.discount_amount), floored at 0 —
+    rather than reading a stored total, since the `returns` table itself
+    carries no amount column, by design (see its own models.py
+    docstring). A pentest pass found this had drifted from that other
+    function: it used the pre-discount total alone, overstating every
+    refund on a discounted order by exactly the coupon's share (a
+    Rs 2,000 line discounted to Rs 1,600 credited the full Rs 2,000 back
+    in this report, while the customer's wallet — via resolve_return —
+    only ever actually received Rs 1,600)."""
     stmt = (
         select(Return, OrderItem, ProductVariant, Product)
         .join(OrderItem, Return.order_item_id == OrderItem.id)
@@ -436,10 +479,14 @@ def get_returns_report(
         .join(Product, ProductVariant.product_id == Product.id)
         .order_by(Return.requested_at.desc())
     )
+    # Same IST-vs-UTC fix as `_sales_report_query` above — see its own
+    # comment for why.
     if date_from is not None:
-        stmt = stmt.where(Return.requested_at >= datetime.combine(date_from, datetime.min.time()))
+        start, _ = ist_date_to_utc_bounds(date_from)
+        stmt = stmt.where(Return.requested_at >= start)
     if date_to is not None:
-        stmt = stmt.where(Return.requested_at < datetime.combine(date_to, datetime.min.time()) + timedelta(days=1))
+        _, end = ist_date_to_utc_bounds(date_to)
+        stmt = stmt.where(Return.requested_at < end)
     rows_raw = db.execute(stmt).all()
 
     rows: list[ReturnsReportRowOut] = []
@@ -449,7 +496,8 @@ def get_returns_report(
     for ret, item, variant, product in rows_raw:
         refund_amount = None
         if ret.status == ReturnStatus.REFUNDED:
-            refund_amount = float(Decimal(str(item.price_at_purchase)) * item.quantity)
+            line_refund = Decimal(str(item.price_at_purchase)) * item.quantity - Decimal(str(item.discount_amount))
+            refund_amount = float(max(line_refund, Decimal("0")))
             total_refunded += refund_amount
             if ret.refund_type is not None:
                 key = ret.refund_type.value
@@ -482,9 +530,11 @@ def render_returns_report_csv(report: ReturnsReportOut) -> str:
         ["return_id", "order_id", "product_name", "size", "color", "reason", "status", "refund_type", "refund_amount", "requested_at", "resolved_at"]
     )
     for row in report.rows:
+        # Same formula-injection defense as render_sales_report_csv above.
         writer.writerow(
             [
-                row.return_id, row.order_id, row.product_name, row.size, row.color, row.reason, row.status,
+                row.return_id, row.order_id, sanitize_export_cell(row.product_name),
+                sanitize_export_cell(row.size), sanitize_export_cell(row.color), row.reason, row.status,
                 row.refund_type or "", f"{row.refund_amount:.2f}" if row.refund_amount is not None else "",
                 row.requested_at.isoformat(), row.resolved_at.isoformat() if row.resolved_at else "",
             ]
@@ -501,7 +551,8 @@ def render_returns_report_xlsx(report: ReturnsReportOut) -> bytes:
     ]
     rows = [
         [
-            r.return_id, r.order_id, r.product_name, r.size, r.color, r.reason, r.status,
+            r.return_id, r.order_id, sanitize_export_cell(r.product_name),
+            sanitize_export_cell(r.size), sanitize_export_cell(r.color), r.reason, r.status,
             r.refund_type or "", r.refund_amount, r.requested_at, r.resolved_at,
         ]
         for r in report.rows

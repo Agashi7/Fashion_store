@@ -1,12 +1,16 @@
 """Reporting — Master Plan WP09 done-when: "Owner sees the day at a
 glance."
 """
-from datetime import timedelta
+import io
+from datetime import date, datetime, timedelta
 
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
 from app.core.time import ist_last_n_days_utc_bounds, utcnow
 from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.cart import service as cart_service
+from app.modules.coupons import service as coupon_service
+from app.modules.coupons.models import DiscountType
+from app.modules.coupons.schemas import CouponCreateIn
 from app.modules.customers.models import Customer
 from app.modules.orders import service as order_service
 from app.modules.orders.models import OrderStatus
@@ -14,6 +18,8 @@ from app.modules.orders.schemas import PlaceOrderIn
 from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
 from app.modules.reporting import service as reporting_service
+from app.modules.returns import service as returns_service
+from app.modules.returns.models import ReturnReason
 from app.modules.settings import service as settings_service
 from app.modules.settings.schemas import ServiceablePincodeIn
 from app.modules.staff.models import Staff, StaffRole
@@ -60,6 +66,32 @@ def _place_cod_order(db_session, customer, product, qty=1, pincode="628501"):
             address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode=pincode),
         ),
     )
+
+
+def _place_prepaid_order(db_session, customer, product, qty=1, pincode="628502"):
+    """Stays PLACED — a prepaid order only reaches CONFIRMED once the
+    gateway webhook actually confirms payment (never called here)."""
+    if settings_service.check_serviceability(db_session, pincode).serviceable is False:
+        settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode=pincode))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=qty)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="prepaid",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode=pincode),
+        ),
+    )
+    assert order.status == OrderStatus.PLACED
+    return order
+
+
+def _advance_to_delivered(db_session, order):
+    for target in (OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED):
+        order_service.transition_order_status(db_session, order, target)
+    db_session.commit()
+    db_session.refresh(order)
+    return order
 
 
 def test_dashboard_counts_todays_confirmed_orders_and_revenue(db_session):
@@ -363,3 +395,249 @@ def test_dashboard_http_includes_f21_fields(client, db_session):
     ):
         assert field in body
     assert len(body["daily"]) == 7
+
+
+# --- MEDIUM (pentest follow-up): an unpaid order counted as a real -----
+# --- sale everywhere revenue is aggregated -------------------------------
+
+
+def test_dashboard_excludes_unpaid_prepaid_orders_from_revenue(db_session):
+    """A pentest pass found a prepaid order still sitting at PLACED —
+    the gateway webhook hasn't confirmed payment yet — counted as real
+    today_revenue/today_orders_count, identical to a CONFIRMED one."""
+    customer = _make_customer(db_session, phone="+919666600020")
+    _, product = _seed_category_product(db_session, "unpaid1", price=500)
+    _place_prepaid_order(db_session, customer, product)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert summary.today_orders_count == 0
+    assert summary.today_revenue == 0.0
+
+
+def test_sales_report_excludes_unpaid_prepaid_orders(db_session):
+    customer = _make_customer(db_session, phone="+919666600021")
+    _, product = _seed_category_product(db_session, "unpaid2", price=700)
+    _place_prepaid_order(db_session, customer, product)
+
+    report = reporting_service.get_sales_report(db_session)
+    assert report.rows == []
+    assert report.total_revenue == 0.0
+    assert report.total_orders == 0
+
+
+def test_sales_report_still_includes_returned_orders(db_session):
+    """A completed, later-refunded sale is still a real sale here — only
+    an order payment was never confirmed for (PLACED) is excluded. The
+    Returns & Refunds report is where the refund gets reconciled back
+    out, not this one (see _COUNTS_AS_SALE's own comment)."""
+    customer = _make_customer(db_session, phone="+919666600022")
+    _, product = _seed_category_product(db_session, "returned1", price=300)
+    order = _place_cod_order(db_session, customer, product)
+    order = _advance_to_delivered(db_session, order)
+    order_service.transition_order_status(db_session, order, OrderStatus.RETURNED)
+    db_session.commit()
+
+    report = reporting_service.get_sales_report(db_session)
+    assert len(report.rows) == 1
+    assert report.total_revenue == 300.0
+
+
+# --- MEDIUM (pentest follow-up): report date filters compared against --
+# --- raw UTC midnight instead of the IST calendar day --------------------
+
+
+def test_sales_report_date_filter_uses_ist_calendar_day_not_utc(db_session):
+    """An order at 2024-06-02 00:30 IST (2024-06-01 19:00 UTC) is on the
+    *2nd* by the owner's own calendar. A pentest pass found the raw-UTC
+    filter placed it under the 1st instead — misfiling anything placed
+    in the evening IST into the wrong day's report."""
+    customer = _make_customer(db_session, phone="+919666600023")
+    _, product = _seed_category_product(db_session, "istbound", price=100)
+    order = _place_cod_order(db_session, customer, product, pincode="628501")
+    order.created_at = datetime(2024, 6, 1, 19, 0, 0)  # 00:30 IST on the 2nd
+    db_session.commit()
+
+    report_2nd = reporting_service.get_sales_report(db_session, date_from=date(2024, 6, 2), date_to=date(2024, 6, 2))
+    assert order.id in {r.order_id for r in report_2nd.rows}
+
+    report_1st = reporting_service.get_sales_report(db_session, date_from=date(2024, 6, 1), date_to=date(2024, 6, 1))
+    assert order.id not in {r.order_id for r in report_1st.rows}
+
+
+def test_returns_report_date_filter_uses_ist_calendar_day_not_utc(db_session):
+    customer = _make_customer(db_session, phone="+919666600024")
+    _, product = _seed_category_product(db_session, "istbound-rtn", price=100)
+    order = _place_cod_order(db_session, customer, product, pincode="628501")
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    ret.requested_at = datetime(2024, 6, 1, 19, 0, 0)  # 00:30 IST on the 2nd
+    db_session.commit()
+
+    report_2nd = reporting_service.get_returns_report(db_session, date_from=date(2024, 6, 2), date_to=date(2024, 6, 2))
+    assert ret.id in {r.return_id for r in report_2nd.rows}
+
+    report_1st = reporting_service.get_returns_report(db_session, date_from=date(2024, 6, 1), date_to=date(2024, 6, 1))
+    assert ret.id not in {r.return_id for r in report_1st.rows}
+
+
+# --- LOW (pentest follow-up): the returns/refunds report ignored the ----
+# --- coupon discount, overstating every refund on a discounted order -----
+
+
+def test_returns_report_refund_amount_subtracts_coupon_discount(db_session):
+    """The same exploit shape as returns/service.py's own
+    test_return_refund_excludes_coupon_discount, but for this report's
+    own (separately computed) refund_amount: a Rs 2000 order (2 x
+    Rs 1000) with a flat Rs 400 coupon actually refunds Rs 1600 — this
+    report must show that, not the pre-discount Rs 2000."""
+    customer = _make_customer(db_session, phone="+919666600025")
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Cat-rtnrep", slug="cat-rtnrep"))
+    product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="Item", slug="rtnrep", category_id=category.id, base_price=1000,
+            variants=[VariantIn(size="M", color="Red", sku="SKU-rtnrep", price=1000, stock_qty=5)],
+        ),
+    )
+    coupon_service.create_coupon(
+        db_session, CouponCreateIn(code="RTNREP-FLAT400", discount_type=DiscountType.FLAT, value=400, per_user_limit=5)
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628503"))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=2)
+    cart_service.apply_coupon(db_session, cart, code="RTNREP-FLAT400", customer_id=customer.id)
+    order = order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628503"),
+        ),
+    )
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+    assert float(item.discount_amount) == 400.0
+
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+    staff = Staff(name="Reports Clerk", phone="+919666699025", password_hash=hash_password("x"), role=StaffRole.STAFF)
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    returns_service.resolve_return(
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff.id,
+    )
+
+    report = reporting_service.get_returns_report(db_session)
+    row = next(r for r in report.rows if r.return_id == ret.id)
+    assert row.refund_amount == 1600.0  # 2000 list - 400 coupon, never the full 2000
+    assert report.total_refunded_amount == 1600.0
+
+
+# --- LOW (pentest follow-up): CSV/XLSX exports had no formula-injection -
+# --- guard on staff-controlled product/category/size/color text ----------
+
+
+def test_sales_report_csv_export_sanitizes_formula_injection(db_session):
+    customer = _make_customer(db_session, phone="+919666600026")
+    category = product_service.create_category(db_session, CategoryCreateIn(name="=1+1", slug="cat-formula"))
+    product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="=1+1", slug="formula-item", category_id=category.id, base_price=100,
+            variants=[VariantIn(size="=2+2", color="Red", sku="SKU-formula", price=100, stock_qty=5)],
+        ),
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628504"))
+    cart = cart_service.get_or_create_cart(db_session, customer=customer, guest_session_token=None)
+    cart_service.add_item(db_session, cart, variant_id=product.variants[0].id, quantity=1)
+    order_service.place_order(
+        db_session, cart=cart, customer=customer,
+        payload=PlaceOrderIn(
+            delivery_method="cod",
+            address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628504"),
+        ),
+    )
+
+    report = reporting_service.get_sales_report(db_session)
+    csv_text = reporting_service.render_sales_report_csv(report)
+    assert "'=1+1" in csv_text
+    assert "'=2+2" in csv_text
+    # The raw, un-defused formula must never appear — every occurrence
+    # of "=1+1" in the export is the sanitized "'=1+1" form.
+    assert ",=1+1," not in csv_text and ",=1+1\r\n" not in csv_text
+
+    xlsx_bytes = reporting_service.render_sales_report_xlsx(report)
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(xlsx_bytes))
+    values = [cell.value for row in wb.active.iter_rows() for cell in row if cell.value is not None]
+    assert any(isinstance(v, str) and v.startswith("'=1+1") for v in values)
+
+
+def test_returns_report_csv_export_sanitizes_formula_injection(db_session):
+    customer = _make_customer(db_session, phone="+919666600027")
+    category = product_service.create_category(db_session, CategoryCreateIn(name="Cat-formularet", slug="cat-formularet"))
+    product = product_service.create_product(
+        db_session,
+        ProductCreateIn(
+            name="=cmd|'/c calc'!A1", slug="formula-ret", category_id=category.id, base_price=100,
+            variants=[VariantIn(size="M", color="Red", sku="SKU-formularet", price=100, stock_qty=5)],
+        ),
+    )
+    order = _place_cod_order(db_session, customer, product, pincode="628505")
+    order = _advance_to_delivered(db_session, order)
+    item = order.items[0]
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=item.id,
+        reason=ReturnReason.OTHER, photo_url=None,
+    )
+
+    report = reporting_service.get_returns_report(db_session)
+    row = next(r for r in report.rows if r.return_id == ret.id)
+    assert row.product_name == "=cmd|'/c calc'!A1"  # unsanitized in the API response itself
+
+    csv_text = reporting_service.render_returns_report_csv(report)
+    assert "'=cmd|'/c calc'!A1" in csv_text
+
+
+# --- LOW (pentest follow-up): an extreme date crashed reports/exports ---
+# --- with a raw 500 instead of a clean result -----------------------------
+
+
+def test_sales_report_handles_extreme_date_without_crashing(db_session):
+    customer = _make_customer(db_session, phone="+919666600028")
+    _, product = _seed_category_product(db_session, "extremedate", price=100)
+    _place_cod_order(db_session, customer, product, pincode="628501")
+
+    report = reporting_service.get_sales_report(db_session, date_to=date(9999, 12, 31))
+    assert len(report.rows) == 1  # doesn't crash, and doesn't lose the real order either
+
+    csv_text = reporting_service.render_sales_report_csv(report)
+    assert "TOTAL" in csv_text
+    reporting_service.render_sales_report_xlsx(report)  # doesn't crash either
+
+
+def test_returns_report_handles_extreme_date_without_crashing(db_session):
+    report = reporting_service.get_returns_report(db_session, date_to=date(9999, 12, 31))
+    assert report.rows == []
+    reporting_service.render_returns_report_csv(report)
+    reporting_service.render_returns_report_xlsx(report)  # doesn't crash either
+
+
+def test_reporting_endpoints_handle_extreme_date_via_http(client, db_session):
+    owner_token = _staff_token(db_session, phone="+919666600029")
+    headers = {"Authorization": f"Bearer {owner_token}"}
+    resp = client.get(
+        "/api/v1/reporting/sales", params={"date_to": "9999-12-31"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.get(
+        "/api/v1/reporting/sales/export.xlsx", params={"date_to": "9999-12-31"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text

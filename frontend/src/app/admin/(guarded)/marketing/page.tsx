@@ -6,6 +6,7 @@ import { StatCard } from "@/components/admin/StatCard";
 import { MARKETING_TEMPLATES, createBroadcast, listBroadcasts, sendBroadcast } from "@/lib/api/admin-marketing";
 import type { Broadcast, BroadcastStatus } from "@/lib/api/admin-marketing";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 
 // Design reference: a user-provided screenshot of "Murpati", a WhatsApp
 // campaign-blasting admin tool — a real match for this store's own
@@ -47,10 +48,6 @@ const PAGE_SIZE = 8;
 function templateLabel(templateName: string): string {
   return MARKETING_TEMPLATES.find((t) => t.value === templateName)?.label ?? templateName;
 }
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 // Owner-only on the backend (require_owner) — a broadcast reaches every
 // opted-in customer's WhatsApp at once and can't be recalled once sent.
 export default function MarketingPage() {

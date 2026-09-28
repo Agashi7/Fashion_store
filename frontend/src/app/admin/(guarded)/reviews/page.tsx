@@ -10,6 +10,7 @@ import type { Review, ReviewStatus } from "@/lib/api/admin-reviews";
 import { listAdminProducts } from "@/lib/api/admin-catalog";
 import type { ProductAdmin } from "@/lib/api/admin-catalog";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 
 // Design reference: a user-provided screenshot of a "Front" admin
 // template's "Manage reviews" screen — a rating-summary card (average +
@@ -49,10 +50,6 @@ function avatarStyle(seed: string): string {
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
-}
-
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 type Summary = { count: number; average: number | null; breakdown: number[]; newThisWeek: number };

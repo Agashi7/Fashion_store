@@ -8,6 +8,7 @@ import { Thumb } from "@/components/admin/Thumb";
 import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order, OrderStatus, PaymentType } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 import { formatInr } from "@/lib/format";
 
 const PAYMENT_OPTIONS: PaymentType[] = ["cod", "prepaid_full", "cod_token_advance"];
@@ -56,10 +57,6 @@ function monthBounds(month: string): { dateFrom: string; dateTo: string } {
   const [year, mo] = month.split("-").map(Number);
   const toIso = (d: Date) => d.toISOString().slice(0, 10);
   return { dateFrom: toIso(new Date(year, mo - 1, 1)), dateTo: toIso(new Date(year, mo, 0)) };
-}
-
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 // useSearchParams() (for the dashboard's `?status=confirmed` deep link)

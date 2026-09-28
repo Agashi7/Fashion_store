@@ -9,6 +9,7 @@ import { ToggleSwitch } from "@/components/admin/ToggleSwitch";
 import { createStaff, getMe, listStaff, updateStaff } from "@/lib/api/staff";
 import type { Staff, StaffCreateInput, StaffRole } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
+import { csvCell } from "@/lib/csv";
 
 // Design reference: a search result for a generic Next.js admin
 // template's "Manage Team" page (search → live demo, not a Figma file —
@@ -39,10 +40,6 @@ import { errorMessage } from "@/lib/api/error-message";
 const ROLE_LABEL: Record<StaffRole, string> = { owner: "Owner", staff: "Staff" };
 const PAGE_SIZE = 10;
 const EMPTY_CREATE: StaffCreateInput = { name: "", phone: "", email: null, password: "", role: "staff" };
-
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
 
 function formatDate(value: string | null): string {
   if (!value) return "Never";
