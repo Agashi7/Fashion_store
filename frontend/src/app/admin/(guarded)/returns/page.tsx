@@ -229,6 +229,11 @@ function ReturnRow({ ret, order, onSaved }: { ret: Return; order: Order | undefi
       </div>
 
       {ret.resolution_note && <p className="text-xs text-ink-soft">Note: {ret.resolution_note}</p>}
+      {ret.gateway_refund_id && (
+        <p className="text-xs text-ink-soft">
+          Gateway refund ref: <span className="font-mono">{ret.gateway_refund_id}</span>
+        </p>
+      )}
 
       {ret.status === "requested" && (
         <div className="flex flex-col gap-2 border-t border-line pt-3">

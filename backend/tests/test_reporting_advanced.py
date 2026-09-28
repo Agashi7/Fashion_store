@@ -161,9 +161,12 @@ def test_returns_report_computes_refund_amount_for_refunded_cod_return(db_sessio
     row = report.rows[0]
     assert row.status == "refunded"
     assert row.refund_type == "store_credit"
-    assert row.refund_amount == 800.0
-    assert report.total_refunded_amount == 800.0
-    assert report.refunded_amount_by_type == {"store_credit": 800.0}
+    # The only line on the order — its refund (no discount here, plus
+    # its full share of GST) equals the order's own total exactly.
+    expected = float(order.total)
+    assert row.refund_amount == expected
+    assert report.total_refunded_amount == expected
+    assert report.refunded_amount_by_type == {"store_credit": expected}
 
 
 def test_returns_report_rejected_request_has_no_refund_amount(db_session):
@@ -207,14 +210,16 @@ def test_returns_report_csv_and_xlsx_exports(db_session):
     csv_text = reporting_service.render_returns_report_csv(report)
     assert "Product ret4" in csv_text
     assert "TOTAL REFUNDED" in csv_text
-    assert "300.00" in csv_text
+    # No discount on this order — the refund is the order's own total
+    # (list price + GST), not the pre-tax 300.00.
+    assert f"{float(order.total):.2f}" in csv_text
 
     xlsx_bytes = reporting_service.render_returns_report_xlsx(report)
     workbook = load_workbook(io.BytesIO(xlsx_bytes))
     values = [[cell.value for cell in row] for row in workbook.active.iter_rows()]
     assert values[1][2] == "Product ret4"  # product_name column
     assert values[-1][7] == "TOTAL REFUNDED"
-    assert values[-1][8] == 300.0
+    assert values[-1][8] == float(order.total)
 
 
 def test_owner_can_access_returns_report_via_http(client, db_session):

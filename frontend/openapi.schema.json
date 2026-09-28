@@ -12050,6 +12050,17 @@
                             }
                         ],
                         "title": "Resolved At"
+                    },
+                    "gateway_refund_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Gateway Refund Id"
                     }
                 },
                 "type": "object",
@@ -12063,7 +12074,8 @@
                     "refund_type",
                     "resolution_note",
                     "requested_at",
-                    "resolved_at"
+                    "resolved_at",
+                    "gateway_refund_id"
                 ],
                 "title": "ReturnOut"
             },

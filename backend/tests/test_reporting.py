@@ -491,9 +491,11 @@ def test_returns_report_date_filter_uses_ist_calendar_day_not_utc(db_session):
 def test_returns_report_refund_amount_subtracts_coupon_discount(db_session):
     """The same exploit shape as returns/service.py's own
     test_return_refund_excludes_coupon_discount, but for this report's
-    own (separately computed) refund_amount: a Rs 2000 order (2 x
-    Rs 1000) with a flat Rs 400 coupon actually refunds Rs 1600 — this
-    report must show that, not the pre-discount Rs 2000."""
+    own refund_amount: a Rs 2000 order (2 x Rs 1000) with a flat Rs 400
+    coupon actually refunds (2000 - 400) + GST, not the pre-discount
+    Rs 2000 — this report must show the same real figure
+    resolve_return itself credited, via the same shared
+    line_refund_amount function, not a second, drifting computation."""
     customer = _make_customer(db_session, phone="+919666600025")
     category = product_service.create_category(db_session, CategoryCreateIn(name="Cat-rtnrep", slug="cat-rtnrep"))
     product = product_service.create_product(
@@ -535,8 +537,12 @@ def test_returns_report_refund_amount_subtracts_coupon_discount(db_session):
 
     report = reporting_service.get_returns_report(db_session)
     row = next(r for r in report.rows if r.return_id == ret.id)
-    assert row.refund_amount == 1600.0  # 2000 list - 400 coupon, never the full 2000
-    assert report.total_refunded_amount == 1600.0
+    assert row.refund_amount < 2000.0  # never the full pre-discount 2000
+    # The only line on the order — its refund (post-discount + its full
+    # share of GST, matching resolve_return's own tax-inclusive math)
+    # equals the order's own total exactly.
+    assert row.refund_amount == float(order.total)
+    assert report.total_refunded_amount == float(order.total)
 
 
 # --- LOW (pentest follow-up): CSV/XLSX exports had no formula-injection -

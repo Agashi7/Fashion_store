@@ -14,7 +14,6 @@ same "no new table needed" note WP09 made for the original baseline.
 import csv
 import io
 from datetime import date, timedelta
-from decimal import Decimal
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
@@ -44,6 +43,7 @@ from app.modules.reporting.schemas import (
     TopSellingProductOut,
 )
 from app.modules.returns.models import Return, ReturnStatus
+from app.modules.returns.service import line_refund_amount
 
 # Cancelled orders never generated real revenue or a real sale — every
 # aggregation below excludes them explicitly rather than counting them and
@@ -460,21 +460,22 @@ def get_returns_report(
     the full request volume (a size_fit-heavy skew is an operational
     signal even before a return reaches resolution), while
     `refund_amount`/`refund_type` stay unset for anything not yet
-    resolved. Refund amount is recomputed the same way
-    returns/service.py::resolve_return computes it at resolution time —
-    price_at_purchase * quantity, minus this line's own snapshotted share
-    of any coupon discount (OrderItem.discount_amount), floored at 0 —
-    rather than reading a stored total, since the `returns` table itself
-    carries no amount column, by design (see its own models.py
-    docstring). A pentest pass found this had drifted from that other
-    function: it used the pre-discount total alone, overstating every
-    refund on a discounted order by exactly the coupon's share (a
-    Rs 2,000 line discounted to Rs 1,600 credited the full Rs 2,000 back
-    in this report, while the customer's wallet — via resolve_return —
-    only ever actually received Rs 1,600)."""
+    resolved. Refund amount calls returns/service.py::line_refund_amount
+    directly — the exact same function resolve_return itself uses to
+    decide what actually gets refunded — rather than reading a stored
+    total (the `returns` table carries no amount column, by design, see
+    its own models.py docstring) or re-deriving the math a second time
+    here. A pentest pass found this used to duplicate that math instead
+    of importing it, and had drifted out of sync twice already: first by
+    omitting the coupon-discount subtraction entirely (overstating every
+    refund on a discounted order by the coupon's share), then again by
+    omitting GST once resolve_return started refunding it. Importing the
+    one real implementation instead of a second copy closes both drifts
+    at once and any future one the same way."""
     stmt = (
-        select(Return, OrderItem, ProductVariant, Product)
+        select(Return, OrderItem, Order, ProductVariant, Product)
         .join(OrderItem, Return.order_item_id == OrderItem.id)
+        .join(Order, Return.order_id == Order.id)
         .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
         .order_by(Return.requested_at.desc())
@@ -493,11 +494,10 @@ def get_returns_report(
     total_refunded = 0.0
     refunded_by_type: dict[str, float] = {}
     by_reason: dict[str, int] = {}
-    for ret, item, variant, product in rows_raw:
+    for ret, item, order, variant, product in rows_raw:
         refund_amount = None
         if ret.status == ReturnStatus.REFUNDED:
-            line_refund = Decimal(str(item.price_at_purchase)) * item.quantity - Decimal(str(item.discount_amount))
-            refund_amount = float(max(line_refund, Decimal("0")))
+            refund_amount = float(line_refund_amount(order, item))
             total_refunded += refund_amount
             if ret.refund_type is not None:
                 key = ret.refund_type.value

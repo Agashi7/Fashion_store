@@ -3796,6 +3796,8 @@ export interface components {
             requested_at: string;
             /** Resolved At */
             resolved_at: string | null;
+            /** Gateway Refund Id */
+            gateway_refund_id: string | null;
         };
         /**
          * ReturnReason

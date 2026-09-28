@@ -27,3 +27,4 @@ class ReturnOut(BaseModel):
     resolution_note: str | None
     requested_at: datetime
     resolved_at: datetime | None
+    gateway_refund_id: str | None

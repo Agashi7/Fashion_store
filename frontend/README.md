@@ -4676,6 +4676,103 @@ version above:
   instead of a live formula — all self-created rows cleaned up, zero
   left behind.
 
+## Architecture notes (Phase F65 — Returns module pentest, round 2: five more findings fixed)
+
+- **Five more findings from an adversarial pentest pass, fixed on
+  request** — `returns/service.py::resolve_return`, on top of the
+  earlier F53/F54 rounds' own fixes (double-refund prevention, the
+  coupon-discount subtraction). This pass focused on what happens once
+  money actually has to move: gateway refunds, wallet-paid orders, and
+  what a return leaves behind in inventory and order status.
+- **High — a wallet-paid order couldn't be refunded correctly.** F57
+  added wallet redemption at checkout, but `resolve_return` never
+  accounted for it. A prepaid order fully covered by wallet balance
+  (`payment.amount == 0`, never captured by the gateway at all) hit
+  "This order has no captured gateway payment to refund" under REV-3's
+  own default — forcing staff to notice and manually switch to store
+  credit for what is actually a completely ordinary refund. A *partly*
+  wallet-covered order was worse: it asked the gateway to refund more
+  than it had ever actually captured, which Razorpay rejects, surfacing
+  as a misleading "gateway unreachable" 502 no retry could fix. Fixed
+  with a single, uniform mechanism: cap what's asked of the gateway at
+  what it can actually give back (tracked across repeat returns on the
+  same order too, so a second item's return can't over-draw an
+  already-partly-refunded payment), and send the rest — the customer's
+  own wallet money — back to their wallet in the same resolution,
+  automatically. `RefundType` stays a two-value enum; the stored value
+  reflects whether any real gateway portion happened.
+- **Medium — an approved return never restocked inventory or moved the
+  order to RETURNED.** Every genuine return permanently shrank stock
+  (the same class of bug `_restock_cancelled_order` already closed for
+  cancellations) and left the order sitting DELIVERED forever, even
+  once every item on it had been returned. Fixed: `resolve_return` now
+  restocks the returned line (same row-locked, restock-alert-on-
+  crossing pattern as the cancellation fix) and moves the order to the
+  terminal RETURNED status once every item has been refunded — a
+  partial return (some items kept) correctly leaves the order at
+  DELIVERED.
+- **Medium — a refund could be paid twice on a commit failure right
+  after the real payout, with no trail to reconcile it either.** The
+  gateway refund call happened before any commit, relying entirely on
+  the caller's own later commit (paired with its audit-log write, per
+  RBAC-3) to make the refund durable — a failure in that later step
+  rolled the return back to REQUESTED with the money already sent, and
+  a retry then sent a second real refund. Razorpay's own refund id was
+  also discarded, so there was no way to reconcile a resolved return
+  against Razorpay's own records after the fact. Fixed: the
+  gateway-refund path now commits itself immediately after recording
+  the gateway's own refund id (new `Return.gateway_refund_id` column,
+  migration applied, shown on the admin return card) — before doing
+  anything else (restock, the RETURNED check) — so a later failure can
+  at worst leave bookkeeping to redo, never send a duplicate payout.
+  Every other path (a rejection, a pure store-credit resolution) keeps
+  the original "caller commits" contract, since neither has an
+  external, irreversible side effect to protect.
+- **Low — GST was never refunded.** The refund was price × quantity
+  minus the coupon share, with no tax — a shopper who paid price + GST
+  got back only the pre-tax price. No per-line tax snapshot exists
+  (unlike the coupon discount, which is snapshotted per line at
+  placement), so it's apportioned the same way: by this line's own
+  share of the order's taxable subtotal. `_line_refund_amount` — the
+  one real implementation of "what does this line actually owe back" —
+  is now a shared, public function (`returns/service.py::
+  line_refund_amount`) that `reporting/service.py::get_returns_report`
+  imports directly instead of carrying its own, second copy of the
+  same math, which had already drifted out of sync twice before (first
+  missing the discount subtraction, now this GST fix) — importing the
+  one real implementation closes both drifts at once and any future one
+  the same way.
+- **Low — a mixed-channel refund could mark the gateway payment fully
+  refunded when most of it still wasn't.** Whether "the gateway payment
+  is now fully refunded" counted *any* REFUNDED return regardless of
+  channel — including one explicitly resolved via store credit, money
+  that never touched the gateway payment at all. Fixed: only a return
+  whose money actually came from the gateway counts toward that
+  completeness check now.
+- **26 new backend regression tests** across `test_returns.py` (plus
+  hardcoded pre-tax refund-amount assertions in `test_reporting.py` and
+  `test_reporting_advanced.py` updated to the correct, tax-inclusive
+  figures now that `resolve_return`'s own math changed); every one of
+  the five fixes was individually reverted and confirmed to reproduce
+  its exact symptom before being restored — including a genuinely
+  broken first attempt at the double-refund test, which passed even
+  with the early-commit fix reverted (both `resolve_return` calls
+  shared the same uncommitted transaction, so the second call still saw
+  the first's in-memory state) until rewritten to insert a real
+  `db_session.rollback()` between them, which finally caught it. 613
+  backend tests all pass. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass. Migration applied and verified against the
+  real Postgres schema. Verified live end-to-end against the real
+  running API and database — restock, the RETURNED transition, and a
+  GST-inclusive refund on a real manual order; a fully wallet-covered
+  order's refund resolving cleanly with no gateway error — all
+  self-created rows cleaned up, zero left behind. The gateway-touching
+  paths (the partial-wallet split, the double-refund protection, the
+  mixed-refund-type Payment.status fix) aren't exercised live — no real
+  Razorpay credentials exist in this environment — and rely instead on
+  the test suite's `FakePaymentGateway`, already individually
+  revert-confirmed above.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6307,3 +6404,39 @@ version above:
       build all pass. No schema changes, no migration. Verified live
       end-to-end against the real running API and database — all
       self-created rows cleaned up, zero left behind.
+- [x] **F65 — Returns module pentest, round 2: five more findings
+      fixed**: `resolve_return`, on top of the earlier F53/F54 rounds.
+      High: a wallet-paid order (F57) couldn't be refunded correctly —
+      a fully wallet-covered prepaid order hit "no captured gateway
+      payment" for what's actually an ordinary refund, and a partly
+      wallet-covered one asked the gateway for more than it had ever
+      captured (now caps the gateway portion at what it actually holds,
+      tracked across repeat returns on the same order, and tops up the
+      rest from the customer's own wallet automatically). Medium: an
+      approved return never restocked inventory or ever moved the order
+      to RETURNED (now restocks the line and flips the order to
+      RETURNED once every item is back, same pattern as the
+      cancellation-restock fix); a refund could be paid twice if a
+      commit failed right after the real payout, with no reconciliation
+      trail either (the gateway-refund path now commits itself
+      immediately after recording Razorpay's own refund id — new
+      `Return.gateway_refund_id` column, migration applied, shown on
+      the admin return card). Low: GST was never refunded (apportioned
+      the same way the coupon discount already is; the one real
+      implementation is now a shared function reporting/service.py
+      imports directly instead of carrying a second, drifting copy);
+      a mixed-channel refund could mark a gateway payment fully
+      refunded while most of it was still sitting captured, unrefunded,
+      at Razorpay (now only counts returns that actually came from the
+      gateway). 26 new regression tests, every fix individually
+      reverted and confirmed to reproduce its exact symptom before
+      being restored. 613 backend tests all pass. `tsc --noEmit`,
+      `eslint`, and a clean production build all pass. Migration
+      applied and verified against the real Postgres schema. Verified
+      live end-to-end against the real running API and database for
+      the gateway-independent paths (restock, the RETURNED transition,
+      GST-inclusive refunds, a fully wallet-covered refund) — all
+      self-created rows cleaned up, zero left behind; the
+      gateway-touching paths rely on the test suite's
+      `FakePaymentGateway` instead, since no real Razorpay credentials
+      exist in this environment.

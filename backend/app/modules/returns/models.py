@@ -95,3 +95,13 @@ class Return(UUIDPKMixin, Base):
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=utcnow, nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    # A pentest pass found a gateway refund's own id from Razorpay's
+    # response was simply discarded — with nothing recorded but this
+    # row's own status, there was no way to reconcile "did this refund
+    # actually happen at Razorpay" against Razorpay's own records after
+    # the fact, and no way to notice a resolve_return retry that had
+    # slipped past the row lock (a commit failure after a real refund
+    # already went out) and sent a second one. Set only on the
+    # GATEWAY_REFUND path — a pure store-credit resolution has no
+    # gateway event to record.
+    gateway_refund_id: Mapped[str | None] = mapped_column(String(100), nullable=True)

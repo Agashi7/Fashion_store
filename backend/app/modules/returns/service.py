@@ -24,12 +24,15 @@ from sqlalchemy.orm import Session
 from app.core.time import utcnow
 from app.modules.customers.models import Customer
 from app.modules.orders.models import Order, OrderItem, OrderStatus
+from app.modules.orders.service import transition_order_status
 from app.modules.payments.gateway import PaymentGateway
 from app.modules.payments.models import Payment, PaymentStatus, PaymentType
+from app.modules.products.models import ProductVariant
 from app.modules.returns.models import RefundType, Return, ReturnReason, ReturnStatus
 from app.modules.settings.service import get_or_create_settings
 from app.modules.wallet.models import WalletTransactionType
 from app.modules.wallet.service import post_wallet_entry
+from app.modules.wishlist.service import notify_restock_alerts
 from app.tasks.notification_tasks import send_email_template, send_whatsapp_template
 
 # Every status a return can be in before it's "done" one way or another —
@@ -158,6 +161,50 @@ def list_returns_admin(db: Session, *, status_filter: ReturnStatus | None = None
     return list(db.execute(stmt).scalars().all())
 
 
+def line_refund_amount(order: Order, item: OrderItem) -> Decimal:
+    """What this specific line is actually owed back: pre-discount list
+    price, minus this line's own snapshotted share of the order's coupon
+    discount (OrderItem.discount_amount — see its own comment), plus this
+    line's proportional share of the order's GST. A pentest pass found
+    the discount subtraction already existed here but GST didn't — no
+    per-line tax snapshot exists (unlike the discount, which
+    apportion_discount_by_scope already writes per line at placement), so
+    it's apportioned the same way: by this line's own share of the
+    order's taxable subtotal (`order.subtotal - order.discount`, the same
+    base orders/service.py::place_order computed the order's own tax
+    against). A shopper who paid Rs 1,050 (Rs 1,000 + 5% GST) on a return
+    got only the pre-tax Rs 1,000 back under the old code.
+
+    Floored at 0 — a pathological >100% coupon (no upper-bound validation
+    today, a separate lower-severity finding) must never refund a
+    negative amount through the gateway or wallet.
+    """
+    taxable = Decimal(str(item.price_at_purchase)) * item.quantity - Decimal(str(item.discount_amount))
+    taxable = max(taxable, Decimal("0"))
+    order_taxable = Decimal(str(order.subtotal)) - Decimal(str(order.discount))
+    order_tax = Decimal(str(order.cgst_amount)) + Decimal(str(order.sgst_amount)) + Decimal(str(order.igst_amount))
+    tax_share = (taxable / order_taxable * order_tax) if order_taxable > 0 else Decimal("0")
+    return taxable + tax_share
+
+
+def _restock_returned_item(db: Session, item: OrderItem) -> None:
+    """A pentest pass found an approved return never put the item back
+    into sellable stock — `_deduct_stock_or_raise` (orders/service.py)
+    decremented it at placement, and nothing on the return path ever
+    reversed that, permanently shrinking inventory on every genuine
+    return. Same row-locked, restock-alert-on-crossing pattern as
+    orders/service.py::_restock_cancelled_order."""
+    variant = db.execute(
+        select(ProductVariant).where(ProductVariant.id == item.variant_id).with_for_update()
+    ).scalar_one_or_none()
+    if variant is None:
+        return
+    stock_before = variant.stock_qty
+    variant.stock_qty += item.quantity
+    if stock_before == 0 and variant.stock_qty > 0:
+        notify_restock_alerts(db, variant)
+
+
 def resolve_return(
     db: Session,
     return_id: str,
@@ -168,12 +215,24 @@ def resolve_return(
     gateway: PaymentGateway,
     staff_id: str,
 ) -> tuple[Return, Decimal | None]:
-    """Does not commit — the caller (returns/router.py) commits this
-    alongside its own audit_log row (RBAC-3 pattern: mutation and audit
-    commit or roll back together). The gateway refund call itself, like
-    payments/service.py's order creation, happens before that commit; a
-    network failure there raises and rolls back the status/refund_type
-    changes made here too.
+    """Does not commit for a rejection or a pure store-credit approval —
+    the caller (returns/router.py) commits those alongside its own
+    audit_log row (RBAC-3 pattern: mutation and audit commit or roll
+    back together).
+
+    A real gateway refund is different: once `gateway.refund_payment`
+    succeeds, real money has irreversibly left the store's account at
+    Razorpay — a pentest pass found this function's own status change
+    relied on the *caller's* later commit to become durable, so a
+    failure anywhere after the gateway call (the audit-log write, a
+    dropped connection) rolled the return back to REQUESTED with the
+    refund already sent. A retry then re-ran this function, saw
+    REQUESTED again, and sent a second real refund for the same return.
+    So the gateway-refund path below commits *itself*, immediately after
+    recording the gateway's own refund id — before doing anything else
+    (restock, the order-level RETURNED check) — so a later failure can
+    at worst leave bookkeeping to redo, never send a duplicate payout.
+    Every other path keeps the original "caller commits" contract.
 
     Returns (the updated Return row, the amount refunded/credited —
     None only for a rejection) so the router can send the
@@ -209,85 +268,114 @@ def resolve_return(
     # REV-3 default, overridable by staff (e.g. a COD order the owner
     # wants refunded by hand outside the gateway is still store_credit
     # here — v1 has no manual-cash-refund status distinct from credit).
-    effective_refund_type = refund_type or (
+    requested_channel = refund_type or (
         RefundType.GATEWAY_REFUND
         if payment and payment.payment_type == PaymentType.PREPAID_FULL
         else RefundType.STORE_CREDIT
     )
 
-    # The item's own line total, not the order total — a return is
-    # per order-item, and most orders have more than one. Refunding/
-    # crediting only the taxable line total (not a proportional share of
-    # GST) is a simplification neither source document resolves;
-    # flagging it here rather than guessing at a tax allocation rule.
-    #
-    # `price_at_purchase` is the pre-discount list price; subtracting
-    # this line's own snapshotted share of the order's coupon discount
-    # (OrderItem.discount_amount, set once at placement — see its own
-    # comment) refunds what the shopper actually paid for this line, not
-    # what it would have cost with no coupon applied. A pentest pass
-    # found the un-subtracted version let a discounted order refund more
-    # than it was ever paid for — proved live: a Rs 1696 order (Rs 2000
-    # list, a Rs 400 coupon) credited the full Rs 2000 back on return.
-    refund_amount = (
-        Decimal(str(order_item.price_at_purchase)) * order_item.quantity
-        - Decimal(str(order_item.discount_amount))
-    )
-    # Defensive floor: `apportion_discount_by_scope` never assigns a
-    # line more than its own list total under a normal (<=100%) coupon,
-    # but a percent coupon has no upper-bound validation today (a
-    # separate, lower-severity finding) — never let a pathological
-    # >100% coupon's discount exceed the line and refund a negative
-    # amount through the gateway or wallet.
-    refund_amount = max(refund_amount, Decimal("0"))
+    refund_amount = line_refund_amount(order, order_item)
 
-    # KNOWN GAP (flagged, not fixed, by F57): this line total has no
-    # awareness of order.wallet_amount_used (F57 — wallet redeemed at
-    # checkout). If part of *this order* was paid with wallet balance
-    # rather than gateway/COD cash, a gateway/COD refund here can refund
-    # more than was ever actually collected for this line, the same
-    # class of bug the coupon-discount subtraction above already closed
-    # for coupons specifically. wallet_amount_used is an order-level
-    # amount with no per-line apportionment today (unlike coupon
-    # discount, which apportion_discount_by_scope already snapshots per
-    # line) — closing this properly needs the same kind of per-line
-    # snapshot wallet redemption doesn't have yet. Deferred rather than
-    # guessed at here.
-    if effective_refund_type == RefundType.GATEWAY_REFUND:
-        # A pentest pass found this only ever accepted PaymentStatus.PAID
-        # — the *first* return on a multi-item prepaid order refunds
-        # fine and flips the payment to PARTIALLY_REFUNDED (below), but
-        # every *subsequent* item's return then hit this check and got
-        # rejected outright, pushing staff into giving store credit for
-        # money the shopper actually paid by card/UPI. A partial refund
-        # is still a captured, refundable payment.
-        if (
-            payment is None
-            or payment.status not in (PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
-            or not payment.razorpay_payment_id
-        ):
+    gateway_portion = Decimal("0")
+    gateway_refund_id: str | None = None
+    if requested_channel == RefundType.GATEWAY_REFUND:
+        gateway_captured = (
+            payment is not None
+            and bool(payment.razorpay_payment_id)
+            and payment.status in (PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
+        )
+        # F57 — wallet balance redeemed at checkout means part (or all)
+        # of this order's `total` was never gateway money to begin with.
+        # A pentest pass found a fully wallet-covered prepaid order
+        # (payment.amount == 0, never captured by the gateway at all)
+        # unconditionally hit the "no captured gateway payment" error
+        # below, forcing staff to notice and manually switch to store
+        # credit for what is actually a completely ordinary refund; and
+        # a *partly* wallet-covered order asked the gateway to refund
+        # more than it had ever actually captured, which Razorpay
+        # rejects — surfacing as a generic "gateway unreachable" 502
+        # that retrying can never fix. Both are closed the same way:
+        # cap what's asked of the gateway at what it can actually give
+        # back, and send the rest — the customer's own wallet money —
+        # back to their wallet instead, in the same resolution, rather
+        # than erroring or silently over-refunding.
+        order_wallet_covered = Decimal(str(order.wallet_amount_used)) > 0
+        if not gateway_captured and not order_wallet_covered:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "This order has no captured gateway payment to refund")
 
-        gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(refund_amount))
-
-        # Whether every item on the order has now been refunded decides
-        # Payment.status (full vs. partial) — a monetary comparison
-        # against order.total would need to allocate discount and GST
-        # per line, which neither source document specifies.
-        already_refunded_item_ids = {
-            r.order_item_id
-            for r in db.execute(
-                select(Return).where(Return.order_id == ret.order_id, Return.status == ReturnStatus.REFUNDED)
+        if gateway_captured:
+            # A pentest pass found this only ever accepted a fresh PAID
+            # payment — the *first* return on a multi-item prepaid order
+            # refunded fine, but every *subsequent* item's return then
+            # asked for the item's own full amount again with nothing
+            # tracking how much of the captured payment was already
+            # given back, silently over-refunding past what was ever
+            # paid. `gateway_refunded_so_far` re-derives that from the
+            # return rows themselves (this table carries no amount
+            # column, by design — see its own models.py docstring).
+            #
+            # KNOWN SIMPLIFICATION: this recomputes each prior item's
+            # *full* line amount, not just whatever share of it actually
+            # went through the gateway — for an order that mixes wallet
+            # coverage with more than one gateway-refunded return, this
+            # can slightly over-count what's "already gateway-refunded"
+            # and route a little more of a later item to wallet credit
+            # than strictly necessary. Never over-refunds and never
+            # shortchanges the customer (the shortfall always still goes
+            # to their wallet, just via a different channel than ideal)
+            # — a real gap only in a three-way-narrow case (F57 wallet
+            # coverage + multiple items + multiple separate resolutions),
+            # not fixed here to avoid adding a second amount column to a
+            # table deliberately kept amount-free.
+            prior_gateway_items = db.execute(
+                select(OrderItem)
+                .join(Return, Return.order_item_id == OrderItem.id)
+                .where(
+                    Return.order_id == ret.order_id,
+                    Return.status == ReturnStatus.REFUNDED,
+                    Return.refund_type == RefundType.GATEWAY_REFUND,
+                )
             ).scalars().all()
-        }
-        all_refunded = (already_refunded_item_ids | {ret.order_item_id}) >= {item.id for item in order.items}
-        payment.status = PaymentStatus.REFUNDED if all_refunded else PaymentStatus.PARTIALLY_REFUNDED
+            gateway_refunded_so_far = sum(
+                (line_refund_amount(order, item) for item in prior_gateway_items), Decimal("0")
+            )
+            gateway_available = Decimal(str(payment.amount)) - gateway_refunded_so_far
+            gateway_portion = min(refund_amount, max(gateway_available, Decimal("0")))
+
+        wallet_portion = refund_amount - gateway_portion
+        if gateway_portion > 0:
+            result = gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(gateway_portion))
+            gateway_refund_id = result.gateway_refund_id
+        if wallet_portion > 0 and order.customer_id:
+            post_wallet_entry(
+                db, customer_id=order.customer_id, entry_type=WalletTransactionType.CREDIT,
+                amount=wallet_portion, reason=f"Return credit (wallet-paid portion) — order {order.id}",
+                staff_id=staff_id, order_id=order.id,
+            )
+
+        # Whether every item ever actually refunded *through the
+        # gateway* now covers the whole order decides Payment.status —
+        # an item resolved via pure store credit never touched this
+        # captured payment at all, so it must never count toward "the
+        # gateway payment is now fully refunded" (a pentest pass found
+        # this previously counted any REFUNDED return regardless of
+        # channel, marking a payment REFUNDED while most of it was still
+        # sitting captured, un-refunded, at Razorpay).
+        effective_refund_type = RefundType.GATEWAY_REFUND if gateway_portion > 0 else RefundType.STORE_CREDIT
+        if payment is not None and payment.razorpay_payment_id:
+            already_gateway_refunded_ids = {item.id for item in prior_gateway_items} if gateway_captured else set()
+            if effective_refund_type == RefundType.GATEWAY_REFUND:
+                already_gateway_refunded_ids.add(ret.order_item_id)
+            if already_gateway_refunded_ids:
+                all_gateway_refunded = already_gateway_refunded_ids >= {item.id for item in order.items}
+                payment.status = PaymentStatus.REFUNDED if all_gateway_refunded else PaymentStatus.PARTIALLY_REFUNDED
     else:
         # STORE_CREDIT — completes the path WP12 left open: WP13 adds the
         # wallet_ledger table and the crediting step itself
         # (wallet/service.py::post_wallet_entry, the same function the
         # admin manual-adjust endpoint uses, so the denormalised
         # customers.wallet_balance can't drift between the two paths).
+        effective_refund_type = RefundType.STORE_CREDIT
         if order.customer_id:
             post_wallet_entry(
                 db, customer_id=order.customer_id, entry_type=WalletTransactionType.CREDIT,
@@ -299,7 +387,31 @@ def resolve_return(
     ret.refund_type = effective_refund_type
     ret.resolution_note = note
     ret.resolved_at = utcnow()
+    ret.gateway_refund_id = gateway_refund_id
     db.flush()
+
+    if gateway_portion > 0:
+        # See this function's own docstring: durable now, before doing
+        # anything else, so a later failure can never turn into a
+        # second real payout on retry.
+        db.commit()
+
+    _restock_returned_item(db, order_item)
+
+    # A pentest pass found a fully-returned order stayed DELIVERED
+    # forever — nothing ever moved it to the terminal RETURNED status
+    # the state machine already defines. Only flips once *every* item on
+    # the order has itself been refunded; a partially-returned order
+    # (some items kept) correctly stays DELIVERED.
+    all_items_refunded = {
+        r.order_item_id
+        for r in db.execute(
+            select(Return).where(Return.order_id == order.id, Return.status == ReturnStatus.REFUNDED)
+        ).scalars().all()
+    } >= {item.id for item in order.items}
+    if all_items_refunded and order.status == OrderStatus.DELIVERED:
+        transition_order_status(db, order, OrderStatus.RETURNED, staff_id=staff_id, note="All items returned")
+
     return ret, refund_amount
 
 
