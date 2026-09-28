@@ -11,11 +11,12 @@ otherwise remove by accident, leaving the store non-compliant with
 nothing but a 404. Staff can always overwrite a page's content; there's
 no legitimate reason to delete one of the six policy slugs outright.
 """
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_any_staff
 from app.core.i18n import Language
+from app.core.rate_limit import client_ip
 from app.modules.audit.service import record_audit
 from app.modules.cms import service
 from app.modules.cms.schemas import (
@@ -68,10 +69,20 @@ def admin_update_banner(
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
 ) -> BannerOut:
+    before_row = service.get_banner_or_404(db, banner_id)
+    before_snapshot = {
+        "title": before_row.title,
+        "image_url": before_row.image_url,
+        "link_url": before_row.link_url,
+        "start_date": before_row.start_date.isoformat(),
+        "end_date": before_row.end_date.isoformat(),
+        "sort_order": before_row.sort_order,
+        "is_active": before_row.is_active,
+    }
     banner = service.update_banner(db, banner_id, payload)
     record_audit(
         db, staff=acting_staff, action="banner.update", entity_type="banner", entity_id=banner.id,
-        after=payload.model_dump(exclude_unset=True, mode="json"),
+        before=before_snapshot, after=payload.model_dump(exclude_unset=True, mode="json"),
     )
     db.commit()
     return banner
@@ -115,10 +126,23 @@ def admin_update_page(
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
 ) -> CmsPageAdminOut:
+    # A pentest pass found policy-page edits kept no record of the prior
+    # text — a staff member could quietly rewrite Terms or the Return
+    # Policy with nothing showing what it said before. The audit trail
+    # already has before/after columns for exactly this (see
+    # products.router.py's own update_product for the same shape); this
+    # page's update just never populated `before` until now.
+    before_row = service.get_page_or_404(db, slug)
+    before_snapshot = {
+        "title_en": before_row.title_en,
+        "title_ta": before_row.title_ta,
+        "content_en": before_row.content_en,
+        "content_ta": before_row.content_ta,
+    }
     page = service.update_page(db, slug, payload)
     record_audit(
         db, staff=acting_staff, action="cms_page.update", entity_type="cms_page", entity_id=page.id,
-        after=payload.model_dump(exclude_unset=True),
+        before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
     return page
@@ -133,13 +157,22 @@ def get_page(slug: str, db: Session = Depends(get_db), lang: Language = Query(de
 
 
 @router.post("/contact", response_model=ContactMessageOut, status_code=status.HTTP_201_CREATED)
-def submit_contact_message(payload: ContactMessageIn, db: Session = Depends(get_db)) -> ContactMessageOut:
-    return service.submit_contact_message(db, payload)
+def submit_contact_message(payload: ContactMessageIn, request: Request, db: Session = Depends(get_db)) -> ContactMessageOut:
+    return service.submit_contact_message(db, payload, client_ip=client_ip(request))
 
 
 @router.get("/contact/admin", response_model=list[ContactMessageOut], dependencies=[Depends(require_any_staff)])
-def admin_list_contact_messages(db: Session = Depends(get_db)) -> list[ContactMessageOut]:
-    return service.list_contact_messages_admin(db)
+def admin_list_contact_messages(
+    db: Session = Depends(get_db),
+    limit: int = Query(default=100, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[ContactMessageOut]:
+    return service.list_contact_messages_admin(db, limit=limit, offset=offset)
+
+
+@router.get("/contact/admin/unread-count", dependencies=[Depends(require_any_staff)])
+def admin_contact_unread_count(db: Session = Depends(get_db)) -> dict:
+    return {"unread_count": service.count_unread_contact_messages(db)}
 
 
 @router.patch("/contact/admin/{message_id}", response_model=ContactMessageOut)

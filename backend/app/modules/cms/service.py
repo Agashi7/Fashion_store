@@ -4,12 +4,12 @@ plus the Contact Us submission form (F19).
 Ref: Master Plan WP17.
 """
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.i18n import Language
-from app.core.redis import get_redis
-from app.core.time import utcnow
+from app.core.rate_limit import bump_and_check
+from app.core.time import to_naive_utc, utcnow
 from app.modules.cms.models import Banner, CmsPage, ContactMessage
 from app.modules.cms.schemas import (
     BannerCreateIn,
@@ -47,11 +47,21 @@ def get_banner_or_404(db: Session, banner_id: str) -> Banner:
 
 
 def create_banner(db: Session, payload: BannerCreateIn) -> Banner:
-    if payload.end_date < payload.start_date:
+    # Pydantic parses an ISO string ending in "Z" (what the admin editor
+    # always sends) into a tz-aware datetime; the DB column is naive UTC.
+    # Normalizing both sides here before comparing/storing closes a
+    # pentest-found crash and a ~5.5h IST display drift — see
+    # to_naive_utc's own docstring.
+    start_date = to_naive_utc(payload.start_date)
+    end_date = to_naive_utc(payload.end_date)
+    if end_date < start_date:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "end_date cannot be before start_date")
-    banner = Banner(**payload.model_dump())
+    data = payload.model_dump()
+    data["start_date"] = start_date
+    data["end_date"] = end_date
+    banner = Banner(**data)
     db.add(banner)
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(banner)
     return banner
 
@@ -59,13 +69,17 @@ def create_banner(db: Session, payload: BannerCreateIn) -> Banner:
 def update_banner(db: Session, banner_id: str, payload: BannerUpdateIn) -> Banner:
     banner = get_banner_or_404(db, banner_id)
     data = payload.model_dump(exclude_unset=True)
+    if "start_date" in data:
+        data["start_date"] = to_naive_utc(data["start_date"])
+    if "end_date" in data:
+        data["end_date"] = to_naive_utc(data["end_date"])
     start_date = data.get("start_date", banner.start_date)
     end_date = data.get("end_date", banner.end_date)
     if end_date < start_date:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "end_date cannot be before start_date")
     for field, value in data.items():
         setattr(banner, field, value)
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(banner)
     return banner
 
@@ -73,7 +87,7 @@ def update_banner(db: Session, banner_id: str, payload: BannerUpdateIn) -> Banne
 def delete_banner(db: Session, banner_id: str) -> None:
     banner = get_banner_or_404(db, banner_id)
     db.delete(banner)
-    db.commit()
+    db.flush()  # RBAC-3
 
 
 # --- Static policy pages (Module 7.2) ---------------------------------------
@@ -110,7 +124,7 @@ def create_page(db: Session, payload: CmsPageCreateIn) -> CmsPage:
         raise HTTPException(status.HTTP_409_CONFLICT, "A page with this slug already exists")
     page = CmsPage(**payload.model_dump())
     db.add(page)
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(page)
     return page
 
@@ -119,7 +133,7 @@ def update_page(db: Session, slug: str, payload: CmsPageUpdateIn) -> CmsPage:
     page = get_page_or_404(db, slug)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(page, field, value)
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(page)
     return page
 
@@ -128,26 +142,33 @@ def update_page(db: Session, slug: str, payload: CmsPageUpdateIn) -> CmsPage:
 
 _CONTACT_RATE_PREFIX = "contact_rate:"
 _CONTACT_MAX_PER_EMAIL_PER_WINDOW = 5
+# A pentest pass found the per-email limit above was the *only* guard on
+# this public, unauthenticated form — `email` is entirely caller-
+# supplied, so rotating it on every submission (free for a scripted
+# attacker; the real form never does this) bypassed it completely. This
+# second, coarser limit keyed on the request's own IP catches that —
+# same pairing analytics/service.py already uses for its own visitor_id.
+_CONTACT_IP_RATE_PREFIX = "contact_rate_ip:"
+_CONTACT_MAX_PER_IP_PER_WINDOW = 20
 _CONTACT_RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
 
 
-def _check_and_bump_contact_rate_limit(email: str) -> None:
-    """Same shape as OTP's own per-phone rate limit (customers/service.py)
-    — a public, unauthenticated write endpoint needs *some* abuse guard,
-    and this app already has the Redis primitive for exactly this."""
-    r = get_redis()
-    key = f"{_CONTACT_RATE_PREFIX}{email.lower()}"
-    count = r.incr(key)
-    if count == 1:
-        r.expire(key, _CONTACT_RATE_LIMIT_WINDOW_SECONDS)
+def _check_and_bump_contact_rate_limit(email: str, ip: str | None) -> None:
+    count = bump_and_check(_CONTACT_RATE_PREFIX, email.lower(), window_seconds=_CONTACT_RATE_LIMIT_WINDOW_SECONDS)
     if count > _CONTACT_MAX_PER_EMAIL_PER_WINDOW:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many messages sent. Please try again later."
         )
+    if ip:
+        ip_count = bump_and_check(_CONTACT_IP_RATE_PREFIX, ip, window_seconds=_CONTACT_RATE_LIMIT_WINDOW_SECONDS)
+        if ip_count > _CONTACT_MAX_PER_IP_PER_WINDOW:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "Too many messages sent from this network. Please try again later."
+            )
 
 
-def submit_contact_message(db: Session, payload: ContactMessageIn) -> ContactMessage:
-    _check_and_bump_contact_rate_limit(payload.email)
+def submit_contact_message(db: Session, payload: ContactMessageIn, client_ip: str | None = None) -> ContactMessage:
+    _check_and_bump_contact_rate_limit(payload.email, client_ip)
     contact_message = ContactMessage(**payload.model_dump())
     db.add(contact_message)
     db.commit()
@@ -155,9 +176,18 @@ def submit_contact_message(db: Session, payload: ContactMessageIn) -> ContactMes
     return contact_message
 
 
-def list_contact_messages_admin(db: Session) -> list[ContactMessage]:
-    stmt = select(ContactMessage).order_by(ContactMessage.created_at.desc())
+def list_contact_messages_admin(db: Session, *, limit: int = 100, offset: int = 0) -> list[ContactMessage]:
+    stmt = select(ContactMessage).order_by(ContactMessage.created_at.desc()).offset(offset).limit(limit)
     return list(db.execute(stmt).scalars().all())
+
+
+def count_unread_contact_messages(db: Session) -> int:
+    """A real COUNT, not "fetch everything and filter" — the admin
+    NotificationBell needs the true unread count even once the list
+    endpoint above is capped, especially since finding #11's whole point
+    was that this table can no longer be assumed small."""
+    stmt = select(func.count()).select_from(ContactMessage).where(ContactMessage.is_read.is_(False))
+    return db.scalar(stmt) or 0
 
 
 def get_contact_message_or_404(db: Session, message_id: str) -> ContactMessage:
@@ -170,7 +200,7 @@ def get_contact_message_or_404(db: Session, message_id: str) -> ContactMessage:
 def set_contact_message_read(db: Session, message_id: str, is_read: bool) -> ContactMessage:
     contact_message = get_contact_message_or_404(db, message_id)
     contact_message.is_read = is_read
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(contact_message)
     return contact_message
 
@@ -178,4 +208,4 @@ def set_contact_message_read(db: Session, message_id: str, is_read: bool) -> Con
 def delete_contact_message(db: Session, message_id: str) -> None:
     contact_message = get_contact_message_or_404(db, message_id)
     db.delete(contact_message)
-    db.commit()
+    db.flush()  # RBAC-3

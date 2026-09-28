@@ -6114,17 +6114,78 @@
                 ],
                 "summary": "Admin List Contact Messages",
                 "operationId": "admin_list_contact_messages_api_v1_contact_admin_get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 500,
+                            "default": 100,
+                            "title": "Limit"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 0,
+                            "title": "Offset"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "Successful Response",
                         "content": {
                             "application/json": {
                                 "schema": {
+                                    "type": "array",
                                     "items": {
                                         "$ref": "#/components/schemas/ContactMessageOut"
                                     },
-                                    "type": "array",
                                     "title": "Response Admin List Contact Messages Api V1 Contact Admin Get"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/contact/admin/unread-count": {
+            "get": {
+                "tags": [
+                    "cms"
+                ],
+                "summary": "Admin Contact Unread Count",
+                "operationId": "admin_contact_unread_count_api_v1_contact_admin_unread_count_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "title": "Response Admin Contact Unread Count Api V1 Contact Admin Unread Count Get"
                                 }
                             }
                         }
@@ -7315,12 +7376,15 @@
                 "properties": {
                     "image_url": {
                         "type": "string",
+                        "maxLength": 500,
+                        "minLength": 1,
                         "title": "Image Url"
                     },
                     "link_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -7330,6 +7394,8 @@
                     },
                     "title": {
                         "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1,
                         "title": "Title"
                     },
                     "start_date": {
@@ -7424,7 +7490,9 @@
                     "image_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500,
+                                "minLength": 1
                             },
                             {
                                 "type": "null"
@@ -7435,7 +7503,8 @@
                     "link_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -7446,7 +7515,9 @@
                     "title": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200,
+                                "minLength": 1
                             },
                             {
                                 "type": "null"
@@ -8682,17 +8753,21 @@
                 "properties": {
                     "slug": {
                         "type": "string",
+                        "maxLength": 100,
                         "minLength": 1,
                         "title": "Slug"
                     },
                     "title_en": {
                         "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1,
                         "title": "Title En"
                     },
                     "title_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -8702,6 +8777,7 @@
                     },
                     "content_en": {
                         "type": "string",
+                        "minLength": 1,
                         "title": "Content En"
                     },
                     "content_ta": {
@@ -8759,7 +8835,9 @@
                     "title_en": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200,
+                                "minLength": 1
                             },
                             {
                                 "type": "null"
@@ -8770,7 +8848,8 @@
                     "title_ta": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200
                             },
                             {
                                 "type": "null"
@@ -8781,7 +8860,8 @@
                     "content_en": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                             },
                             {
                                 "type": "null"

@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.redis import get_redis
+from app.core.rate_limit import bump_and_check
 from app.core.stats import percent_change
 from app.core.time import ist_last_n_days_utc_bounds
 from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
@@ -38,20 +38,6 @@ _NON_CANCELLED = Order.status != OrderStatus.CANCELLED
 _NOT_YET_OR_NEVER_CONVERTED = (OrderStatus.PLACED, OrderStatus.CANCELLED)
 
 
-def _bump_and_check(prefix: str, key: str, *, limit: int) -> int:
-    """Returns the post-increment count for `prefix + key` within the
-    current window. Uses `SET ... NX EX` to create the counter *with*
-    its expiry in one atomic step before the first `INCR` — plain
-    `INCR` then `EXPIRE` (this function's own previous shape, and the
-    same shape the OTP/contact-form/staff-login limiters still use) left
-    a window where a crash between the two calls left the counter
-    permanently without a TTL, locking that key out forever."""
-    r = get_redis()
-    redis_key = f"{prefix}{key}"
-    r.set(redis_key, 0, nx=True, ex=_RATE_LIMIT_WINDOW_SECONDS)
-    return r.incr(redis_key)
-
-
 def _check_and_bump_rate_limit(*, visitor_id: str, client_ip: str | None) -> None:
     """The frontend already pings at most once per browser session (see
     lib/analytics/track.ts) — this is just a defense-in-depth abuse guard
@@ -60,11 +46,11 @@ def _check_and_bump_rate_limit(*, visitor_id: str, client_ip: str | None) -> Non
     still be called directly (unit tests, or any future internal caller)
     without needing a real HTTP request behind it — the per-visitor
     check alone still applies either way."""
-    count = _bump_and_check(_RATE_PREFIX, visitor_id, limit=_MAX_EVENTS_PER_VISITOR_PER_WINDOW)
+    count = bump_and_check(_RATE_PREFIX, visitor_id, window_seconds=_RATE_LIMIT_WINDOW_SECONDS)
     if count > _MAX_EVENTS_PER_VISITOR_PER_WINDOW:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many events from this visitor.")
     if client_ip:
-        ip_count = _bump_and_check(_IP_RATE_PREFIX, client_ip, limit=_MAX_EVENTS_PER_IP_PER_WINDOW)
+        ip_count = bump_and_check(_IP_RATE_PREFIX, client_ip, window_seconds=_RATE_LIMIT_WINDOW_SECONDS)
         if ip_count > _MAX_EVENTS_PER_IP_PER_WINDOW:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many events from this network.")
 

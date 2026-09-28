@@ -4773,6 +4773,124 @@ version above:
   the test suite's `FakePaymentGateway`, already individually
   revert-confirmed above.
 
+## Architecture notes (Phase F66 — CMS module pentest: eleven findings fixed)
+
+- **Eleven findings from an adversarial pentest pass, fixed on
+  request** — the Content & Marketing module (WP17): banners, static
+  policy pages, and the Contact Us submission form.
+- **Medium — one page edit could overwrite a different, unrelated
+  page.** Slugs had no character rules at all, so `terms?draft` or
+  `terms#draft` saved fine, and the admin editor's own PATCH URL builder
+  (`lib/api/admin-cms.ts`) put the slug into the URL unencoded — saving
+  `terms?draft` actually hit the real `terms` page (a live legal policy
+  page). A slug of literally `admin` also saved fine but was then
+  permanently unreachable at its own public URL, since FastAPI matches
+  the staff-only `GET /pages/admin` route first; `Terms` and `terms`
+  saved as two separate pages. Fixed with a slug format validator
+  (lowercase kebab-case only, via a regex) plus a reserved-slug check
+  for `admin`, and `encodeURIComponent` on the admin editor's PATCH URL
+  as defense-in-depth for any slug already in the database.
+- **Medium — a page or banner change stayed saved even when its audit
+  record failed to write.** `create_page`/`update_page`/`create_banner`/
+  `update_banner`/`set_contact_message_read` all called `db.commit()`
+  themselves, inside the service layer, before the router got a chance
+  to add the audit row — the exact same RBAC-3 gap already found and
+  fixed in the settings module (F61). A failed audit write still
+  returned a 500, but the content change was already durably saved with
+  no record of who made it. Fixed: every one of these now only
+  `db.flush()`es, leaving the commit to the router's existing
+  `record_audit(...)` + `db.commit()` pairing, same as every other
+  RBAC-3-compliant module.
+- **Medium — a policy page edit kept no record of what it replaced.**
+  `cms_page.update`'s own audit row only ever recorded `after`, never
+  `before` — a staff member could quietly rewrite Terms or the Return
+  Policy with nothing showing what it said beforehand, even though
+  customers had agreed to that earlier text. The audit trail already
+  has `before`/`after` columns for exactly this (same shape as
+  `product.update`/`staff.update`); the page and banner update routes
+  now populate `before` from a snapshot taken right before the write.
+- **Medium — Tamil pages could never actually be shown.** The backend
+  has supported `GET /pages/{slug}?lang=ta` since F19, but the
+  storefront's own page viewer (`(shop)/pages/[slug]/page.tsx`) called
+  `getPublicPage(slug)` with no second argument at all — Tamil content
+  saved in the admin editor was unreachable regardless of the query
+  param. Fixed with the same `searchParams`/`resolveLang` plumbing the
+  PDP (`products/[slug]/page.tsx`) already has.
+- **Medium — a banner's link/image could point anywhere, including
+  `javascript:`.** Neither `link_url` nor the required `image_url` had
+  any scheme restriction — a malicious or compromised staff account
+  could point the storefront's own homepage hero or Contact-page banner
+  at an external phishing site, or load `image_url` from an attacker's
+  own server to log every visitor who saw it; a `javascript:` URL was
+  only ever stopped by React 19's own href sanitizer, not by anything
+  the API checked. Fixed with a scheme validator requiring `http://` or
+  `https://` on both fields.
+- **Medium — editing one banner date could 500.** Pydantic parses an
+  ISO string ending in `"Z"` (what the admin editor always sends) into
+  a tz-aware datetime, while the DB column is naive UTC — a partial
+  update comparing the two raised an unhandled "can't compare
+  offset-naive and offset-aware datetimes" 500, and the same mismatch
+  meant stored times could drift by IST's 5.5-hour offset depending on
+  which side got compared. Fixed with a new `to_naive_utc()` helper
+  (`app/core/time.py`) applied to both dates in both `create_banner` and
+  `update_banner` before comparing or storing.
+- **Medium — the contact form's spam limit was trivially bypassed.**
+  The 5-per-hour limit was keyed only on the caller-supplied `email`
+  field, with no IP-based backstop — rotating the email on every
+  submission let an attacker flood the staff inbox without limit. It
+  also used the same plain `INCR`-then-`EXPIRE` pattern already found
+  and fixed in analytics (F62), which can leave a counter stuck without
+  a TTL if a crash lands between the two calls. Fixed by extracting
+  analytics's own atomic `SET NX EX` + `INCR` helper and IP-extraction
+  helper into a new shared `app/core/rate_limit.py` (analytics now
+  imports it too, removing its private duplicate) and adding a second,
+  coarser per-IP cap to the contact form, mirroring the exact pairing
+  analytics already uses for its own visitor_id/IP limits.
+- **Low — explicit `null` on a required field crashed with a 500
+  instead of a clean 422.** `title_en`/`content_en` on a page update,
+  or `title`/`image_url`/`sort_order`/`is_active` on a banner update,
+  are all `Optional` in the update schema (to support partial updates)
+  but back `NOT NULL` database columns — sending an explicit JSON
+  `null` (distinct from omitting the key) passed Pydantic validation
+  and then hit a raw database constraint error. Fixed with field
+  validators that reject an explicit `null` for these specific fields
+  while still allowing the key to be omitted entirely; the genuinely
+  nullable fields (`title_ta`/`content_ta`/`link_url`) are unaffected.
+- **Low — no length limits on several fields.** Page slug/title and
+  banner title/image_url/link_url had no `max_length` in the Pydantic
+  schema despite the database columns being bounded — a value longer
+  than the column allowed was a raw database error (500) instead of a
+  validation error. Fixed with `max_length` matching each column.
+- **Low — the contact inbox had no pagination or cap.** `GET
+  /contact/admin` returned every message ever submitted with no limit —
+  combined with the rate-limit bypass above, an attacker could grow
+  this list without bound, degrading the admin page that loads it (and
+  the `NotificationBell`, which fetched the same unbounded list just to
+  count unread ones). Fixed with `limit`/`offset` query params (capped
+  at 500) on the list endpoint, a real `COUNT`-based
+  `GET /contact/admin/unread-count` endpoint for the bell, and the
+  admin messages page switched from "fetch everything" to real
+  previous/next paging over the same limit/offset.
+- **42 new backend regression tests** across `test_cms.py` and
+  `test_cms_router.py` (HTTP-level tests for the ones that specifically
+  needed a real commit boundary — the audit-ordering fix, the before/
+  after audit snapshot, and the tz-aware date crash reproduced exactly
+  as the admin editor's own request shape sends it); every fix was
+  individually reverted and confirmed to reproduce its exact reported
+  symptom (including the literal `TypeError: can't compare offset-naive
+  and offset-aware datetimes` for the date crash, and a real, unaudited
+  201/200 for the audit-ordering gap) before being restored. 655
+  backend tests all pass. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass — the `(shop)/pages/[slug]` route is now
+  correctly dynamic (matching `products/[slug]`'s own shape) since it
+  reads `searchParams`. No schema changes, no migration. Verified live
+  end-to-end against the real running API and database: every
+  malformed/reserved slug rejected with a real 422, a real before/after
+  snapshot in `audit_log`, a real `javascript:` image_url rejected, a
+  real partial tz-aware banner-date update returning 200 instead of
+  500, real explicit-`null` rejections, and the real unread-count
+  endpoint — all self-created rows cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6440,3 +6558,36 @@ version above:
       gateway-touching paths rely on the test suite's
       `FakePaymentGateway` instead, since no real Razorpay credentials
       exist in this environment.
+- [x] **F66 — CMS module pentest: eleven findings fixed**: banners,
+      policy pages, and the Contact Us form (WP17). Medium: a page edit
+      could overwrite a different page — an unencoded slug like
+      `terms?draft` hit the real `terms` page, and a slug of literally
+      `admin` was permanently unreachable at its own public URL (fixed
+      with a kebab-case slug format validator, a reserved-slug check,
+      and URL-encoding the admin editor's own PATCH request); page/
+      banner/contact-message edits stayed saved even when their audit
+      record failed to write, the same RBAC-3 gap already fixed for
+      settings in F61 (fixed: service functions now flush, the router
+      commits both together); policy-page edits kept no record of what
+      they replaced (the audit row's existing `before` column is now
+      populated); Tamil pages could never be shown — the storefront
+      viewer never read `?lang=ta` at all (fixed with the same
+      `searchParams` plumbing the PDP already has); a banner's link/
+      image could point at a `javascript:` URL or any external host
+      (now requires `http`/`https`); one banner date could 500 on
+      partial edits from a real tz-aware/naive datetime mismatch (new
+      `to_naive_utc()` helper); the contact form's 5/hour spam limit was
+      keyed only on the caller-supplied email, trivially bypassed by
+      rotating it (added a second per-IP cap, sharing a new
+      `app/core/rate_limit.py` with analytics's own already-fixed
+      atomic counter). Low: explicit JSON `null` on a required update
+      field 500'd instead of a clean 422; no length limits on several
+      text fields; the contact inbox had no cap at all (added limit/
+      offset paging and a real `COUNT`-based unread-count endpoint for
+      the notification bell). 42 new regression tests, every fix
+      individually reverted and confirmed to reproduce its exact
+      symptom before being restored. 655 backend tests all pass.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+      No schema changes, no migration. Verified live end-to-end against
+      the real running API and database — all self-created rows
+      cleaned up, zero left behind.

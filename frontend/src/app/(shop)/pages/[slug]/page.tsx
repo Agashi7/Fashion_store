@@ -1,13 +1,34 @@
 import { notFound } from "next/navigation";
 import { getPublicPage } from "@/lib/api/cms";
 
+interface CmsPageSearchParams {
+  lang?: string;
+}
+
+function resolveLang(value: string | undefined): "en" | "ta" {
+  return value === "ta" ? "ta" : "en";
+}
+
 // Public viewer for the CMS policy pages F9's admin already writes
 // (About Us, Shipping, Returns, Privacy, Terms). Until F13 the backend's
 // `GET /pages/{slug}` had no frontend at all, so every policy link in the
 // footer would have been a dead end — this is what makes them real.
-export default async function CmsPageView({ params }: { params: Promise<{ slug: string }> }) {
+export default async function CmsPageView({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<CmsPageSearchParams>;
+}) {
   const { slug } = await params;
-  const page = await getPublicPage(slug);
+  // A pentest pass found this view never read `lang` at all — the
+  // backend has supported `?lang=ta` since F19, but this component
+  // called getPublicPage() with no second argument, so it defaulted to
+  // "en" unconditionally and Tamil content saved in the admin editor
+  // could never actually be shown here (same `lang` plumbing the PDP
+  // already has — see products/[slug]/page.tsx's own resolveLang).
+  const lang = resolveLang((await searchParams).lang);
+  const page = await getPublicPage(slug, lang);
   if (!page) notFound();
 
   return (

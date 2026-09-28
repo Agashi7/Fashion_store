@@ -2,19 +2,26 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { listContactMessagesAdmin } from "@/lib/api/admin-cms";
+import { getContactUnreadCount } from "@/lib/api/admin-cms";
 
 /** A real count — unread Contact Us submissions (F19) — not a
  * decorative bell with an arbitrary badge number. Any staff member can
  * already read `/contact/admin` (`require_any_staff`, same "content
  * upkeep" level as the messages screen itself), so this works for the
- * whole admin, not just the owner. */
+ * whole admin, not just the owner.
+ *
+ * Uses the dedicated unread-count endpoint (a real COUNT query) rather
+ * than fetching the message list and filtering client-side — the list
+ * endpoint is now capped (a pentest pass found it had no limit at all,
+ * letting an unbounded inbox flood degrade this admin), so counting from
+ * a page of it would silently undercount once the inbox grows past one
+ * page. */
 export function NotificationBell() {
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
 
   useEffect(() => {
-    listContactMessagesAdmin()
-      .then((messages) => setUnreadCount(messages.filter((m) => !m.is_read).length))
+    getContactUnreadCount()
+      .then(setUnreadCount)
       .catch(() => setUnreadCount(null)); // silent — a notification badge is never worth an error banner
   }, []);
 

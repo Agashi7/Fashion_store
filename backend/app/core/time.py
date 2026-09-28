@@ -63,6 +63,21 @@ def ist_date_to_utc_bounds(d: date) -> tuple[datetime, datetime]:
     return start_utc, end_utc
 
 
+def to_naive_utc(dt: datetime) -> datetime:
+    """Normalizes a datetime to naive UTC, the convention every value in
+    this module follows. A pentest pass found cms/service.py comparing a
+    tz-aware banner date (parsed by Pydantic from a client's ISO string
+    ending in "Z") against a tz-naive one already loaded from the DB
+    raised an unhandled "can't compare offset-naive and offset-aware
+    datetimes" 500 on any partial banner update — pass both sides through
+    this first. A naive input is assumed already UTC (this app's
+    universal convention) and returned unchanged.
+    """
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(UTC).replace(tzinfo=None)
+
+
 def ist_last_n_days_utc_bounds(n: int) -> list[tuple[date, datetime, datetime]]:
     """F20 — the admin customer-overview daily series needs the same
     IST-calendar-day boundaries `ist_today_utc_bounds` uses for "today",

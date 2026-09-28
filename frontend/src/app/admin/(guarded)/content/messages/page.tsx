@@ -2,30 +2,59 @@
 
 import { useEffect, useState } from "react";
 import { ContentSubNav } from "@/components/admin/ContentSubNav";
-import { deleteContactMessage, listContactMessagesAdmin, setContactMessageRead } from "@/lib/api/admin-cms";
+import { deleteContactMessage, getContactUnreadCount, listContactMessagesAdmin, setContactMessageRead } from "@/lib/api/admin-cms";
 import type { ContactMessage } from "@/lib/api/admin-cms";
 import { errorMessage } from "@/lib/api/error-message";
 
+const PAGE_SIZE = 50;
+
+// A pentest pass found this page fetching every contact message ever
+// submitted with no limit at all — combined with the rate-limit bypass
+// fixed alongside it (an attacker could flood this inbox by rotating the
+// sender email on each submission), that made this page's own load
+// unbounded too. Real offset paging here instead of a client-side slice
+// of "everything" — there's no cheap total count to drive the shared
+// Pagination component's page-number row, so this is a plain
+// previous/next control over the same limit/offset the backend now
+// enforces.
 export default function ContactMessagesPage() {
   const [messages, setMessages] = useState<ContactMessage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
-  async function load() {
-    setMessages(await listContactMessagesAdmin());
+  async function load(targetPage: number) {
+    const [rows, unread] = await Promise.all([
+      listContactMessagesAdmin(PAGE_SIZE, targetPage * PAGE_SIZE),
+      getContactUnreadCount(),
+    ]);
+    setMessages(rows);
+    setHasMore(rows.length === PAGE_SIZE);
+    setUnreadCount(unread);
   }
 
+  // Direct .then()/.catch() chain, not a call to `load()` — eslint's
+  // react-hooks/set-state-in-effect flags calling any function that
+  // (even indirectly) sets state from inside an effect body, regardless
+  // of it being async; see the Logistics/Returns pages for the same
+  // pattern. `load()` stays for reuse from the row actions below.
   useEffect(() => {
-    listContactMessagesAdmin()
-      .then(setMessages)
+    Promise.all([listContactMessagesAdmin(PAGE_SIZE, page * PAGE_SIZE), getContactUnreadCount()])
+      .then(([rows, unread]) => {
+        setMessages(rows);
+        setHasMore(rows.length === PAGE_SIZE);
+        setUnreadCount(unread);
+      })
       .catch((err) => setError(errorMessage(err)));
-  }, []);
+  }, [page]);
 
   async function handleToggleRead(message: ContactMessage) {
     setBusyId(message.id);
     try {
       await setContactMessageRead(message.id, !message.is_read);
-      await load();
+      await load(page);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -37,15 +66,13 @@ export default function ContactMessagesPage() {
     setBusyId(message.id);
     try {
       await deleteContactMessage(message.id);
-      await load();
+      await load(page);
     } catch (err) {
       setError(errorMessage(err, "Could not delete this message."));
     } finally {
       setBusyId(null);
     }
   }
-
-  const unreadCount = messages?.filter((m) => !m.is_read).length ?? 0;
 
   return (
     // No page-level <h1> — the admin topbar already shows "Content" for
@@ -101,6 +128,28 @@ export default function ContactMessagesPage() {
           </li>
         ))}
       </ul>
+
+      {messages && (messages.length > 0 || page > 0) && (
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={page === 0}
+            className="rounded-md border border-line px-3 py-1.5 text-xs text-ink disabled:opacity-40"
+          >
+            ← Previous
+          </button>
+          <span className="text-xs text-ink-soft">Page {page + 1}</span>
+          <button
+            type="button"
+            onClick={() => setPage((p) => p + 1)}
+            disabled={!hasMore}
+            className="rounded-md border border-line px-3 py-1.5 text-xs text-ink disabled:opacity-40"
+          >
+            Next →
+          </button>
+        </div>
+      )}
     </div>
   );
 }
