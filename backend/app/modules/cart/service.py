@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.modules.cart.models import Cart, CartItem
 from app.modules.cart.schemas import CartItemOut, CartOut
@@ -21,6 +22,8 @@ from app.modules.customers.models import Customer
 from app.modules.customers.service import normalize_phone
 from app.modules.products.models import Product, ProductVariant
 from app.tasks.notification_tasks import send_whatsapp_template
+
+logger = get_logger(__name__)
 
 
 def _new_guest_token() -> str:
@@ -347,6 +350,21 @@ def send_abandoned_cart_reminders(db: Session) -> int:
 
     Returns the number of reminders sent (used by the calling task's log
     line, and by tests).
+
+    A pentest pass found this committed only once, at the very end of the
+    scan: a broker failure partway through the loop (or any other
+    exception on a later cart) raised straight out of `.delay()`,
+    crashing the whole task before that single commit ever ran — rolling
+    back `last_reminder_sent_at` for every cart already reminded earlier
+    in *this same scan*, even though the real WhatsApp send for each of
+    those had already gone out for real (synchronously enqueued, not
+    something a DB rollback can take back). The next scan then saw those
+    carts as never-reminded and sent every one of them a duplicate
+    message. Committing per-cart, right after each attempt, means an
+    earlier cart's success is durable before a later cart's failure can
+    ever affect it; guarding the `.delay()` call itself means one
+    broker hiccup skips just that cart (to be retried on the next scan)
+    instead of aborting the remaining carts in this one.
     """
     cutoff = utcnow() - timedelta(hours=ABANDONMENT_IDLE_HOURS)
     stmt = (
@@ -370,12 +388,16 @@ def send_abandoned_cart_reminders(db: Session) -> int:
         # send time for the identical reason.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
-        send_whatsapp_template.delay(
-            to=customer.phone, template_name="abandoned_cart_reminder",
-            params={"customer_name": customer.name or "there", "item_count": str(len(cart.items))},
-            customer_id=customer.id,
-        )
+        try:
+            send_whatsapp_template.delay(
+                to=customer.phone, template_name="abandoned_cart_reminder",
+                params={"customer_name": customer.name or "there", "item_count": str(len(cart.items))},
+                customer_id=customer.id,
+            )
+        except Exception:
+            logger.exception("abandoned_cart_reminder_enqueue_failed", extra={"cart_id": cart.id})
+            continue  # don't mark as reminded if it was never actually queued
         cart.last_reminder_sent_at = utcnow()
         sent += 1
-    db.commit()
+        db.commit()
     return sent

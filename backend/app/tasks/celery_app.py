@@ -30,6 +30,17 @@ celery_app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    # A pentest pass found the Redis transport's default 1-hour
+    # visibility timeout meant a broadcast scheduled further out than an
+    # hour (queue_broadcast_send's own `apply_async(eta=...)`) got
+    # silently redelivered to a second worker at the 1-hour mark, well
+    # before its actual eta — both workers then sat waiting for the same
+    # eta and both fired at once. marketing/service.py's own atomic
+    # SCHEDULED->SENDING claim is what actually prevents the resulting
+    # double-send; this just keeps ordinary redelivery from happening in
+    # the first place for anything scheduled within a business day.
+    broker_transport_options={"visibility_timeout": 86400},
+    result_backend_transport_options={"visibility_timeout": 86400},
     # In tests, `.delay()` runs the task inline instead of requiring a real
     # broker connection/worker process.
     task_always_eager=(settings.ENVIRONMENT == "test"),

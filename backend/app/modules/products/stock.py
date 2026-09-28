@@ -12,32 +12,62 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.modules.products.models import Product, ProductVariant
-from app.modules.wishlist.service import notify_restock_alerts
 from app.tasks.notification_tasks import send_whatsapp_template
+
+logger = get_logger(__name__)
 
 
 def maybe_alert_low_stock(db: Session, variant: ProductVariant, product: Product, *, stock_before: int) -> None:
     """Fires only on the transition into low stock (stock_before was above
     the threshold, the new stock_qty is at or below it) — never on every
     sale of an item that's already known to be low, which would spam the
-    owner's own WhatsApp number on every single unit sold afterward."""
+    owner's own WhatsApp number on every single unit sold afterward.
+
+    Call only after the stock change itself has committed — same "notify
+    after commit, never before" rule orders/notifications.py's own
+    notify_order_status follows, and for the identical reason: firing
+    this before commit means a later rollback (e.g. an audit-log write
+    failing) leaves the owner alerted about a stock level that was never
+    actually saved.
+    """
     settings = get_settings()
     if not settings.OWNER_WHATSAPP_NUMBER:
         return  # not configured — nothing to send to (v1 config gap, not a code bug)
     threshold = product.low_stock_threshold
     if stock_before > threshold >= variant.stock_qty:
-        send_whatsapp_template.delay(
-            to=settings.OWNER_WHATSAPP_NUMBER,
-            template_name="low_stock_alert",
-            params={"product_name": f"{product.name} ({variant.size}/{variant.color})", "stock_qty": str(variant.stock_qty)},
-        )
+        # A pentest pass found this unguarded: a broker outage (Redis
+        # down, a network blip) raised straight out of `.delay()` into a
+        # caller (adjust_stock's own router, or an order/return already
+        # committed) for whom the underlying change was already durable —
+        # surfacing as a 500 for a request that had, in every way that
+        # matters, already succeeded.
+        try:
+            send_whatsapp_template.delay(
+                to=settings.OWNER_WHATSAPP_NUMBER,
+                template_name="low_stock_alert",
+                params={"product_name": f"{product.name} ({variant.size}/{variant.color})", "stock_qty": str(variant.stock_qty)},
+            )
+        except Exception:
+            logger.exception("low_stock_alert_enqueue_failed", extra={"variant_id": variant.id})
 
 
 def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     """Module 9.4 — manual reconciliation: staff sold a unit in the
     physical shop and records it here (delta=-1) so online stock doesn't
-    oversell, or corrects a miscount (positive delta)."""
+    oversell, or corrects a miscount (positive delta).
+
+    A pentest pass found this fired the restock/low-stock WhatsApp alerts
+    itself, before the caller's own `db.commit()` (RBAC-3: this function
+    only flushes, the router commits alongside its audit row) — a
+    rollback after this point (e.g. the audit-log write failing) meant a
+    customer/owner got told about a stock change that was never actually
+    saved, and the alert's own Redis cooldown key would then suppress the
+    real alert once the change genuinely did go through later. Callers
+    now fire the alerts themselves, after their own commit — see
+    products/router.py::adjust_variant_stock.
+    """
     variant = db.get(ProductVariant, variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
@@ -48,14 +78,6 @@ def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     variant.stock_qty = new_stock
     db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(variant)
-
-    product = db.get(Product, variant.product_id)
-    if product is not None:
-        maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
-    if stock_before == 0 and variant.stock_qty > 0:
-        # Module 1.8 — a wishlisted variant coming back from zero stock,
-        # for shoppers who opted into restock alerts on it.
-        notify_restock_alerts(db, variant)
     return variant
 
 

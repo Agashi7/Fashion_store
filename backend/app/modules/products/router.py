@@ -42,6 +42,7 @@ from app.modules.reviews import service as reviews_service
 from app.modules.reviews.schemas import ProductReviewsOut
 from app.modules.settings.service import check_serviceability
 from app.modules.staff.models import Staff
+from app.modules.wishlist.service import notify_discount_alerts, notify_restock_alerts
 
 router = APIRouter(tags=["catalog"])
 
@@ -320,7 +321,17 @@ def adjust_variant_stock(
         before={"stock_qty": stock_before}, after={"stock_qty": variant.stock_qty, "delta": payload.delta, "reason": payload.reason},
     )
     db.commit()
+    db.refresh(variant)
     product = service.get_product_or_404(db, variant.product_id)
+    # Fired only now, after the stock change and its audit row are both
+    # durable — see stock.py::adjust_stock's own comment on why these
+    # used to fire too early. `stock_before` can't actually be None here:
+    # `stock.adjust_stock` above would have already 404'd if `existing`
+    # (fetched from the same row) didn't exist.
+    if stock_before is not None:
+        stock.maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
+        if stock_before == 0 and variant.stock_qty > 0:
+            notify_restock_alerts(db, variant)
     return service.variant_out(variant, product.low_stock_threshold)
 
 
@@ -387,7 +398,17 @@ def update_variant(
         entity_id=variant.id, before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
+    db.refresh(variant)
     product = service.get_product_or_404(db, variant.product_id)
+    # Fired only now, after the price change and its audit row are both
+    # durable — see service.py::update_variant's own comment on why this
+    # used to fire too early. Compared against `before_snapshot`'s
+    # already-captured price, not `before.price` itself: `before` and
+    # `variant` are the same identity-mapped row, so by now `before.price`
+    # would already reflect the *new* price, not the one being compared
+    # against.
+    if before_snapshot is not None and payload.price is not None and payload.price < before_snapshot["price"]:
+        notify_discount_alerts(db, variant, new_price=float(variant.price))
     return service.variant_out(variant, product.low_stock_threshold)
 
 

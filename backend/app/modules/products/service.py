@@ -39,7 +39,6 @@ from app.modules.products.schemas import (
     VariantOut,
     VariantUpdateIn,
 )
-from app.modules.wishlist.service import notify_discount_alerts
 
 # --- Categories --------------------------------------------------------
 
@@ -227,19 +226,21 @@ def add_variant(db: Session, product_id: str, payload: VariantIn) -> ProductVari
 
 
 def update_variant(db: Session, variant_id: str, payload: VariantUpdateIn) -> ProductVariant:
+    """A pentest pass found this used to fire the wishlist price-drop
+    alert itself, before the caller's own `db.commit()` (RBAC-3: this
+    function only flushes) — a rollback after this point meant a
+    shopper got told about a price that was never actually saved, and
+    the alert's own Redis cooldown key would then suppress the real
+    alert once the price genuinely did drop later. The caller now fires
+    it after its own commit — see products/router.py::update_variant."""
     variant = db.get(ProductVariant, variant_id)
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
-    price_before = float(variant.price)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(variant, field, value)
     db.flush()  # RBAC-3
     db.refresh(variant)
     bump_products_cache_version()
-    if payload.price is not None and payload.price < price_before:
-        # Module 1.8 — a wishlisted variant's price just dropped, for
-        # shoppers who opted into discount alerts on it.
-        notify_discount_alerts(db, variant, new_price=float(variant.price))
     return variant
 
 

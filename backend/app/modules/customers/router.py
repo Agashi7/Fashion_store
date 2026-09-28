@@ -3,11 +3,14 @@
 Route group: `(shop)/account/` (Reconciled Spec Frontend route table) —
 Module 5.
 """
+import hashlib
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db, require_any_staff
+from app.core.logging import get_logger
 from app.core.media import upload_image
 from app.core.security import TokenAudience, TokenType, decode_token
 from app.core.time import utcnow
@@ -38,6 +41,7 @@ from app.modules.customers.schemas import (
 from app.tasks.notification_tasks import send_whatsapp_template
 
 router = APIRouter(prefix="/customers", tags=["customers"])
+logger = get_logger(__name__)
 
 # A pentest pass found the avatar upload had no content-type or size
 # check before reading the whole body into memory — DoS-shaped, not
@@ -47,12 +51,40 @@ router = APIRouter(prefix="/customers", tags=["customers"])
 _MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024
 
 
+def _hash_phone_for_log(phone: str) -> str:
+    """Same reasoning as staff/service.py's identifier hash — an enqueue-
+    failure log line is not a place a real phone number should ever
+    appear in plaintext (app logs are outside anything account deletion
+    can redact)."""
+    return hashlib.sha256(phone.encode()).hexdigest()
+
+
 @router.post("/otp/request", status_code=status.HTTP_204_NO_CONTENT)
 def otp_request(payload: OTPRequestIn, db: Session = Depends(get_db)) -> None:
     otp = service.request_otp(db, phone=payload.phone)
+    # A pentest pass found this sent to the caller's raw `payload.phone`
+    # instead of the canonicalized number `request_otp` itself just
+    # generated and stored the OTP hash against — a shopper typing
+    # "98765 43210" (a stray space, no country code) had their code
+    # posted to that exact literal string, not the real
+    # +919876543210 WhatsApp recipient `normalize_phone` exists
+    # specifically to resolve every such variant down to. Confirmed live:
+    # the send and its own WhatsAppLog row both carried the untouched
+    # input. `normalize_phone` is idempotent on an already-canonical
+    # number, so this is safe to call again even though `request_otp`
+    # already normalized internally.
+    normalized_phone = service.normalize_phone(payload.phone)
     # Fire-and-forget via Celery — an OTP send failure must never block the
-    # request/response cycle (same principle as order notifications).
-    send_whatsapp_template.delay(to=payload.phone, template_name="otp_code", params={"otp": otp})
+    # request/response cycle (same principle as order notifications). A
+    # pentest pass found this wasn't actually guarded: a broker outage
+    # (Redis down, a network blip) raised straight out of `.delay()`,
+    # into a caller for whom the OTP row was already saved and the rate
+    # limit already spent — surfacing as a 500 for a request that had, in
+    # every way that matters, already succeeded.
+    try:
+        send_whatsapp_template.delay(to=normalized_phone, template_name="otp_code", params={"otp": otp})
+    except Exception:
+        logger.exception("otp_whatsapp_enqueue_failed", extra={"phone_hash": _hash_phone_for_log(normalized_phone)})
 
 
 @router.post("/otp/verify", response_model=CustomerTokenResponse)

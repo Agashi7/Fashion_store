@@ -21,6 +21,13 @@ class WhatsAppStatus(str, enum.Enum):
     QUEUED = "queued"
     SENT = "sent"
     FAILED = "failed"
+    # F69 — populated only via the Meta Cloud API status-callback webhook
+    # (whatsapp/router.py); a send that never reaches Meta's delivery
+    # network at all (blocked number, outside the 24h session window)
+    # stays at SENT forever without this — "sent" only ever meant "Meta's
+    # API accepted the call", never "a phone actually received it".
+    DELIVERED = "delivered"
+    READ = "read"
 
 
 class WhatsAppLog(UUIDPKMixin, TimestampMixin, Base):
@@ -32,8 +39,18 @@ class WhatsAppLog(UUIDPKMixin, TimestampMixin, Base):
     order_id: Mapped[str | None] = mapped_column(String(UUID_LENGTH), ForeignKey("orders.id"), nullable=True)
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
     template_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # `length=32`, explicit rather than left to `Enum`'s own auto-sizing:
+    # a pentest pass found the original (WP07) migration let autogenerate
+    # size this column to fit only the three original member *names*
+    # ('QUEUED'/'SENT'/'FAILED' — `native_enum=False` stores the name, not
+    # `.value`), a bare VARCHAR(6) that the F69 DELIVERED/READ additions
+    # (see WhatsAppStatus above) immediately overflowed on real Postgres
+    # (SQLite enforces no such length, so the test suite alone never
+    # caught it — only a live run against Postgres did). Fixed with
+    # migration 9f21666fbdc7; pinning the length here now means a future
+    # new member can't silently reopen the same gap.
     status: Mapped[WhatsAppStatus] = mapped_column(
-        Enum(WhatsAppStatus, native_enum=False), default=WhatsAppStatus.QUEUED, nullable=False
+        Enum(WhatsAppStatus, native_enum=False, length=32), default=WhatsAppStatus.QUEUED, nullable=False
     )
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # A pentest pass found Celery's own at-least-once delivery guarantee
@@ -46,3 +63,9 @@ class WhatsAppLog(UUIDPKMixin, TimestampMixin, Base):
     # whatsapp/service.py::send_template straight — those aren't subject
     # to broker redelivery, so there's nothing to dedup against.
     celery_task_id: Mapped[str | None] = mapped_column(String(155), nullable=True, index=True)
+    # F69 — Meta's own message id (`messages[0].id` from a successful
+    # send), captured so the status-callback webhook can find the row a
+    # later delivered/read/failed event refers to. NULL for a row that
+    # never reached SENT (the id doesn't exist yet) or predates this
+    # column.
+    provider_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)

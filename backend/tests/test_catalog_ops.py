@@ -67,6 +67,29 @@ def test_import_bad_row_isolated_good_rows_still_commit(db_session):
     assert db_session.query(Product).filter_by(slug="bad-item").one_or_none() is None
 
 
+def test_adjust_stock_no_longer_sends_the_alert_itself(db_session, fake_whatsapp):
+    """F69 — a pentest pass found `adjust_stock` used to fire the owner
+    alert itself, before its caller's own `db.commit()` (RBAC-3: this
+    function only flushes) — a rollback after this point left the owner
+    told about a stock level that was never actually saved. The alert is
+    now the router's job, fired only after its own commit — see
+    products/router.py::adjust_variant_stock — with `maybe_alert_low_stock`
+    called explicitly, the same way the router does, in the tests below."""
+    import os
+
+    os.environ["OWNER_WHATSAPP_NUMBER"] = "+919000099999"
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    try:
+        product = _seed_product(db_session, slug="alerttest0", stock_qty=6, threshold=5)
+        stock_service.adjust_stock(db_session, product.variants[0].id, delta=-1)  # 6 -> 5: crosses the threshold
+        assert fake_whatsapp.sent == []
+    finally:
+        del os.environ["OWNER_WHATSAPP_NUMBER"]
+        get_settings.cache_clear()
+
+
 def test_low_stock_alert_fires_once_on_crossing_into_threshold(db_session, fake_whatsapp):
     import os
 
@@ -79,12 +102,20 @@ def test_low_stock_alert_fires_once_on_crossing_into_threshold(db_session, fake_
         variant = product.variants[0]
 
         # 6 -> 5: crosses at-or-below the threshold for the first time.
-        stock_service.adjust_stock(db_session, variant.id, delta=-1)
+        # Mirrors products/router.py::adjust_variant_stock, which fires
+        # this explicitly after its own commit — see the test above for
+        # why `adjust_stock` alone no longer does.
+        stock_before = variant.stock_qty
+        variant = stock_service.adjust_stock(db_session, variant.id, delta=-1)
+        product = product_service.get_product_or_404(db_session, product.id)
+        stock_service.maybe_alert_low_stock(db_session, variant, product, stock_before=stock_before)
         assert len(fake_whatsapp.sent) == 1
         assert fake_whatsapp.sent[0]["template_name"] == "low_stock_alert"
 
         # 5 -> 4: still low, but already alerted — must not fire again.
-        stock_service.adjust_stock(db_session, variant.id, delta=-1)
+        stock_before = variant.stock_qty
+        variant = stock_service.adjust_stock(db_session, variant.id, delta=-1)
+        stock_service.maybe_alert_low_stock(db_session, variant, product, stock_before=stock_before)
         assert len(fake_whatsapp.sent) == 1
     finally:
         del os.environ["OWNER_WHATSAPP_NUMBER"]
@@ -93,7 +124,10 @@ def test_low_stock_alert_fires_once_on_crossing_into_threshold(db_session, fake_
 
 def test_low_stock_alert_skipped_when_owner_number_not_configured(db_session, fake_whatsapp):
     product = _seed_product(db_session, slug="noalert", stock_qty=6, threshold=5)
-    stock_service.adjust_stock(db_session, product.variants[0].id, delta=-1)
+    variant = product.variants[0]
+    stock_before = variant.stock_qty
+    variant = stock_service.adjust_stock(db_session, variant.id, delta=-1)
+    stock_service.maybe_alert_low_stock(db_session, variant, product, stock_before=stock_before)
     assert fake_whatsapp.sent == []
 
 

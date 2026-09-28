@@ -56,7 +56,7 @@ _FORWARD_SEQUENCE = [
 ]
 
 
-def _restock_cancelled_order(db: Session, order: Order) -> None:
+def _restock_cancelled_order(db: Session, order: Order) -> list[str]:
     """A pentest pass found that cancelling an order never returned its
     stock to inventory — `_deduct_stock_or_raise` (below) decremented
     every line at placement, and the only other path that ever
@@ -74,7 +74,16 @@ def _restock_cancelled_order(db: Session, order: Order) -> None:
     path that increases `stock_qty` — fires `notify_restock_alerts` on
     a 0 -> positive crossing, but a shopper waiting on the exact same
     variant coming back via a cancellation never heard about it. Same
-    crossing check, same call, here too."""
+    crossing check, same call, here too.
+
+    A still later pentest pass (audit module, F69) found this fired the
+    alert itself, before `transition_order_status`'s own caller commits
+    — a rollback after this point meant a shopper got told about a
+    restock that was never actually saved. Returns the crossed variant
+    ids instead, for the caller to notify only after its own commit —
+    see self_service_cancel/orders-router's admin_update_status.
+    """
+    restocked_variant_ids: list[str] = []
     items = db.execute(select(OrderItem).where(OrderItem.order_id == order.id)).scalars().all()
     for item in items:
         variant = db.execute(
@@ -85,8 +94,9 @@ def _restock_cancelled_order(db: Session, order: Order) -> None:
         stock_before = variant.stock_qty
         variant.stock_qty += item.quantity
         if stock_before == 0 and variant.stock_qty > 0:
-            notify_restock_alerts(db, variant)
+            restocked_variant_ids.append(variant.id)
     db.flush()
+    return restocked_variant_ids
 
 
 def transition_order_status(
@@ -94,7 +104,14 @@ def transition_order_status(
 ) -> Order:
     """ORD-1/ORD-4. Does not commit — caller decides the transaction
     boundary (order placement commits its own initial log entry; admin
-    updates in WP08 commit theirs alongside the audit_log row)."""
+    updates in WP08 commit theirs alongside the audit_log row).
+
+    On a transition to CANCELLED, stashes any restocked variant ids that
+    crossed 0 -> positive as a plain (non-persisted) `order` attribute,
+    `_pending_restock_variant_ids` — not a real column, just a way to
+    hand the caller what to notify about after its own commit, without
+    changing this function's return type for the several callers that
+    transition to other statuses and have nothing to do with it."""
     allowed = _ALLOWED_TRANSITIONS.get(order.status, set())
     if new_status not in allowed:
         raise HTTPException(
@@ -102,7 +119,7 @@ def transition_order_status(
             f"Cannot move an order from '{order.status.value}' to '{new_status.value}'",
         )
     if new_status == OrderStatus.CANCELLED:
-        _restock_cancelled_order(db, order)
+        order._pending_restock_variant_ids = _restock_cancelled_order(db, order)
         # A pentest pass found a cancelled order's COD remittance row
         # (if one existed and nothing had been collected on it yet) was
         # simply left at PENDING forever — the reconciliation screen had
@@ -340,7 +357,7 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
             db, code=order.coupon_code, cart_lines=scoped_lines,
             discount_total=Decimal(str(cart_detail.coupon_discount)),
         )
-        for order_item, discount_share in zip(order_items, line_discounts):
+        for order_item, discount_share in zip(order_items, line_discounts, strict=False):
             order_item.discount_amount = discount_share
 
     for order_item in order_items:
@@ -631,7 +648,14 @@ def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order
         )
 
     transition_order_status(db, order, OrderStatus.CANCELLED, staff_id=None, note="Self-service cancellation")
+    restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
     db.commit()
     db.refresh(order)
     notify_order_status(db, order)
+    # See transition_order_status's own comment on why this fires here,
+    # after commit, rather than inside _restock_cancelled_order itself.
+    for variant_id in restocked_variant_ids:
+        variant = db.get(ProductVariant, variant_id)
+        if variant is not None:
+            notify_restock_alerts(db, variant)
     return order

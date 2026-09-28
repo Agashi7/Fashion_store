@@ -35,10 +35,12 @@ from app.modules.orders.schemas import (
     PlaceOrderIn,
 )
 from app.modules.payments.models import Payment, PaymentType
+from app.modules.products.models import ProductVariant
 from app.modules.returns import service as returns_service
 from app.modules.returns.models import ReturnReason
 from app.modules.returns.schemas import ReturnOut
 from app.modules.staff.models import Staff
+from app.modules.wishlist.service import notify_restock_alerts
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -156,6 +158,7 @@ def admin_update_status(
     order = service.get_order_or_404(db, order_id)
     before_status = order.status
     service.transition_order_status(db, order, payload.status, staff_id=acting_staff.id, note=payload.note)
+    restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
     record_audit(
         db, staff=acting_staff, action="order.status_update", entity_type="order", entity_id=order.id,
         before={"status": before_status.value}, after={"status": payload.status.value, "note": payload.note},
@@ -163,6 +166,13 @@ def admin_update_status(
     db.commit()
     db.refresh(order)
     notify_order_status(db, order)
+    # See orders/service.py::transition_order_status's own comment on why
+    # this fires here, after commit, rather than inside the cancellation
+    # restock logic itself.
+    for variant_id in restocked_variant_ids:
+        variant = db.get(ProductVariant, variant_id)
+        if variant is not None:
+            notify_restock_alerts(db, variant)
     return _to_out(db, order)
 
 

@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.modules.customers.models import Customer
 from app.modules.orders.models import Order, OrderItem, OrderStatus
@@ -32,12 +33,13 @@ from app.modules.returns.models import RefundType, Return, ReturnReason, ReturnS
 from app.modules.settings.service import get_or_create_settings
 from app.modules.wallet.models import WalletTransactionType
 from app.modules.wallet.service import post_wallet_entry
-from app.modules.wishlist.service import notify_restock_alerts
 from app.tasks.notification_tasks import send_email_template, send_whatsapp_template
 
 # Every status a return can be in before it's "done" one way or another —
 # used by REV-2's duplicate-request guard.
 _ACTIVE_RETURN_STATUSES = (ReturnStatus.REQUESTED, ReturnStatus.APPROVED, ReturnStatus.REFUNDED)
+
+logger = get_logger(__name__)
 
 
 def get_delivered_at(order: Order):
@@ -187,22 +189,30 @@ def line_refund_amount(order: Order, item: OrderItem) -> Decimal:
     return taxable + tax_share
 
 
-def _restock_returned_item(db: Session, item: OrderItem) -> None:
+def _restock_returned_item(db: Session, item: OrderItem) -> str | None:
     """A pentest pass found an approved return never put the item back
     into sellable stock — `_deduct_stock_or_raise` (orders/service.py)
     decremented it at placement, and nothing on the return path ever
     reversed that, permanently shrinking inventory on every genuine
     return. Same row-locked, restock-alert-on-crossing pattern as
-    orders/service.py::_restock_cancelled_order."""
+    orders/service.py::_restock_cancelled_order.
+
+    A later pentest pass (F69) found this fired the alert itself, before
+    resolve_return's own caller commits — a rollback after this point
+    (its docstring's own "does not commit" contract) meant a shopper got
+    told about a restock that was never actually saved. Returns the
+    crossed variant's id instead of notifying directly, for the caller to
+    act on only after its own commit — see returns/router.py."""
     variant = db.execute(
         select(ProductVariant).where(ProductVariant.id == item.variant_id).with_for_update()
     ).scalar_one_or_none()
     if variant is None:
-        return
+        return None
     stock_before = variant.stock_qty
     variant.stock_qty += item.quantity
     if stock_before == 0 and variant.stock_qty > 0:
-        notify_restock_alerts(db, variant)
+        return variant.id
+    return None
 
 
 def resolve_return(
@@ -396,7 +406,10 @@ def resolve_return(
         # second real payout on retry.
         db.commit()
 
-    _restock_returned_item(db, order_item)
+    # Not a real column — see _restock_returned_item's own comment on why
+    # this is stashed on `ret` for the caller to notify about only after
+    # its own commit, rather than fired from in here.
+    ret._pending_restock_variant_id = _restock_returned_item(db, order_item)
 
     # A pentest pass found a fully-returned order stayed DELIVERED
     # forever — nothing ever moved it to the terminal RETURNED status
@@ -419,28 +432,43 @@ def notify_refund_processed(db: Session, order: Order, amount: Decimal) -> None:
     """Module 4.5's "refund processed" notification — call only after the
     resolving transaction has committed. Module 4.6 (WP19): also emails
     the customer when they have an address on file, same as
-    orders/notifications.py::notify_order_status."""
+    orders/notifications.py::notify_order_status.
+
+    A pentest pass found neither `.delay()` call here was guarded: a
+    broker outage raised straight out of this function into a caller
+    (returns/router.py) for whom the refund itself was already committed
+    and, for a gateway refund, already irreversibly sent — surfacing as a
+    500 for a request that had, in every way that matters, already
+    succeeded. Each channel is now independently guarded, same as
+    orders/notifications.py::notify_order_status already does for the
+    identical reason."""
     if not order.customer_id:
         return
     customer = db.get(Customer, order.customer_id)
     if customer is None:
         return
-    send_whatsapp_template.delay(
-        to=customer.phone, template_name="refund_processed",
-        params={"order_id": order.id, "amount": str(amount)},
-        customer_id=customer.id, order_id=order.id,
-    )
+    try:
+        send_whatsapp_template.delay(
+            to=customer.phone, template_name="refund_processed",
+            params={"order_id": order.id, "amount": str(amount)},
+            customer_id=customer.id, order_id=order.id,
+        )
+    except Exception:
+        logger.exception("refund_whatsapp_notify_queue_failed", extra={"order_id": order.id})
     if customer.email:
         settings_row = get_or_create_settings(db)
-        send_email_template.delay(
-            to=customer.email,
-            template_name="refund_processed",
-            context={
-                "order_id": order.id,
-                "customer_name": customer.name or "Customer",
-                "amount": float(amount),
-                "business_name": settings_row.business_name or "The Store",
-            },
-            customer_id=customer.id,
-            order_id=order.id,
-        )
+        try:
+            send_email_template.delay(
+                to=customer.email,
+                template_name="refund_processed",
+                context={
+                    "order_id": order.id,
+                    "customer_name": customer.name or "Customer",
+                    "amount": float(amount),
+                    "business_name": settings_row.business_name or "The Store",
+                },
+                customer_id=customer.id,
+                order_id=order.id,
+            )
+        except Exception:
+            logger.exception("refund_email_notify_queue_failed", extra={"order_id": order.id})

@@ -96,6 +96,15 @@ class Settings(BaseSettings):
     WHATSAPP_ACCESS_TOKEN: str = ""
     WHATSAPP_BUSINESS_ACCOUNT_ID: str = ""
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+    # F69 — Meta's per-app secret, used to verify the `X-Hub-Signature-256`
+    # HMAC on every incoming webhook POST (whatsapp/router.py). Distinct
+    # from WHATSAPP_ACCESS_TOKEN: that authenticates *outbound* calls this
+    # app makes to Meta; this authenticates *inbound* calls Meta makes to
+    # this app, and it's the only thing standing between a real delivery-
+    # status/opt-out webhook and anyone who can guess the URL and forge
+    # one — e.g. flipping a stranger's marketing_consent off, or an
+    # arbitrary WhatsAppLog row's status.
+    WHATSAPP_APP_SECRET: str = ""
     OWNER_WHATSAPP_NUMBER: str = ""  # low_stock_alert / uptime-check target
 
     # --- Email (OQ3 — provider not yet chosen; SMTP interface for now) ---

@@ -50,6 +50,19 @@ def send_whatsapp_template(
             customer_id=customer_id, order_id=order_id, celery_task_id=self.request.id,
         )
     except WhatsAppSendError as exc:
+        if template_name == "otp_code":
+            # A pentest pass found the shared 3-retries/30s-backoff
+            # policy could redeliver a login OTP up to 90s late — long
+            # enough that the shopper, seeing nothing arrive, requests a
+            # fresh OTP in the meantime. `verify_otp` only ever checks
+            # the single newest unconsumed OTPVerification row, so the
+            # stale retry's code no longer verifies once it does arrive,
+            # which just reads as "the code doesn't work" to whoever
+            # tries it. A short, single retry keeps genuine transient
+            # blips covered while shrinking that window, since an OTP is
+            # short-lived (OTP_EXPIRE_SECONDS) and easily re-requested
+            # unlike every other template this task sends.
+            raise self.retry(exc=exc, max_retries=1, countdown=5) from exc
         raise self.retry(exc=exc) from exc
     except ValueError:
         # Unregistered template or missing param — a caller bug, not a

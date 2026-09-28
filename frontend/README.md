@@ -5127,6 +5127,110 @@ version above:
   a real 422 on a negative `limit`, and a real staff_id-filtered
   audit-log query — all self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F69 — WhatsApp module pentest: ten findings fixed, plus a delivery-status/opt-out webhook)
+
+The notification channel itself, on top of WP07/T37-T39's original build
+and the reliability fixes F60/F63 already layered on for order/return
+notifications specifically. High: a scheduled broadcast could be sent
+twice to every opted-in customer — `execute_broadcast_send`'s own
+SCHEDULED -> SENDING transition was a check-then-set, not atomic, and
+Celery's at-least-once delivery guarantee (worker crash, or a broker
+redelivery once a batch outlives the transport's visibility timeout) can
+run the exact same task twice; fixed with a single atomic
+`UPDATE ... WHERE status = 'scheduled'` claim (only the execution whose
+own claim actually matches a row proceeds), plus raising the Redis
+transport's `visibility_timeout` to a day so an ordinary future-scheduled
+broadcast doesn't get redelivered in the first place. Nothing ever
+consumed `WHATSAPP_WEBHOOK_VERIFY_TOKEN` at all — "sent" only ever meant
+Meta's Cloud API accepted the call, never that a phone actually received
+it, and a customer replying STOP (or tapping Meta's own opt-out button)
+had no effect on `marketing_consent`, so broadcasts kept going to them
+regardless (new `whatsapp/router.py`: a `GET` for the one-time
+subscription handshake, and a `POST` that verifies Meta's
+`X-Hub-Signature-256` HMAC — failing closed on an unconfigured app secret,
+same reasoning as the Razorpay webhook's own check — then updates a
+`WhatsAppLog` row's status by the provider's own message id on a delivery
+callback, or flips `marketing_consent` off on an inbound STOP/opt-out
+message; `client.py::send_template_message`'s own successful-send return
+value, previously discarded, is now captured into a new
+`provider_message_id` column for the callback to match against). Medium:
+four separate call sites (`adjust_stock`, `update_variant`,
+`_restock_cancelled_order`, `_restock_returned_item`) fired the
+restock/price-drop/low-stock WhatsApp alert *before* the caller's own
+commit — a later rollback (an audit-log write failing) meant a customer
+got told about a stock/price change that was never actually saved, and
+the alert's own Redis cooldown key then suppressed the real alert once
+the change genuinely did happen; fixed by moving every one of those calls
+to the router/caller, after its own commit — the same "notify only after
+commit" rule `notify_order_status` already followed, extended here to
+cover it everywhere it wasn't yet. The OTP endpoint sent to the caller's
+raw, un-normalized phone string instead of the canonicalized number
+`request_otp` itself already generated the code against, confirmed live
+by watching a stray-space, no-country-code input get sent and logged
+completely unresolved; and that same un-normalized log row had no
+`customer_id` at send time, so account deletion's existing
+customer_id-keyed redaction missed it entirely, permanently leaking a
+deleted customer's real phone in every login OTP's own send log — both
+closed together (the send is now normalized, which is also what makes
+matching orphaned rows by phone value reliable for the new redaction
+sweep). Five more `.delay()` call sites had no guard against a broker
+outage turning an already-committed change into a raw 500: the OTP
+request itself, both channels of `notify_refund_processed`, and the
+low-stock alert (now consolidated into `maybe_alert_low_stock`'s own
+guard, covering every caller at once); the abandoned-cart scan's single
+end-of-loop commit meant a broker failure partway through a run rolled
+back every earlier cart's own `last_reminder_sent_at` even though those
+reminders had already gone out for real, duplicating them on the next
+scan — fixed with a per-cart commit right after each attempt. Low: an
+empty or whitespace-heavy template parameter (`order_shipped`'s own
+`tracking_number=""` whenever a SHIPPED order had none recorded yet) hit
+Meta's own hard rejection rule on every retry, permanently failing with
+no notification ever reaching the customer (new sanitizer in
+`client.py`, applied to every template send); a 2xx response missing the
+expected `messages[0].id` shape raised a raw `KeyError` instead of
+`WhatsAppSendError`, leaving the log stuck at QUEUED forever with no
+retry; the send-failure log line included the real, unmasked phone
+number — permanently outside anything account deletion can reach — now
+masked the same way settings' own bank account number already is; and
+the OTP template's shared 3-retry/30s-backoff policy could redeliver a
+code up to 90 seconds late, long enough for a fresh request to have
+superseded it (`verify_otp` only ever checks the single newest unconsumed
+row) — given its own special-cased short single retry, since an OTP is
+short-lived and trivially re-requested unlike every other template this
+task sends. 27 new regression tests in a new `test_whatsapp_pentest.py`
+plus targeted updates to `test_catalog_ops.py` and `test_wishlist.py`
+(both files called `adjust_stock`/`update_variant` directly and expected
+the alert to fire from inside them — now that the router fires it after
+commit, those tests call the alert function explicitly afterward, the
+same way the router does, so they keep exercising the real
+crossing/cooldown/flag logic instead of passing vacuously). The
+highest-severity fixes — the OTP phone-normalization bug, the
+low-stock-alert-before-commit bug (driven through the real HTTP endpoint
+with a forced audit-write failure to force a genuine rollback), and the
+webhook's signature verification (both the invalid-signature and
+unconfigured-secret fail-closed cases) — were each individually reverted
+and confirmed to reproduce their exact symptom before being restored; the
+broadcast double-send fix's own test is honestly scoped to the atomic
+claim's SCHEDULED-only condition, not a genuinely concurrent race, since
+two truly overlapping transactions aren't reproducible against SQLite's
+coarser, connection-level locking the way they are on real Postgres. One
+migration: a new `whatsapp_logs.provider_message_id` column, plus (caught
+only by live verification against real Postgres, not the SQLite test
+suite) widening `whatsapp_logs.status` from a bare `VARCHAR(6)` —
+autogenerated to fit only the three original status names, since
+`native_enum=False` stores an enum member's *name*, not its `.value` — to
+`VARCHAR(32)`, after the new `DELIVERED` status raised a real
+`StringDataRightTruncation` the first time the webhook actually tried to
+write it. 729 backend tests all pass. No frontend changes this round.
+Verified live end-to-end against the real running API, a real Celery
+worker, and real Postgres/Redis: a real OTP send logged under its
+normalized number, a real webhook subscription handshake and its
+wrong-token rejection, a real forged-signature rejection and a real
+correctly-signed acceptance, a real status callback moving a real log row
+from SENT to DELIVERED, a real STOP message flipping a real customer's
+`marketing_consent`, and a real stock adjustment crossing the low-stock
+threshold — all self-created rows cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6929,3 +7033,42 @@ version above:
       a `stock_qty` PATCH, a real 422 on `limit=-1`, and the trigger's
       block/escape-hatch behavior confirmed directly against Postgres —
       all self-created rows cleaned up, zero left behind.
+- [x] **F69 — WhatsApp module pentest: ten findings fixed, plus a
+      delivery-status/opt-out webhook**: the notification channel itself.
+      High: a scheduled broadcast's check-then-set SCHEDULED -> SENDING
+      transition let Celery's at-least-once redelivery send the whole
+      campaign twice (fixed with an atomic `UPDATE ... WHERE
+      status='scheduled'` claim, plus a longer broker visibility
+      timeout); nothing ever consumed `WHATSAPP_WEBHOOK_VERIFY_TOKEN` —
+      a delivery failure was invisible and a customer's own STOP/opt-out
+      reply never touched `marketing_consent` (new signed webhook:
+      updates a `WhatsAppLog`'s status by Meta's own message id on a
+      delivery callback, or flips consent off on an inbound opt-out).
+      Medium: four call sites fired the restock/price-drop/low-stock
+      alert before the caller's own commit, so a rollback meant a
+      customer was told about a change that was never saved (moved to
+      fire only after commit, everywhere); OTP sent to the caller's raw,
+      un-normalized phone instead of the canonical number the code
+      itself was generated against (confirmed live); a deleted
+      customer's real phone survived in every login OTP's own send log,
+      since that log carries no customer_id to redact by (now matched
+      and redacted by phone instead). Five more `.delay()` sites had no
+      broker-outage guard, including the abandoned-cart scan, whose
+      single end-of-loop commit could duplicate already-sent reminders
+      on a later failure (now committed per-cart). Low: an empty/
+      whitespace-heavy template param always failed Meta's own
+      validation with no retry able to fix it (new sanitizer); a
+      malformed 2xx response left a send stuck at QUEUED forever; the
+      failure log leaked an unmasked phone number; the OTP template's
+      shared retry policy could redeliver a stale code after a newer
+      request superseded it (now a short, single retry just for that
+      template). 27 new regression tests, the highest-severity fixes
+      individually reverted and confirmed to reproduce their exact
+      symptom. One migration — a new `provider_message_id` column, plus
+      (caught only by live verification against real Postgres, not the
+      SQLite test suite) widening `whatsapp_logs.status` from an
+      autogenerated `VARCHAR(6)` that a new `DELIVERED` value overflowed.
+      729 backend tests all pass. No frontend changes this round.
+      Verified live end-to-end against the real running API, a real
+      Celery worker, and real Postgres/Redis — all self-created rows
+      cleaned up, zero left behind.

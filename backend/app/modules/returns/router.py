@@ -15,11 +15,13 @@ from app.modules.audit.service import record_audit
 from app.modules.customers.models import Customer
 from app.modules.orders.models import Order
 from app.modules.payments.gateway import PaymentGateway, get_payment_gateway
+from app.modules.products.models import ProductVariant
 from app.modules.returns import service
 from app.modules.returns.models import ReturnStatus
 from app.modules.returns.schemas import ReturnOut, ReturnResolveIn
 from app.modules.returns.service import notify_refund_processed
 from app.modules.staff.models import Staff
+from app.modules.wishlist.service import notify_restock_alerts
 
 router = APIRouter(prefix="/returns", tags=["returns"])
 
@@ -53,6 +55,7 @@ def admin_resolve_return(
         db, return_id, approve=payload.approve, refund_type=payload.refund_type, note=payload.note,
         gateway=gateway, staff_id=acting_staff.id,
     )
+    restocked_variant_id = getattr(ret, "_pending_restock_variant_id", None)
     record_audit(
         db, staff=acting_staff, action="return.resolve", entity_type="return", entity_id=ret.id,
         before={"status": before_status.value},
@@ -65,4 +68,10 @@ def admin_resolve_return(
         order = db.get(Order, ret.order_id)
         if order is not None:
             notify_refund_processed(db, order, refund_amount)  # only after commit
+    # See returns/service.py::_restock_returned_item's own comment on why
+    # this fires here, after commit, rather than inside resolve_return.
+    if restocked_variant_id:
+        variant = db.get(ProductVariant, restocked_variant_id)
+        if variant is not None:
+            notify_restock_alerts(db, variant)
     return ret

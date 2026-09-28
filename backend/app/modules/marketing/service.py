@@ -11,7 +11,7 @@ is a real safety property, not just an API-shape preference.
 import time
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -152,11 +152,28 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
     outside the per-recipient loop marks the whole broadcast FAILED.
     """
     broadcast = get_broadcast_or_404(db, broadcast_id)
-    if broadcast.status not in (BroadcastStatus.SCHEDULED,):
-        return  # already SENDING/SENT/FAILED — a duplicate trigger is a no-op, not an error
-
-    broadcast.status = BroadcastStatus.SENDING
+    # A pentest pass found this was a check-then-set with nothing making
+    # the SCHEDULED -> SENDING transition atomic: Celery's own
+    # at-least-once delivery guarantee (task_acks_late=True, see
+    # celery_app.py) can redeliver this exact task to a second worker —
+    # a worker crash or a slow batch outliving the broker's visibility
+    # timeout both do it — and the old `if status != SCHEDULED: return`
+    # read happened separately from the `status = SENDING` write, so two
+    # workers could both read SCHEDULED and both send the entire
+    # campaign to every recipient. The UPDATE...WHERE below claims the
+    # broadcast in one atomic statement instead: only the worker whose
+    # UPDATE actually matched a row (rowcount == 1) proceeds: a second,
+    # redelivered execution finds status already SENDING/SENT/FAILED,
+    # matches zero rows, and returns as a no-op.
+    claim = db.execute(
+        update(Broadcast)
+        .where(Broadcast.id == broadcast.id, Broadcast.status == BroadcastStatus.SCHEDULED)
+        .values(status=BroadcastStatus.SENDING)
+    )
     db.commit()
+    if claim.rowcount == 0:
+        return  # already claimed by another worker, or not in a sendable state
+    db.refresh(broadcast)
 
     try:
         recipients = _target_customers(db, broadcast)

@@ -4,6 +4,7 @@ Ref: Master Plan WP07-T37. Uses the official Cloud API (not Click-to-Chat)
 per the Reconciled Spec's WhatsApp flow section — shop-initiated sends
 need a backend-triggered call, which Click-to-Chat can't do.
 """
+import re
 from abc import ABC, abstractmethod
 from functools import lru_cache
 
@@ -12,10 +13,27 @@ import httpx
 from app.core.config import get_settings
 from app.modules.whatsapp.templates import get_template_spec
 
+_WHITESPACE_RUN_RE = re.compile(r"\s+")
+
 
 class WhatsAppSendError(Exception):
     """Raised on any non-2xx response from the Cloud API. Callers (the
     Celery task) decide whether that's worth retrying."""
+
+
+def _sanitize_param_value(value: str) -> str:
+    """Meta rejects a template body parameter that's empty, or that
+    contains a newline/tab or more than four consecutive spaces — a
+    pentest pass found `order_shipped`'s own `tracking_number` sent as
+    `""` whenever a SHIPPED order somehow had no tracking number
+    recorded yet (orders/notifications.py's own fallback), permanently
+    failing all 3 retries and never notifying the customer their order
+    shipped at all. A free-text value (a customer or product name) could
+    carry the same problem. Collapses any run of whitespace, including
+    newlines/tabs, down to a single space, and falls back to a
+    placeholder rather than sending Meta something it always rejects."""
+    cleaned = _WHITESPACE_RUN_RE.sub(" ", value).strip()
+    return cleaned or "-"
 
 
 class WhatsAppSender(ABC):
@@ -33,7 +51,7 @@ class MetaWhatsAppClient(WhatsAppSender):
 
     def send_template_message(self, *, to_phone: str, template_name: str, params: dict[str, str]) -> str:
         spec = get_template_spec(template_name)
-        ordered_values = [str(params[key]) for key in spec.param_keys]
+        ordered_values = [_sanitize_param_value(str(params[key])) for key in spec.param_keys]
 
         try:
             response = httpx.post(
@@ -74,7 +92,18 @@ class MetaWhatsAppClient(WhatsAppSender):
             raise WhatsAppSendError(f"WhatsApp send failed (network error): {exc}") from exc
         if response.status_code >= 400:
             raise WhatsAppSendError(f"WhatsApp send failed ({response.status_code}): {response.text}")
-        return response.json()["messages"][0]["id"]
+        try:
+            return response.json()["messages"][0]["id"]
+        except (KeyError, IndexError, ValueError) as exc:
+            # A pentest pass found a 2xx response missing the expected
+            # `messages[0].id` shape (a malformed/unexpected body) raised
+            # a raw KeyError/IndexError/JSONDecodeError here instead of
+            # WhatsAppSendError — whatsapp/service.py::send_template's own
+            # `except WhatsAppSendError` never caught it, so the log row
+            # stayed at QUEUED forever with no retry and no FAILED status,
+            # the same "silently abandoned" failure mode the network-error
+            # fix above already closed for a different trigger.
+            raise WhatsAppSendError(f"WhatsApp send succeeded but response was malformed: {exc}") from exc
 
 
 @lru_cache

@@ -25,6 +25,7 @@ from app.modules.reviews.router import router as reviews_router
 from app.modules.settings.router import router as settings_router
 from app.modules.staff.router import router as staff_router
 from app.modules.wallet.router import router as wallet_router
+from app.modules.whatsapp.router import router as whatsapp_router
 from app.modules.wishlist.router import router as wishlist_router
 
 api_router = APIRouter()
@@ -48,3 +49,4 @@ api_router.include_router(cms_router)
 api_router.include_router(compliance_router)
 api_router.include_router(marketing_router)
 api_router.include_router(analytics_router)
+api_router.include_router(whatsapp_router)

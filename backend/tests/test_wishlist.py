@@ -6,8 +6,8 @@ from fastapi import HTTPException
 
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
-from app.modules.customers.models import Customer
 from app.modules.compliance.service import anonymize_customer
+from app.modules.customers.models import Customer
 from app.modules.products import service as product_service
 from app.modules.products import stock as stock_service
 from app.modules.products.models import ProductVariant
@@ -39,6 +39,30 @@ def _seed_variant(db_session, price=1000, stock=5, slug="wl"):
         ),
     )
     return product, product.variants[0]
+
+
+def _adjust_stock_and_alert(db_session, variant_id, delta):
+    """F69 — `adjust_stock` no longer fires the restock alert itself (see
+    products/stock.py's own comment); mirrors what
+    products/router.py::adjust_variant_stock now does explicitly, after
+    its own commit, so these tests keep exercising the real crossing-
+    detection + alert-sending path rather than just the stock math."""
+    variant = db_session.get(ProductVariant, variant_id)
+    stock_before = variant.stock_qty
+    variant = stock_service.adjust_stock(db_session, variant_id, delta=delta)
+    if stock_before == 0 and variant.stock_qty > 0:
+        wishlist_service.notify_restock_alerts(db_session, variant)
+    return variant
+
+
+def _update_variant_and_alert(db_session, variant_id, payload):
+    """F69 — `update_variant` no longer fires the discount alert itself;
+    mirrors products/router.py::update_variant's own post-commit call."""
+    price_before = float(db_session.get(ProductVariant, variant_id).price)
+    variant = product_service.update_variant(db_session, variant_id, payload)
+    if payload.price is not None and payload.price < price_before:
+        wishlist_service.notify_discount_alerts(db_session, variant, new_price=float(variant.price))
+    return variant
 
 
 def test_add_to_wishlist_creates_entry(db_session):
@@ -154,7 +178,7 @@ def test_restock_alert_fires_on_zero_to_positive_transition(db_session, fake_wha
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     assert len(fake_whatsapp.sent) == 1
     assert fake_whatsapp.sent[0]["template_name"] == "wishlist_back_in_stock"
@@ -168,7 +192,7 @@ def test_restock_alert_not_fired_when_flag_off(db_session, fake_whatsapp):
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=False)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     assert fake_whatsapp.sent == []
 
@@ -180,7 +204,7 @@ def test_restock_alert_not_fired_without_crossing_zero(db_session, fake_whatsapp
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)  # 5 -> 10, never touched zero
+    _adjust_stock_and_alert(db_session, variant.id, 5)  # 5 -> 10, never touched zero
 
     assert fake_whatsapp.sent == []
 
@@ -192,7 +216,7 @@ def test_discount_alert_fires_on_price_drop(db_session, fake_whatsapp):
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_discount=True)
     )
 
-    product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=800))
+    _update_variant_and_alert(db_session, variant.id, VariantUpdateIn(price=800))
 
     assert len(fake_whatsapp.sent) == 1
     assert fake_whatsapp.sent[0]["template_name"] == "wishlist_price_drop"
@@ -205,7 +229,7 @@ def test_discount_alert_not_fired_on_price_increase(db_session, fake_whatsapp):
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_discount=True)
     )
 
-    product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=1200))
+    _update_variant_and_alert(db_session, variant.id, VariantUpdateIn(price=1200))
 
     assert fake_whatsapp.sent == []
 
@@ -217,7 +241,7 @@ def test_discount_alert_not_fired_when_flag_off(db_session, fake_whatsapp):
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_discount=False)
     )
 
-    product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=500))
+    _update_variant_and_alert(db_session, variant.id, VariantUpdateIn(price=500))
 
     assert fake_whatsapp.sent == []
 
@@ -263,7 +287,7 @@ def test_restock_alert_skipped_for_withdrawn_product(db_session, fake_whatsapp):
     product.is_active = False
     db_session.commit()
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     assert fake_whatsapp.sent == []
 
@@ -305,7 +329,7 @@ def test_restock_alert_skipped_for_unverified_phone_even_if_flag_set(db_session,
     db_session.add(Wishlist(customer_id=customer.id, variant_id=variant.id, notify_on_restock=True))
     db_session.commit()
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     assert fake_whatsapp.sent == []
 
@@ -322,7 +346,7 @@ def test_restock_alert_skipped_for_anonymised_customer(db_session, fake_whatsapp
     anonymize_customer(db_session, customer)
     db_session.commit()
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     assert fake_whatsapp.sent == []
 
@@ -475,7 +499,16 @@ def test_restock_alert_fires_after_order_cancellation_restocks_a_sold_out_varian
 
     fake_whatsapp.sent.clear()  # drop the order-confirmation send from place_order above
     order_service.transition_order_status(db_session, order, OrderStatus.CANCELLED, staff_id=None)
+    # F69 — transition_order_status no longer fires the alert itself (a
+    # rollback after this point, before the caller's own commit, used to
+    # leave a shopper told about a restock that was never saved); it now
+    # only stashes which variants crossed 0 -> positive, for the caller
+    # to notify after its own commit — see self_service_cancel /
+    # orders/router.py::admin_update_status, mirrored here directly.
+    restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
     db_session.commit()
+    for restocked_variant_id in restocked_variant_ids:
+        wishlist_service.notify_restock_alerts(db_session, db_session.get(ProductVariant, restocked_variant_id))
 
     restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
     assert len(restock_sends) == 1
@@ -539,9 +572,9 @@ def test_restock_alert_is_suppressed_within_the_cooldown_window(db_session, fake
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)  # 0 -> 5: fires
-    stock_service.adjust_stock(db_session, variant.id, delta=-5)  # 5 -> 0
-    stock_service.adjust_stock(db_session, variant.id, delta=5)  # 0 -> 5 again: suppressed by the cooldown
+    _adjust_stock_and_alert(db_session, variant.id, 5)  # 0 -> 5: fires
+    _adjust_stock_and_alert(db_session, variant.id, -5)  # 5 -> 0
+    _adjust_stock_and_alert(db_session, variant.id, 5)  # 0 -> 5 again: suppressed by the cooldown
 
     restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
     assert len(restock_sends) == 1
@@ -560,10 +593,10 @@ def test_restock_alert_fires_again_once_the_cooldown_expires(db_session, fake_wh
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
-    stock_service.adjust_stock(db_session, variant.id, delta=-5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
+    _adjust_stock_and_alert(db_session, variant.id, -5)
     get_redis().delete(f"{_ALERT_COOLDOWN_KEY_PREFIX}restock:{customer.id}:{variant.id}")  # window "elapses"
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
     assert len(restock_sends) == 2
@@ -580,8 +613,8 @@ def test_discount_alert_has_its_own_independent_cooldown_from_restock(db_session
         payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True, notify_on_discount=True),
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
-    product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=800))
+    _adjust_stock_and_alert(db_session, variant.id, 5)
+    _update_variant_and_alert(db_session, variant.id, VariantUpdateIn(price=800))
 
     assert len([s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]) == 1
     assert len([s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_price_drop"]) == 1
@@ -592,7 +625,10 @@ def test_broker_failure_sending_a_restock_alert_does_not_break_the_stock_adjustm
     send time propagated straight up through `adjust_stock`, turning an
     already-committed stock change into a raw 500 for the staff member
     who made it — the stock change had already saved; only the
-    notification failed."""
+    notification failed. F69 moved the alert call itself out of
+    `adjust_stock` (see its own comment on why), so the guard this test
+    checks now lives in `_adjust_stock_and_alert`'s own second step,
+    matching what products/router.py does after its commit."""
     from app.modules.wishlist import service as wl_service
 
     customer = _make_customer(db_session, phone="+919333300034")
@@ -608,7 +644,7 @@ def test_broker_failure_sending_a_restock_alert_does_not_break_the_stock_adjustm
 
     # Must not raise — the stock change is real and already committed by
     # the time the alert send is even attempted.
-    updated = stock_service.adjust_stock(db_session, variant.id, delta=5)
+    updated = _adjust_stock_and_alert(db_session, variant.id, 5)
     assert updated.stock_qty == 5
 
 
@@ -626,7 +662,7 @@ def test_broker_failure_sending_a_discount_alert_does_not_break_the_price_update
 
     monkeypatch.setattr(wl_service.send_whatsapp_template, "delay", boom)
 
-    updated = product_service.update_variant(db_session, variant.id, VariantUpdateIn(price=500))
+    updated = _update_variant_and_alert(db_session, variant.id, VariantUpdateIn(price=500))
     assert float(updated.price) == 500
 
 
@@ -643,9 +679,9 @@ def test_alert_cooldown_disabled_when_configured_to_zero(db_session, fake_whatsa
         db_session, customer_id=customer.id, payload=WishlistAddIn(variant_id=variant.id, notify_on_restock=True)
     )
 
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
-    stock_service.adjust_stock(db_session, variant.id, delta=-5)
-    stock_service.adjust_stock(db_session, variant.id, delta=5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
+    _adjust_stock_and_alert(db_session, variant.id, -5)
+    _adjust_stock_and_alert(db_session, variant.id, 5)
 
     restock_sends = [s for s in fake_whatsapp.sent if s["template_name"] == "wishlist_back_in_stock"]
     assert len(restock_sends) == 2  # cooldown disabled — nothing suppressed, and no crash

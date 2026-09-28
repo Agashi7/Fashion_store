@@ -521,6 +521,20 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
         update(EmailLog).where(EmailLog.customer_id == customer.id).values(to_email=f"{redacted}@redacted.invalid")
     )
     db.execute(update(WhatsAppLog).where(WhatsAppLog.customer_id == customer.id).values(phone=redacted))
+    # A pentest pass found the redaction above misses every OTP-send log
+    # entirely: customers/router.py::otp_request never passes a
+    # customer_id to send_whatsapp_template (none may exist yet at
+    # first-ever request, and even for a returning login the call site
+    # never looks one up), so every login OTP's own WhatsAppLog row has
+    # customer_id NULL and carries the real phone number with nothing
+    # above ever reaching it. Matches on the phone value itself instead —
+    # reliable going forward now that otp_request always normalizes
+    # before sending/logging (see that fix's own comment); a pre-fix row
+    # holding a raw, non-canonical variant of the number predates that
+    # guarantee and isn't retroactively caught here.
+    db.execute(
+        update(WhatsAppLog).where(WhatsAppLog.customer_id.is_(None), WhatsAppLog.phone == original_phone).values(phone=redacted)
+    )
     _redact_webhook_logs_for_customer(db, customer.id)
     _redact_manual_order_audit_logs_for_customer(db, customer.id)
 
