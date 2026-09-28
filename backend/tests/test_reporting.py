@@ -305,8 +305,8 @@ def test_dashboard_active_visitors_last_30_min_excludes_older_events(db_session)
 
     from app.modules.analytics import service as analytics_service
 
-    analytics_service.record_event(db_session, visitor_id="live-visitor-1", event_type=AnalyticsEventType.VISIT)
-    analytics_service.record_event(db_session, visitor_id="live-visitor-2", event_type=AnalyticsEventType.VISIT)
+    analytics_service.record_visit(db_session, visitor_id="live-visitor-1")
+    analytics_service.record_visit(db_session, visitor_id="live-visitor-2")
 
     summary = reporting_service.get_dashboard_summary(db_session)
     assert summary.active_visitors_last_30_min == 2  # the 2-hour-old one is excluded

@@ -4355,6 +4355,111 @@ version above:
   cap, and a real advance-amount setting change that no longer 409'd an
   existing order — all self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F62 — Analytics module pentest: nine findings fixed)
+
+- **Nine findings from an adversarial pentest pass, fixed on request** —
+  the storefront analytics module (F20: visit/conversion tracking behind
+  the admin dashboard's Shop Visitor and conversion-rate KPIs).
+- **Medium — the per-visitor rate limit was trivially bypassed.**
+  `visitor_id` on `POST /analytics/visit` and `/analytics/order-placed`
+  is entirely caller-supplied; the only abuse guard was a 20-events/hour
+  cap keyed on it, so rotating the id on every request (free for a
+  scripted attacker, something the real frontend never does) bypassed
+  the cap completely. Fixed with a second, coarser limit keyed on the
+  request's own IP (100/hour — generous enough that a real shared IP,
+  an office or campus NAT, isn't falsely blocked).
+- **Medium — `order-placed` recorded a "conversion" with no real order
+  behind it.** The endpoint took the caller's word for it that a sale
+  happened — no order id, no validation at all — so an unlimited number
+  of fabricated conversions could be POSTed, pushing the dashboard's
+  conversion rate past 100%. Fixed: `OrderEventIn` now requires a real
+  `order_id`, validated server-side (`analytics/service.py::
+  record_order_placed`) against the real `orders` table — a forged
+  conversion now costs an attacker a fake order in the same database the
+  store owner already watches, not a free POST. A new partial unique
+  index on `AnalyticsEvent.order_id` (migration applied) makes it
+  idempotent too: replaying the same real order id is a clean 409, not
+  another counted conversion.
+- **Medium — a COD-token-advance order counted as a sale before anyone
+  paid** (and, digging into why: the storefront checkout page never let
+  a shopper pay one at all). `orders/service.py::place_order` requires
+  a real gateway payment for the advance on a `cod_token_advance` order,
+  exactly like `prepaid_full` — but checkout/page.tsx's own
+  "does this need Razorpay?" check only ever tested for
+  `prepaid_full`, so a token-advance order fell into the
+  already-confirmed branch and fired a conversion immediately, while
+  the shopper had no way to actually pay the advance from the page.
+  Fixed on both sides: the checkout page now opens Razorpay for
+  `cod_token_advance` too (with its own "advance received, rest due on
+  delivery" messaging once paid), and `get_customer_overview`'s
+  conversion count now re-checks each order's *current* status at read
+  time — not a snapshot frozen when the event was recorded — excluding
+  anything still PLACED (unpaid) or CANCELLED. This is also what closes
+  the two Low findings below without needing to change *when* the
+  ping fires: a webhook race (the client's own success ping can arrive
+  before the async webhook confirms the order) no longer risks losing a
+  real conversion, since the read-time check simply waits for the order
+  to actually reach CONFIRMED; and an order cancelled *after* being
+  counted correctly stops counting from that point on.
+- **Low — `total_customers` counted guest-checkout rows and DPDP-deleted
+  accounts.** `new_customers` was already careful to exclude
+  `is_guest` rows; the running total wasn't, and also didn't exclude
+  accounts a deletion request had anonymised
+  (`compliance/service.py::anonymize_customer` sets `is_active=False`).
+  Both inflated the headline number with people who either never
+  signed up or explicitly asked to be forgotten. Fixed by applying the
+  same `is_guest`/`is_active` filter consistently to both the current
+  total and its own period-over-period baseline.
+- **Low — a NUL byte (or any control character) in `visitor_id` reached
+  Postgres as a raw, uncaught error.** The frontend only ever generates
+  a `crypto.randomUUID()`; the schema accepted any string of the right
+  length. Fixed with a charset validator matching that actual shape.
+- **Low — `crypto.randomUUID()` and localStorage/sessionStorage access
+  had nothing catching a real failure.** `crypto.randomUUID` isn't
+  available on a plain-HTTP origin in several real browsers (not just a
+  hypothetical old one), and a browser blocking storage (private mode,
+  a locked-down policy) throws on read/write — neither was wrapped, so
+  either reached a page-level error boundary for what's meant to be a
+  best-effort, silent ping. Fixed with a same-shape fallback id
+  generator and a try/catch around every storage access in
+  `lib/analytics/visitor-id.ts` and `lib/analytics/track.ts`.
+- **Low — the rate limiter's own INCR-then-EXPIRE could leave a counter
+  with no expiry forever.** A crash between the two Redis calls (this
+  process's own crash, not Redis's) left the key permanently un-expiring
+  — the same shape the OTP/contact-form/staff-login limiters elsewhere
+  in this codebase still use, not fixed here since only this module was
+  in scope this round. Fixed in this module with `SET ... NX EX` before
+  the first `INCR`, so the counter is never observably created without
+  its TTL.
+- **New `order_id` column + partial unique index on `analytics_events`**
+  (migration `b7f3d9a1c542`) — the only schema change this round, same
+  pattern as `data_requests`' own "one PENDING per (customer, type)"
+  index from the compliance round. `OrderEventIn` gained a required
+  `order_id` field; `openapi.schema.json`/`schema.d.ts` regenerated to
+  match, though nothing currently type-checks against it directly
+  (the frontend calls this endpoint through a plain axios `.post`, not
+  a generated-type wrapper) — kept in sync regardless, same reasoning
+  as the compliance round's own C7 fix.
+- **26 new backend regression tests** across `test_analytics.py` (plus
+  two call-site updates in `test_reporting.py`); every one of the nine
+  fixes was individually reverted and confirmed to reproduce its exact
+  reported symptom — the rate-limit bypass via rotating visitor_id, a
+  raw `IntegrityError` from an unvalidated fake/cancelled/replayed
+  order id, a still-unpaid order counting as a sale, a cancelled order
+  still counting, guest/deleted accounts inflating the customer total —
+  before being restored. 576 backend tests all pass. `tsc --noEmit`,
+  `eslint`, and a clean production build all pass (no frontend test
+  harness exists in this project — the storefront's own tracking code
+  has no unit tests to update, verified instead by the type system and
+  a live backend run). Migration applied and verified against the real
+  Postgres schema (`\d analytics_events`). Verified live end-to-end
+  against the real running API and database: a real NUL-byte rejection,
+  a real fake-order 404, a real confirmed-order conversion recorded
+  exactly once in Postgres, a real concurrent-request race on the same
+  order id resolving to one 204 and one clean 409, and the IP-based
+  limit actually tripping under 105 requests with a fresh visitor_id
+  each time — all self-created rows cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -5876,3 +5981,40 @@ version above:
       end-to-end against the real running API, including a genuine
       concurrent-request race for the pincode fix fired over real
       threads; all self-created rows cleaned up, zero left behind.
+- [x] **F62 — Analytics module pentest: nine findings fixed**: the
+      storefront visit/conversion-tracking module behind the admin
+      dashboard's Shop Visitor and conversion-rate KPIs. Medium: the
+      per-visitor rate limit was trivially bypassed by rotating the
+      caller-supplied `visitor_id` on every request (now backed by a
+      second, IP-keyed limit); `order-placed` recorded a "conversion"
+      with no real order behind it at all, letting an unlimited number
+      of fabricated conversions push the rate past 100% (now requires a
+      real, validated order id, idempotent via a new partial unique
+      index — migration applied); a COD-token-advance order counted as
+      a sale before anyone paid, and — the deeper bug underneath it —
+      the storefront checkout page never actually let a shopper pay a
+      token advance at all (fixed on both sides: checkout now opens
+      Razorpay for `cod_token_advance` too, and the conversion count
+      re-checks each order's *current* status at read time rather than
+      trusting a write-time snapshot, which also fixes a webhook race
+      and a cancelled-order-still-counting bug for free). Low:
+      `total_customers` counted guest-checkout rows and DPDP-deleted
+      accounts the same way `new_customers` was already careful not to;
+      a NUL byte in `visitor_id` reached Postgres as a raw error instead
+      of a validation one; `crypto.randomUUID()` and storage access had
+      nothing catching a real failure in browsers that block either;
+      the rate limiter's own INCR-then-EXPIRE could leave a counter
+      with no expiry forever on a crash between the two calls (fixed in
+      this module with an atomic `SET NX EX` before the first `INCR`).
+      26 new regression tests, each fix individually reverted and
+      confirmed to reproduce its exact symptom before being restored;
+      576 backend tests all pass. `tsc --noEmit`, `eslint`, and a clean
+      production build all pass (no frontend test harness exists in
+      this project). One new required field (`order_id` on
+      `OrderEventIn`) — schema/`schema.d.ts` regenerated. Migration
+      applied and verified against the real Postgres schema. Verified
+      live end-to-end against the real running API and database,
+      including a real concurrent-request race on the same order id
+      and the IP-based limit actually tripping under 105 requests with
+      a fresh visitor_id each time; all self-created rows cleaned up,
+      zero left behind.

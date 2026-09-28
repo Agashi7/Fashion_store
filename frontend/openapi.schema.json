@@ -10559,12 +10559,20 @@
                         "type": "string",
                         "maxLength": 64,
                         "minLength": 8,
+                        "pattern": "^[A-Za-z0-9-]+$",
                         "title": "Visitor Id"
+                    },
+                    "order_id": {
+                        "type": "string",
+                        "maxLength": 36,
+                        "minLength": 36,
+                        "title": "Order Id"
                     }
                 },
                 "type": "object",
                 "required": [
-                    "visitor_id"
+                    "visitor_id",
+                    "order_id"
                 ],
                 "title": "OrderEventIn"
             },
@@ -13658,6 +13666,7 @@
                         "type": "string",
                         "maxLength": 64,
                         "minLength": 8,
+                        "pattern": "^[A-Za-z0-9-]+$",
                         "title": "Visitor Id"
                     }
                 },

@@ -3362,6 +3362,8 @@ export interface components {
         OrderEventIn: {
             /** Visitor Id */
             visitor_id: string;
+            /** Order Id */
+            order_id: string;
         };
         /** OrderItemOut */
         OrderItemOut: {

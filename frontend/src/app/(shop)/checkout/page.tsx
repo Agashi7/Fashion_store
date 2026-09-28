@@ -139,18 +139,30 @@ export default function CheckoutPage() {
       });
       setPlacedOrder(order);
       fetchCart(); // reflects the now-cleared (COD/fully-wallet-covered) or unchanged (prepaid, partly owed) cart
-      // F57 — wallet balance can cover a "prepaid" order in full, in
-      // which case place_order already confirmed it with nothing left
-      // to charge through the gateway (payment_status "paid") — only
-      // open Razorpay when there's actually a remainder to collect.
-      if (order.payment_type === "prepaid_full" && order.payment_status !== "paid") {
+      // F57 — wallet balance can cover an order in full, in which case
+      // place_order already confirmed it with nothing left to charge
+      // through the gateway (payment_status "paid") — only open
+      // Razorpay when there's actually a remainder to collect.
+      //
+      // A pentest pass found `cod_token_advance` orders were missing
+      // from this condition entirely: the order sits at PLACED,
+      // awaiting exactly the same online-advance payment a prepaid_full
+      // order awaits (orders/service.py::place_order — a token advance
+      // requires a real gateway payment, only the *rest* is COD), but
+      // this page never opened Razorpay for it, so there was no way to
+      // actually pay the advance from checkout at all.
+      const needsGatewayPayment =
+        (order.payment_type === "prepaid_full" || order.payment_type === "cod_token_advance") &&
+        order.payment_status !== "paid";
+      if (needsGatewayPayment) {
         await initiatePayment(order);
       } else {
         // A COD order (or any order wallet covered in full) is
         // CONFIRMED the moment it's placed (no payment step) — that's
-        // the real conversion. A prepaid order with a remainder isn't
-        // one yet; see initiatePayment's onSuccess for that case instead.
-        pingOrderPlaced();
+        // the real conversion. An order still awaiting a gateway
+        // payment isn't one yet; see initiatePayment's onSuccess for
+        // that case instead.
+        pingOrderPlaced(order.id);
       }
     } catch (err) {
       setPlaceError(errorMessage(err, "Could not place the order."));
@@ -178,7 +190,7 @@ export default function CheckoutPage() {
         contactPhone: loggedIn ? undefined : guestPhone,
         onSuccess: () => {
           setPaymentStatus("success");
-          pingOrderPlaced(); // the real conversion moment for a prepaid order
+          pingOrderPlaced(order.id); // the real conversion moment for a gateway-paid order
         },
         onFailure: (response: RazorpayFailureResponse) => {
           setPaymentStatus("failed");
@@ -193,12 +205,18 @@ export default function CheckoutPage() {
   }
 
   if (placedOrder) {
-    // F57 — wallet balance can fully cover a "prepaid" order, in which
-    // case place_order already confirmed it and there's no gateway
-    // step left (payment_status "paid") — that's not the "awaiting
-    // Razorpay" case the rest of this block is written for.
+    // F57 — wallet balance can fully cover an order, in which case
+    // place_order already confirmed it and there's no gateway step left
+    // (payment_status "paid") — that's not the "awaiting Razorpay" case
+    // the rest of this block is written for. `cod_token_advance` needs
+    // this exact same gateway UI as `prepaid_full` (see
+    // handlePlaceOrder's own comment on why) — only the *messaging*
+    // differs once payment succeeds, since a token-advance order still
+    // has a COD remainder due on delivery.
     const isWalletCovered = placedOrder.wallet_amount_used >= placedOrder.total;
-    const isPrepaid = placedOrder.payment_type === "prepaid_full" && !isWalletCovered;
+    const isTokenAdvance = placedOrder.payment_type === "cod_token_advance";
+    const needsGatewayPayment =
+      (placedOrder.payment_type === "prepaid_full" || isTokenAdvance) && !isWalletCovered;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
         <h1 className="text-xl font-semibold text-ink">Order placed</h1>
@@ -214,19 +232,21 @@ export default function CheckoutPage() {
             Fully paid with your wallet balance — nothing left to pay.
           </p>
         )}
-        {!isPrepaid && !isWalletCovered && (
+        {!needsGatewayPayment && !isWalletCovered && (
           <p className="text-sm text-ink">Pay cash on delivery. We&rsquo;ll send updates as your order moves.</p>
         )}
 
-        {isPrepaid && paymentStatus === "opening" && (
+        {needsGatewayPayment && paymentStatus === "opening" && (
           <p className="text-sm text-ink-soft">Opening the secure payment window…</p>
         )}
-        {isPrepaid && paymentStatus === "success" && (
+        {needsGatewayPayment && paymentStatus === "success" && (
           <p className="rounded-md bg-good-soft px-4 py-3 text-sm text-good">
-            Payment received — confirming your order. We&rsquo;ll message you on WhatsApp once it&rsquo;s confirmed.
+            {isTokenAdvance
+              ? "Advance received — confirming your order. The rest is payable on delivery."
+              : "Payment received — confirming your order. We’ll message you on WhatsApp once it’s confirmed."}
           </p>
         )}
-        {isPrepaid && (paymentStatus === "dismissed" || paymentStatus === "failed") && (
+        {needsGatewayPayment && (paymentStatus === "dismissed" || paymentStatus === "failed") && (
           <div className="flex flex-col items-center gap-2">
             <p className="rounded-md bg-warn-soft px-4 py-3 text-sm text-warn">
               {paymentStatus === "dismissed"
