@@ -4871,6 +4871,29 @@
                             ],
                             "title": "Status"
                         }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 500,
+                            "minimum": 1,
+                            "default": 100,
+                            "title": "Limit"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 0,
+                            "title": "Offset"
+                        }
                     }
                 ],
                 "responses": {
@@ -7812,7 +7835,8 @@
                     "pending",
                     "collected",
                     "remitted",
-                    "discrepancy"
+                    "discrepancy",
+                    "voided"
                 ],
                 "title": "CODRemittanceStatus"
             },
@@ -9195,12 +9219,15 @@
                 "properties": {
                     "courier_partner": {
                         "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1,
                         "title": "Courier Partner"
                     },
                     "tracking_number": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -9211,7 +9238,8 @@
                     "awb_number": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -10441,13 +10469,15 @@
                 "properties": {
                     "collected_amount": {
                         "type": "number",
+                        "maximum": 99999999.99,
                         "exclusiveMinimum": 0.0,
                         "title": "Collected Amount"
                     },
                     "courier_partner": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -11878,6 +11908,7 @@
                 "properties": {
                     "remitted_amount": {
                         "type": "number",
+                        "maximum": 99999999.99,
                         "exclusiveMinimum": 0.0,
                         "title": "Remitted Amount"
                     }

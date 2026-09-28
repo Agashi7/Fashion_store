@@ -4460,6 +4460,143 @@ version above:
   limit actually tripping under 105 requests with a fresh visitor_id
   each time — all self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F63 — Logistics module pentest: eleven findings fixed)
+
+- **Eleven findings from an adversarial pentest pass, fixed on request** —
+  the courier-assignment and COD cash-reconciliation module (Module
+  10.4/10.5, WP11): `logistics/service.py`, its router, and the two
+  order-service entry points that call into it (`assign_courier`,
+  `create_manual_order`'s token-advance handling).
+- **High — a short-paid COD collection could be laundered into a clean
+  REMITTED.** Neither `mark_collected` nor `record_remittance` checked
+  the remittance's *current* status before running — re-running
+  `mark_collected` after a DISCREPANCY (or a REMITTED) had already been
+  recorded silently overwrote the collected amount, and from there a
+  matching remit call cleared it to REMITTED with nothing left showing
+  the original shortfall ever happened. Fixed: `mark_collected` now only
+  runs from PENDING or COLLECTED, and `record_remittance` only from
+  COLLECTED — once a discrepancy is flagged, it's a terminal, reviewed
+  record, not another unaudited overwrite of it (this same status check
+  also closes finding #6 below, since a re-run "second remittance" is
+  exactly the same shape of bug).
+- **High — the collected amount was never compared against what the
+  order actually owes.** A ₹1 collection on a ₹5,000 order was recorded
+  as a clean COLLECTED, identical in every way to a correct one, with no
+  signal anywhere that anything was wrong — COD-5's own mismatch check
+  only ever ran at the *remit* step, one step too late. Fixed:
+  `mark_collected` now flags DISCREPANCY immediately when the collected
+  amount doesn't match `expected_collection_amount`, the same COD-5
+  philosophy the remit step already used.
+- **Medium — cash could be "collected" before the order had even
+  shipped.** The only status check was "not CANCELLED" — an order still
+  PLACED/CONFIRMED/PACKED/SHIPPED (nothing had reached the customer yet)
+  could still have cash recorded against it. Fixed with a
+  `_COLLECTABLE_STATUSES` gate (OUT_FOR_DELIVERY or DELIVERED only);
+  this also closes a second gap for free, since a COD_TOKEN_ADVANCE
+  order can only reach either status after its advance is actually paid.
+- **Medium — cancelling an order left its COD remittance stranded at
+  PENDING forever**, permanently visible in the "pending collection"
+  queue for cash that would now never be collected. Fixed with a new
+  `CODRemittanceStatus.VOIDED`, set by a new
+  `void_pending_remittance(db, order)` called from
+  `transition_order_status` on the move to CANCELLED — only ever touches
+  a remittance still PENDING; once cash has actually been recorded
+  against it, cancelling the order afterward doesn't erase that history.
+  No migration needed: `cod_remittances.status` has no DB-level CHECK
+  constraint, just a plain `VARCHAR` sized for `"discrepancy"`, so the
+  new value fits as a pure code-level change.
+- **Medium — a second (or partial) remittance silently overwrote the
+  first instead of being rejected.** A courier paying in two
+  installments had the second entry replace, not add to, the first, with
+  nothing left showing it ever came in two parts. Multi-installment
+  remittances are a genuine feature this module doesn't support (not
+  built here, same "don't half-build an undecided feature" scope
+  decision as `create_manual_order`'s own "no coupon support" comment);
+  fixed by converting the silent overwrite into a clean rejection — see
+  the status-check fix above.
+- **Medium — `create_manual_order`'s token-advance amount was never
+  capped at the order's own total.** `place_order`'s own COD_TOKEN_ADVANCE
+  handling already clamps to `min(advance_setting, payable_total)`; the
+  staff-facing manual-order path used the raw, unclamped setting, so a
+  ₹30 manual order against a ₹50 advance setting created a Payment for
+  more than the order actually owed — which `payments/service.py::
+  create_payment_order` then permanently refused to quote (it never lets
+  a gateway payment exceed the payable total), leaving the order stuck
+  with no way to actually pay the advance. Fixed with the same
+  `min(...)` clamp `place_order` already uses.
+- **Medium — courier assignment had no cancelled-order guard and
+  accepted whitespace-only names.** `assign_courier` let a courier be
+  assigned to an already-cancelled order (fulfillment data the order
+  would never need again); `CourierAssignIn.courier_partner`'s
+  `min_length=1` was satisfied by a single space. Fixed with an explicit
+  CANCELLED check (same reasoning as `mark_collected`'s own cancelled
+  check) and a validator that strips and rejects an all-whitespace value
+  (same pattern as `compliance/schemas.py::RejectDataRequestIn.reason`).
+- **Low — no upper bound on collected/remitted amounts or courier
+  fields.** `collected_amount`/`remitted_amount` had no ceiling — the
+  backing columns are `Numeric(10, 2)`, so a value at or above `10**8`
+  overflowed at the database level as a raw, uncaught error instead of a
+  clean validation one; `courier_partner`/`tracking_number`/`awb_number`
+  had no `max_length` against their `varchar(100)` columns, same
+  failure mode. Fixed with `le=99_999_999.99` and `max_length=100`
+  everywhere the columns require it.
+- **Low — collected/remitted amounts compared as raw, unrounded
+  floats.** 100.004 collected vs. 100.001 remitted both store as
+  ₹100.00 once actually saved (the columns are `Numeric(10, 2)`) but
+  compared as different numbers, flagging a false DISCREPANCY for two
+  amounts that are the same in the database. Fixed with a `_round2`
+  helper that quantizes both sides to the column's own precision before
+  comparing.
+- **Info — `list_remittances` had no pagination and ran two extra
+  queries per row.** Every remittance ever created was returned on one
+  request, each with its own separate order and payment lookup — no
+  limit at all, and O(n) queries for n rows. Fixed with `limit`/`offset`
+  query params (default 100, capped at 500) and batch-loading the orders
+  and paid-advance totals for the whole page in two queries total,
+  instead of two per row.
+- **New `CODRemittanceStatus.VOIDED` enum member** — no migration, per
+  above. `CourierAssignIn`, `MarkCollectedIn`, and `RecordRemittanceIn`
+  all gained field-level bounds; `list_cod_remittances` gained `limit`/
+  `offset` query params — `openapi.schema.json`/`schema.d.ts`
+  regenerated to match. The admin COD page's `STATUS_LABEL`/
+  `STATUS_STYLE`/`STATUS_TABS` maps (all keyed by the full
+  `CODRemittanceStatus` union, so `tsc` itself catches a missing status)
+  gained a muted "Voided" entry and its own filter tab. Its own
+  `listRemittances` call was replaced with a new `listAllRemittances`
+  that pages through the endpoint's new default limit — the page's KPI
+  totals and its own client-side pagination both depend on seeing every
+  remittance, not the first 100, and the fix would otherwise have
+  silently truncated both once a store passed 100 COD orders.
+- **28 new backend regression tests** across `test_logistics.py` (plus a
+  status-advancement fixture update in `test_logistics_router.py`);
+  every one of the ten testable fixes was individually reverted and
+  confirmed to reproduce its exact reported symptom — the laundered
+  discrepancy, the uncompared under-collection, cash collected before
+  shipping, a remittance stranded on a cancelled order, a silently
+  overwritten second remittance, an uncapped manual-order advance, a
+  courier assigned to a cancelled order or given a whitespace-only name,
+  the missing field bounds, the rounding false-positive, and pagination
+  not actually limiting results — before being restored; the row-lock
+  fix (`with_for_update()`, same pattern as the wallet/compliance
+  modules) is a no-op on SQLite by design and was instead verified
+  functionally during the live-Postgres pass below. 592 backend tests
+  all pass. `tsc --noEmit`, `eslint`, and a clean production build all
+  pass. No migration needed (verified against the real Postgres schema —
+  `cod_remittances.status` has no CHECK constraint). Verified live
+  end-to-end against the real running API and database: a real 400 on
+  collecting before dispatch, a real immediate DISCREPANCY on
+  under-collection, a real 400 re-collecting after a discrepancy and
+  re-remitting after one, a real VOIDED transition on cancelling a
+  PENDING order, a real 400 assigning a courier to a cancelled order and
+  a real 422 on a whitespace-only one, real 422s on the new field
+  bounds, a real capped manual-order advance payment, and real
+  pagination actually limiting a result set — all self-created rows
+  cleaned up, zero left behind. Also manually verified in a real
+  browser against the admin COD page: signed in as a real staff
+  account, filtered to the new "Voided" tab, and confirmed the muted
+  status pill renders correctly with no stray action buttons and
+  accurate KPI totals.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6018,3 +6155,40 @@ version above:
       and the IP-based limit actually tripping under 105 requests with
       a fresh visitor_id each time; all self-created rows cleaned up,
       zero left behind.
+- [x] **F63 — Logistics module pentest: eleven findings fixed**: the
+      courier-assignment and COD cash-reconciliation module (WP11).
+      High: a short-paid collection could be laundered into a clean
+      REMITTED by re-running `mark_collected`/`record_remittance` after
+      a discrepancy was already flagged (now only runs from a status
+      that makes sense — this also fixes a silently-overwritten second
+      remittance, the same bug shape); the collected amount was never
+      compared against what the order actually owes, so a ₹1 collection
+      on a ₹5,000 order recorded as a clean COLLECTED (now flags
+      DISCREPANCY immediately, matching COD-5's own remit-side check).
+      Medium: cash could be "collected" before the order had even
+      shipped (now gated to OUT_FOR_DELIVERY/DELIVERED); cancelling an
+      order left its COD remittance stranded at PENDING forever (new
+      VOIDED status, no migration needed — no DB CHECK constraint on
+      the column); a manual order's token-advance payment was never
+      capped at the order's own total, leaving it permanently unpayable
+      (now clamped like the online checkout already is); courier
+      assignment had no cancelled-order guard and accepted
+      whitespace-only names. Low: no upper bound on collected/remitted
+      amounts or courier text fields (now bounded to match their DB
+      columns); amounts compared as raw, unrounded floats, flagging a
+      false discrepancy for two numbers that store identically. Info:
+      `list_remittances` had no pagination and ran two extra queries per
+      row (now paginated and batch-loaded). 28 new regression tests,
+      every testable fix individually reverted and confirmed to
+      reproduce its exact symptom before being restored; 592 backend
+      tests all pass. `tsc --noEmit`, `eslint`, and a clean production
+      build all pass. New `CODRemittanceStatus.VOIDED` value and
+      `limit`/`offset` query params — `openapi.schema.json`/
+      `schema.d.ts` regenerated; the admin COD page's status maps and
+      its full-fetch helper updated to match (a missing status would
+      now fail `tsc`, and the page would otherwise have silently
+      truncated its own KPI totals past 100 COD orders). No migration
+      needed. Verified live end-to-end against the real running API and
+      database — all self-created rows cleaned up, zero left behind —
+      and manually in a real browser against the admin COD page's new
+      "Voided" filter tab.

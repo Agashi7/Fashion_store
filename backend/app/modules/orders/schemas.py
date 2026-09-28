@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.modules.cart.checkout_schemas import InlineAddressIn
 from app.modules.customers.schemas import AddressOut
@@ -30,9 +30,24 @@ class AdminStatusUpdateIn(BaseModel):
 
 
 class CourierAssignIn(BaseModel):
-    courier_partner: str
-    tracking_number: str | None = None
-    awb_number: str | None = None
+    # A pentest pass found none of these three had a max length — the
+    # backing columns (orders.courier_partner/tracking_number/awb_number)
+    # are all `varchar(100)`, so anything longer reached Postgres as a
+    # raw, uncaught error instead of a clean validation one.
+    # `courier_partner` also accepted whitespace-only text (`min_length=1`
+    # is satisfied by a single space) — same fix, and same pattern, as
+    # compliance/schemas.py::RejectDataRequestIn.reason.
+    courier_partner: str = Field(..., min_length=1, max_length=100)
+    tracking_number: str | None = Field(default=None, max_length=100)
+    awb_number: str | None = Field(default=None, max_length=100)
+
+    @field_validator("courier_partner")
+    @classmethod
+    def _reject_whitespace_only(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Courier partner cannot be empty")
+        return stripped
 
 
 class ManualOrderItemIn(BaseModel):

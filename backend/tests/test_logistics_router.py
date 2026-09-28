@@ -69,6 +69,15 @@ def test_courier_assignment_and_cod_reconciliation_flow_via_http(client, db_sess
     assert resp.json()["status"] == "pending"
     expected_amount = resp.json()["expected_amount"]  # order total (₹800 + GST), no advance to deduct
 
+    # Cash can only be recorded as collected once the courier has
+    # actually reached the customer (logistics/service.py's own
+    # _COLLECTABLE_STATUSES comment).
+    for target_status in ("packed", "shipped", "out_for_delivery"):
+        resp = client.patch(
+            f"/api/v1/orders/admin/{order.id}/status", json={"status": target_status}, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+
     resp = client.post(
         f"/api/v1/logistics/cod-remittances/{order.id}/collect",
         json={"collected_amount": expected_amount},

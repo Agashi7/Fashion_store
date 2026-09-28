@@ -26,7 +26,15 @@ class CODRemittanceStatus(str, enum.Enum):
     PENDING = "pending"  # cash not yet reported collected
     COLLECTED = "collected"  # courier holds the cash, not yet remitted to the store
     REMITTED = "remitted"  # remitted_amount matches collected_amount
-    DISCREPANCY = "discrepancy"  # remitted_amount differs from collected_amount (COD-5)
+    DISCREPANCY = "discrepancy"  # collected/remitted amount doesn't match what's owed (COD-5)
+    # A pentest pass found a cancelled order's still-PENDING remittance
+    # was left exactly as-is — the reconciliation screen had no way to
+    # tell "still waiting on the courier" from "this order was cancelled,
+    # there's nothing to collect." orders/service.py::transition_order_status
+    # moves a PENDING remittance here when its order is cancelled; a
+    # remittance where cash already changed hands (COLLECTED/DISCREPANCY/
+    # REMITTED) is left untouched regardless.
+    VOIDED = "voided"
 
 
 class CODRemittance(UUIDPKMixin, TimestampMixin, Base):

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
-import { listRemittances, markCollected, recordRemittance } from "@/lib/api/admin-logistics";
+import { listAllRemittances, markCollected, recordRemittance } from "@/lib/api/admin-logistics";
 import type { CODRemittance, CODRemittanceStatus } from "@/lib/api/admin-logistics";
 import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order } from "@/lib/api/admin-orders";
@@ -16,17 +16,31 @@ const STATUS_LABEL: Record<CODRemittanceStatus, string> = {
   collected: "Collected",
   remitted: "Remitted",
   discrepancy: "Discrepancy",
+  // Set when the order is cancelled while its remittance is still
+  // pending (logistics/service.py::void_pending_remittance) — a closed,
+  // no-action-needed row, not a mismatch, so it gets its own muted style
+  // rather than reusing "discrepancy"'s danger color.
+  voided: "Voided",
 };
 // Same semantic-color convention as every other admin status pill:
 // neutral until collected, accent while awaiting remittance, good once
-// remitted, danger for a real mismatch (collected != expected).
+// remitted, danger for a real mismatch (collected != expected), muted
+// for a voided (order cancelled) row that needs no further action.
 const STATUS_STYLE: Record<CODRemittanceStatus, string> = {
   pending: "border border-line text-ink-soft",
   collected: "bg-accent/10 text-accent",
   remitted: "bg-good-soft text-good",
   discrepancy: "bg-danger/10 text-danger",
+  voided: "bg-line/40 text-ink-soft",
 };
-const STATUS_TABS: (CODRemittanceStatus | "all")[] = ["all", "pending", "collected", "discrepancy", "remitted"];
+const STATUS_TABS: (CODRemittanceStatus | "all")[] = [
+  "all",
+  "pending",
+  "collected",
+  "discrepancy",
+  "remitted",
+  "voided",
+];
 const PAGE_SIZE = 10;
 
 export default function LogisticsPage() {
@@ -42,7 +56,7 @@ export default function LogisticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    const [remittanceRows, orders] = await Promise.all([listRemittances(), listAdminOrders()]);
+    const [remittanceRows, orders] = await Promise.all([listAllRemittances(), listAdminOrders()]);
     setRemittances(remittanceRows);
     setOrdersById(Object.fromEntries(orders.map((o) => [o.id, o])));
   }
@@ -56,7 +70,7 @@ export default function LogisticsPage() {
   // totals across all of them, and status filtering happens client-side
   // so switching tabs doesn't need a re-fetch.
   useEffect(() => {
-    Promise.all([listRemittances(), listAdminOrders()])
+    Promise.all([listAllRemittances(), listAdminOrders()])
       .then(([remittanceRows, orders]) => {
         setRemittances(remittanceRows);
         setOrdersById(Object.fromEntries(orders.map((o) => [o.id, o])));

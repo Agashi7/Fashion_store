@@ -2439,7 +2439,7 @@ export interface components {
          * CODRemittanceStatus
          * @enum {string}
          */
-        CODRemittanceStatus: "pending" | "collected" | "remitted" | "discrepancy";
+        CODRemittanceStatus: "pending" | "collected" | "remitted" | "discrepancy" | "voided";
         /** CartItemOut */
         CartItemOut: {
             /** Id */
@@ -7209,6 +7209,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["CODRemittanceStatus"] | null;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;

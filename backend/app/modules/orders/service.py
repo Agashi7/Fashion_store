@@ -16,7 +16,7 @@ from app.modules.cart.service import get_cart_detail
 from app.modules.coupons.service import ScopedCartLine, apportion_discount_by_scope, redeem_coupon
 from app.modules.customers.models import Address, Customer
 from app.modules.customers.service import get_or_create_guest_customer
-from app.modules.logistics.service import create_remittance_for_order
+from app.modules.logistics.service import create_remittance_for_order, void_pending_remittance
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import ManualOrderCreateIn, PlaceOrderIn
@@ -103,6 +103,15 @@ def transition_order_status(
         )
     if new_status == OrderStatus.CANCELLED:
         _restock_cancelled_order(db, order)
+        # A pentest pass found a cancelled order's COD remittance row
+        # (if one existed and nothing had been collected on it yet) was
+        # simply left at PENDING forever — the reconciliation screen had
+        # no way to tell "still waiting on the courier" from "this order
+        # was cancelled, there's nothing to collect." A remittance
+        # already COLLECTED/DISCREPANCY/REMITTED is left alone: once cash
+        # has actually changed hands, that history stays real regardless
+        # of what happens to the order afterward.
+        void_pending_remittance(db, order)
     order.status = new_status
     db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
     db.flush()
@@ -116,7 +125,16 @@ def assign_courier(
     a 3PL like Delhivery/ST Courier/India Post), on the same
     courier_partner/tracking_number/awb_number columns a future automated
     3PL integration could populate without a schema change. Does not
-    commit — the caller pairs this with its own audit_log row."""
+    commit — the caller pairs this with its own audit_log row.
+
+    A pentest pass found this had no status check at all — a courier
+    could be (re)assigned to an order that's already CANCELLED, with
+    nothing left to ship. Same "don't let staff mutate a cancelled
+    order's fulfillment data" reasoning as
+    logistics/service.py::mark_collected's own cancelled check.
+    """
+    if order.status == OrderStatus.CANCELLED:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot assign a courier to a cancelled order")
     order.courier_partner = courier_partner
     order.tracking_number = tracking_number
     order.awb_number = awb_number
@@ -480,8 +498,19 @@ def create_manual_order(
 
     db.add(OrderStatusLog(order_id=order.id, status=OrderStatus.PLACED, changed_by_staff_id=staff_id))
 
+    # A pentest pass found this used the raw advance setting unclamped,
+    # unlike place_order's own `min(cod_token_advance_amount, payable_total)`
+    # — a manual order smaller than the configured advance (e.g. a ₹30
+    # order against a ₹50 advance setting) created a Payment for more
+    # than the order actually owed. payments/service.py::create_payment_order
+    # already refuses to quote a gateway payment above the order's payable
+    # total, so that advance could never actually be paid — the order was
+    # stuck. Manual orders have no wallet redemption, so `total` alone is
+    # the full payable amount here (no `wallet_amount_used` to subtract).
     payment_amount = (
-        settings_row.cod_token_advance_amount if payment_type == PaymentType.COD_TOKEN_ADVANCE else total
+        min(Decimal(str(settings_row.cod_token_advance_amount)), Decimal(str(total)))
+        if payment_type == PaymentType.COD_TOKEN_ADVANCE
+        else total
     )
     db.add(Payment(order_id=order.id, payment_type=payment_type, amount=payment_amount))
 

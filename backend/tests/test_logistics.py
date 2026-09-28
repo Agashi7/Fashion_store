@@ -51,6 +51,17 @@ def _place_cod_order(db_session, customer, pincode="628601", slug="logi", price=
     )
 
 
+def _advance_to_out_for_delivery(db_session, order) -> Order:
+    """COD collection can only be recorded once the courier has actually
+    reached the customer — see logistics/service.py's own
+    `_COLLECTABLE_STATUSES` comment."""
+    for target in (OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY):
+        order_service.transition_order_status(db_session, order, target)
+    db_session.commit()
+    db_session.refresh(order)
+    return order
+
+
 def _place_prepaid_order(db_session, customer, pincode="628602", slug="logi-pp", price=1000) -> Order:
     settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode=pincode))
     product = _seed_product(db_session, price=price, slug=slug)
@@ -84,23 +95,29 @@ def test_placing_prepaid_order_creates_no_remittance(db_session):
 def test_mark_collected_then_remit_matching_amount_marks_remitted(db_session):
     customer = _make_customer(db_session, phone="+919444400003")
     order = _place_cod_order(db_session, customer, pincode="628603", slug="logi3")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
 
-    out = logistics_service.mark_collected(db_session, order.id, collected_amount=1000, courier_partner="Delhivery")
+    out = logistics_service.mark_collected(
+        db_session, order.id, collected_amount=expected, courier_partner="Delhivery"
+    )
     assert out["status"] == CODRemittanceStatus.COLLECTED
     assert out["courier_partner"] == "Delhivery"
 
-    out = logistics_service.record_remittance(db_session, order.id, remitted_amount=1000)
+    out = logistics_service.record_remittance(db_session, order.id, remitted_amount=expected)
     assert out["status"] == CODRemittanceStatus.REMITTED
-    assert out["remitted_amount"] == 1000
+    assert out["remitted_amount"] == expected
 
 
 def test_remit_amount_mismatch_flags_discrepancy(db_session):
     """COD-5."""
     customer = _make_customer(db_session, phone="+919444400004")
     order = _place_cod_order(db_session, customer, pincode="628604", slug="logi4")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
 
-    logistics_service.mark_collected(db_session, order.id, collected_amount=1000, courier_partner="Delhivery")
-    out = logistics_service.record_remittance(db_session, order.id, remitted_amount=950)
+    logistics_service.mark_collected(db_session, order.id, collected_amount=expected, courier_partner="Delhivery")
+    out = logistics_service.record_remittance(db_session, order.id, remitted_amount=expected - 50)
     assert out["status"] == CODRemittanceStatus.DISCREPANCY
 
 
@@ -165,10 +182,12 @@ def test_courier_assignment_updates_order_fields(db_session):
 def test_list_remittances_filters_by_status(db_session):
     customer = _make_customer(db_session, phone="+919444400009")
     order_a = _place_cod_order(db_session, customer, pincode="628609", slug="logi9a")
+    _advance_to_out_for_delivery(db_session, order_a)
     customer_b = _make_customer(db_session, phone="+919444400010")
     order_b = _place_cod_order(db_session, customer_b, pincode="628610", slug="logi9b")
 
-    logistics_service.mark_collected(db_session, order_a.id, collected_amount=1000, courier_partner="Delhivery")
+    expected_a = float(logistics_service.expected_collection_amount(db_session, order_a))
+    logistics_service.mark_collected(db_session, order_a.id, collected_amount=expected_a, courier_partner="Delhivery")
     db_session.commit()
 
     pending = logistics_service.list_remittances(db_session, status_filter=CODRemittanceStatus.PENDING)
@@ -186,3 +205,256 @@ def test_get_remittance_for_non_cod_order_404s(db_session):
     with pytest.raises(HTTPException) as exc_info:
         logistics_service.get_remittance_out(db_session, order.id)
     assert exc_info.value.status_code == 404
+
+
+# --- HIGH (pentest follow-up): a short-paid remittance can't be --------
+# --- laundered into a clean REMITTED by re-collecting -------------------
+
+
+def test_cannot_re_mark_collected_after_a_discrepancy_was_flagged(db_session):
+    """A pentest pass found mark_collected ran regardless of the
+    remittance's current status: re-running it after a DISCREPANCY had
+    already been recorded let staff quietly overwrite the collected
+    amount and, from there, re-remit a "matching" figure — a short
+    payment already flagged as a discrepancy could be laundered into a
+    clean REMITTED with nothing left showing the original gap."""
+    customer = _make_customer(db_session, phone="+919444400012")
+    order = _place_cod_order(db_session, customer, pincode="628612", slug="logi11")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
+
+    # Under-collect — immediately flags DISCREPANCY (the N2 fix below).
+    out = logistics_service.mark_collected(db_session, order.id, collected_amount=1, courier_partner="Delhivery")
+    assert out["status"] == CODRemittanceStatus.DISCREPANCY
+
+    with pytest.raises(HTTPException) as exc_info:
+        logistics_service.mark_collected(
+            db_session, order.id, collected_amount=expected, courier_partner="Delhivery"
+        )
+    assert exc_info.value.status_code == 400
+
+
+def test_cannot_re_mark_collected_after_already_remitted(db_session):
+    customer = _make_customer(db_session, phone="+919444400013")
+    order = _place_cod_order(db_session, customer, pincode="628613", slug="logi12")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
+
+    logistics_service.mark_collected(db_session, order.id, collected_amount=expected, courier_partner="Delhivery")
+    logistics_service.record_remittance(db_session, order.id, remitted_amount=expected)
+
+    with pytest.raises(HTTPException) as exc_info:
+        logistics_service.mark_collected(
+            db_session, order.id, collected_amount=expected, courier_partner="Delhivery"
+        )
+    assert exc_info.value.status_code == 400
+
+
+# --- HIGH (pentest follow-up): the collected amount is never compared --
+# --- against what the order actually owes --------------------------------
+
+
+def test_under_collecting_flags_a_discrepancy_immediately(db_session):
+    """A pentest pass found a ₹1 collection on a real order was recorded
+    as a clean COLLECTED, identical in every way to a correct one —
+    nothing anywhere compared it against what the order actually owes
+    until (and unless) a remittance was later recorded against it."""
+    customer = _make_customer(db_session, phone="+919444400014")
+    order = _place_cod_order(db_session, customer, pincode="628614", slug="logi13", price=5000)
+    _advance_to_out_for_delivery(db_session, order)
+
+    out = logistics_service.mark_collected(db_session, order.id, collected_amount=1, courier_partner="Delhivery")
+    assert out["status"] == CODRemittanceStatus.DISCREPANCY
+    assert out["collected_amount"] == 1
+
+
+# --- MEDIUM (pentest follow-up): cash can't be "collected" before -------
+# --- the order has actually shipped to the customer ----------------------
+
+
+@pytest.mark.parametrize(
+    "n,blocked_status", enumerate([OrderStatus.CONFIRMED, OrderStatus.PACKED, OrderStatus.SHIPPED])
+)
+def test_cannot_mark_collected_before_out_for_delivery(db_session, n, blocked_status):
+    customer = _make_customer(db_session, phone=f"+9194444002{n}0")
+    order = _place_cod_order(db_session, customer, pincode=f"62862{n}", slug=f"logi14-{n}")
+    for target in (OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY):
+        if order.status == blocked_status:
+            break
+        order_service.transition_order_status(db_session, order, target)
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        logistics_service.mark_collected(db_session, order.id, collected_amount=100, courier_partner="X")
+    assert exc_info.value.status_code == 400
+
+
+# --- MEDIUM (pentest follow-up): cancelling an order voids its still- ---
+# --- pending remittance instead of leaving it stranded --------------------
+
+
+def test_cancelling_an_order_voids_its_pending_remittance(db_session):
+    customer = _make_customer(db_session, phone="+919444400015")
+    order = _place_cod_order(db_session, customer, pincode="628616", slug="logi15")
+
+    order_service.transition_order_status(db_session, order, OrderStatus.CANCELLED)
+    db_session.commit()
+
+    remittance = db_session.query(CODRemittance).filter_by(order_id=order.id).one()
+    assert remittance.status == CODRemittanceStatus.VOIDED
+
+
+# --- MEDIUM (pentest follow-up): a discrepancy can't be silently --------
+# --- overwritten by recording a second remittance ------------------------
+
+
+def test_cannot_record_a_second_remittance_after_a_discrepancy(db_session):
+    """A pentest pass found this also accepted a remittance already
+    sitting at DISCREPANCY, silently overwriting the original figures —
+    a courier paying in two installments (₹3,000 then ₹2,000) had the
+    second entry replace, not add to, the first, with nothing left
+    showing it ever came in two parts."""
+    customer = _make_customer(db_session, phone="+919444400016")
+    order = _place_cod_order(db_session, customer, pincode="628617", slug="logi16")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
+
+    logistics_service.mark_collected(db_session, order.id, collected_amount=expected, courier_partner="Delhivery")
+    logistics_service.record_remittance(db_session, order.id, remitted_amount=expected - 100)
+
+    with pytest.raises(HTTPException) as exc_info:
+        logistics_service.record_remittance(db_session, order.id, remitted_amount=100)
+    assert exc_info.value.status_code == 400
+
+
+# --- MEDIUM (pentest follow-up): manual token-advance orders must be ----
+# --- capped at the order total, same as the online checkout flow ---------
+
+
+def test_manual_order_token_advance_capped_at_order_total(db_session):
+    """A pentest pass found create_manual_order used the raw advance
+    setting unclamped — a ₹30 manual order against a ₹50 advance setting
+    created a Payment for more than the order actually owed, which
+    payments/service.py::create_payment_order then permanently refused
+    to quote (it never lets a gateway payment exceed the payable total),
+    leaving the order stuck with no way to actually pay the advance."""
+    from app.modules.orders.models import OrderSource
+    from app.modules.orders.schemas import ManualOrderCreateIn, ManualOrderItemIn
+    from app.modules.staff.models import Staff, StaffRole
+    from app.core.security import hash_password
+
+    settings_service.update_settings(
+        db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True, cod_token_advance_amount=50)
+    )
+    settings_service.create_pincode(db_session, ServiceablePincodeIn(pincode="628618"))
+    product = _seed_product(db_session, price=30, slug="logi17")
+    staff = Staff(name="Clerk", phone="+919444400017", password_hash=hash_password("x"), role=StaffRole.STAFF)
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+
+    payload = ManualOrderCreateIn(
+        customer_phone="+919444400018", customer_name="Manual Buyer",
+        address=dict(line1="X", city="Kovilpatti", state="Tamil Nadu", pincode="628618"),
+        delivery_method="cod", items=[ManualOrderItemIn(variant_id=product.variants[0].id, quantity=1)],
+    )
+    order, _ = order_service.create_manual_order(db_session, staff_id=staff.id, payload=payload)
+    db_session.commit()
+
+    payment = db_session.query(Payment).filter_by(order_id=order.id).one()
+    assert float(payment.amount) <= float(order.total)
+
+
+# --- LOW (pentest follow-up): overly long text / unbounded amounts must -
+# --- be rejected cleanly, not crash the database -------------------------
+
+
+def test_mark_collected_rejects_an_overly_long_courier_partner():
+    from pydantic import ValidationError
+
+    from app.modules.logistics.schemas import MarkCollectedIn
+
+    with pytest.raises(ValidationError):
+        MarkCollectedIn(collected_amount=100, courier_partner="X" * 101)
+
+
+def test_courier_assign_rejects_overly_long_fields():
+    from pydantic import ValidationError
+
+    from app.modules.orders.schemas import CourierAssignIn
+
+    with pytest.raises(ValidationError):
+        CourierAssignIn(courier_partner="X" * 101, tracking_number=None, awb_number=None)
+    with pytest.raises(ValidationError):
+        CourierAssignIn(courier_partner="Delhivery", tracking_number="T" * 101, awb_number=None)
+    with pytest.raises(ValidationError):
+        CourierAssignIn(courier_partner="Delhivery", tracking_number=None, awb_number="A" * 101)
+
+
+def test_courier_assign_rejects_whitespace_only_courier_partner():
+    from pydantic import ValidationError
+
+    from app.modules.orders.schemas import CourierAssignIn
+
+    with pytest.raises(ValidationError):
+        CourierAssignIn(courier_partner="   ", tracking_number=None, awb_number=None)
+
+
+def test_mark_collected_rejects_an_amount_above_the_db_column_limit():
+    from pydantic import ValidationError
+
+    from app.modules.logistics.schemas import MarkCollectedIn
+
+    with pytest.raises(ValidationError):
+        MarkCollectedIn(collected_amount=100_000_000, courier_partner=None)
+
+
+def test_sub_paisa_rounding_does_not_falsely_flag_a_discrepancy(db_session):
+    """A pentest pass found collected/remitted amounts compared as raw,
+    unrounded floats — 100.004 collected vs. 100.001 remitted both store
+    as ₹100.00 (the column is Numeric(10, 2)) but compared as different
+    numbers, flagging a false DISCREPANCY for two amounts that are
+    actually identical once saved."""
+    customer = _make_customer(db_session, phone="+919444400019")
+    order = _place_cod_order(db_session, customer, pincode="628619", slug="logi18")
+    _advance_to_out_for_delivery(db_session, order)
+    expected = float(logistics_service.expected_collection_amount(db_session, order))
+
+    logistics_service.mark_collected(
+        db_session, order.id, collected_amount=expected + 0.004, courier_partner="Delhivery"
+    )
+    out = logistics_service.record_remittance(db_session, order.id, remitted_amount=expected + 0.001)
+    assert out["status"] == CODRemittanceStatus.REMITTED
+
+
+# --- MEDIUM (pentest follow-up): courier assignment must not be allowed -
+# --- on a cancelled order --------------------------------------------------
+
+
+def test_cannot_assign_courier_to_a_cancelled_order(db_session):
+    customer = _make_customer(db_session, phone="+919444400020")
+    order = _place_cod_order(db_session, customer, pincode="628620", slug="logi19")
+    order_service.transition_order_status(db_session, order, OrderStatus.CANCELLED)
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        order_service.assign_courier(
+            db_session, order, courier_partner="Delhivery", tracking_number=None, awb_number=None
+        )
+    assert exc_info.value.status_code == 400
+
+
+# --- INFO (pentest follow-up): list_remittances is paginated ------------
+
+
+def test_list_remittances_respects_limit_and_offset(db_session):
+    customer = _make_customer(db_session, phone="+919444400021")
+    orders = [
+        _place_cod_order(db_session, customer, pincode=f"6286{i}9", slug=f"logi20-{i}") for i in range(3)
+    ]
+
+    page1 = logistics_service.list_remittances(db_session, limit=2, offset=0)
+    page2 = logistics_service.list_remittances(db_session, limit=2, offset=2)
+    assert len(page1) == 2
+    ids_seen = {r["order_id"] for r in page1} | {r["order_id"] for r in page2}
+    assert {o.id for o in orders}.issubset(ids_seen)

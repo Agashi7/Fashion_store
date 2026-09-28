@@ -23,9 +23,12 @@ router = APIRouter(prefix="/logistics", tags=["logistics"], dependencies=[Depend
 
 @router.get("/cod-remittances", response_model=list[CODRemittanceOut])
 def list_cod_remittances(
-    db: Session = Depends(get_db), remittance_status: CODRemittanceStatus | None = Query(default=None, alias="status")
+    db: Session = Depends(get_db),
+    remittance_status: CODRemittanceStatus | None = Query(default=None, alias="status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[CODRemittanceOut]:
-    return service.list_remittances(db, status_filter=remittance_status)
+    return service.list_remittances(db, status_filter=remittance_status, limit=limit, offset=offset)
 
 
 @router.get("/cod-remittances/{order_id}", response_model=CODRemittanceOut)
