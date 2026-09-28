@@ -5015,6 +5015,118 @@ version above:
   from their own list — all self-created rows cleaned up, zero left
   behind.
 
+## Architecture notes (Phase F68 — Audit module pentest: ten findings fixed)
+
+- **Ten findings from an adversarial pentest pass, fixed on request** —
+  the audit trail itself (Module 13.2), never pentested as its own unit
+  before now despite backing every prior module's own RBAC-3 fixes.
+- **Medium — eleven staff-mutating endpoints committed before their
+  audit row**, the same RBAC-3 gap already fixed for settings (F61) and
+  CMS (F66), just never swept across the rest of the app: coupon
+  create; category create/update; product create/update; variant add/
+  update; stock adjustment; catalog CSV import; product image upload;
+  broadcast create. Fixed the same way each time: the service function
+  now only `db.flush()`es, leaving the commit to the router's existing
+  `record_audit(...)` + `db.commit()` pairing.
+- **Medium — a PATCH could set a variant's stock to any number with no
+  reason and no audit trail**, bypassing `POST /variants/{id}/adjust-
+  stock` — the one place Module 9.4's manual-reconciliation workflow
+  means a stock change to happen, with a required reason and a before/
+  after record. Fixed by removing `stock_qty` from `VariantUpdateIn`
+  entirely; the real admin UI never sent it through this endpoint
+  anyway (only `adjustStock` does) — an extra `stock_qty` key in a
+  direct API call is now silently ignored, the same way
+  `marketing_consent` is ignored on the customer profile PATCH.
+- **Medium — nothing in the database stopped an UPDATE or DELETE
+  against `audit_log`.** The application never issues one, but any
+  database-level access (a compromised credential, a future SQL-
+  injection bug, an ad-hoc operator query) could rewrite or erase the
+  trail with no record of having done so. Fixed with a Postgres
+  trigger that refuses both outright — with one narrow, explicit
+  exception: a DPDP deletion has to be able to redact a customer's own
+  PII back out of a row that recorded it (see the next finding), so an
+  UPDATE is let through only when the current transaction has set
+  `app.audit_redaction = 'true'` first (via `SET LOCAL`, scoped to that
+  one transaction and never lingering); DELETE has no such exception at
+  all. Postgres-only (SQLite, the test database, has no equivalent
+  trigger syntax) — verified directly against a real Postgres
+  database: a plain UPDATE and a plain DELETE both correctly raised, a
+  redaction-scoped UPDATE succeeded, and the escape hatch did not leak
+  into a following transaction.
+- **Medium — a changed bank account left no trace.** `store_settings.
+  update`'s own audit row recorded the *old* masked bank details in
+  `before` but dropped the field from `after` entirely — a reviewer
+  could see the old masked account but nothing showed a change had even
+  happened, let alone to what. Redirecting store payouts to a different
+  account is the classic inside-job fraud this log exists to catch.
+  Fixed by recording the same masked shape (via `masked_bank_details`)
+  in `after` too — the raw account number still never reaches the
+  audit log either way.
+- **Medium — the audit-log page had no way to reach anything past its
+  own 200-row fetch cap, and no way to narrow to one staff member or a
+  date range at all.** A search for what someone did last month had to
+  be done by eye across whatever the cap happened to return. Fixed:
+  `GET /audit-log` gained `staff_id`/`date_from`/`date_to` filters (the
+  same IST-calendar-day bounds `ist_date_to_utc_bounds` already uses
+  for reporting), and the page gained a staff dropdown, two date
+  inputs, and a genuine "Load older entries" control that pages further
+  back with the same filters applied.
+- **Low — a staff member changing their own password left no trace.**
+  The one staff-mutating endpoint with no audit row at all — a
+  hijacked session silently changing the password to lock the real
+  owner out was invisible. Fixed with a `staff.password_change` audit
+  row, no password material in it, same as `staff.password_reset`'s
+  own shape.
+- **Low — some failed staff logins went unrecorded, and none recorded
+  where the attempt came from.** An attempt against a deactivated
+  account was deliberately left unlogged ("a permission gate, not a
+  credential guess") — a pentest pass found that reasoning missed that
+  a login attempt on a terminated employee's own account is exactly
+  what this trail exists to catch. An attempt against an identifier
+  matching no staff row at all has no staff_id to attribute an audit
+  row to (a real FK, NOT NULL) — that case now goes to structured app
+  logs instead, keyed by a hash of the identifier rather than the raw
+  string. Every login row (success or failure) now also carries the
+  request's own IP and User-Agent, threaded through from the router.
+- **Low — a customer's real phone number lived on in the audit trail
+  after "deletion."** `order.create_manual`'s own audit row stores the
+  customer's phone in `after_value_json`, completely independent of the
+  customer row — the same class of leak F67 already closed for
+  `Order.guest_phone`, just in the audit trail instead of the order
+  itself. Fixed: `anonymize_customer` now redacts just the
+  `customer_phone` key in a matching row's `after_value_json`, through
+  the same redaction-scoped trigger exception above — every other field
+  that action ever recorded is untouched.
+- **Low — several updates recorded the new value but never the old
+  one**: coupon expiry/usage-limits/active-flag, category name/slug/
+  parent, and a deleted banner or contact message recording only its
+  id, with nothing left to show what was actually removed once the row
+  was gone. Fixed with `before` snapshots matching the shape every
+  other RBAC-3-compliant update in this app already uses.
+- **27 new backend regression tests** across a new `test_audit_pentest.
+  py` (the eleven RBAC-3 fixes, category/variant before-snapshots, the
+  audit-log filters and negative-limit guard) plus additions to
+  `test_settings.py`, `test_admin_coupons.py`, `test_cms_router.py`,
+  `test_staff_security.py`, and `test_compliance.py`; the
+  highest-severity fixes (a representative sample of the RBAC-3 gaps,
+  the bank-details trace, the inactive-account login audit, and the
+  manual-order phone redaction) were each individually reverted and
+  confirmed to reproduce their exact symptom before being restored.
+  Two pre-existing `VariantUpdateIn(stock_qty=...)` tests from an
+  earlier round (F41) were updated to prove the field is now ignored
+  rather than validated, since it no longer exists on that schema. 703
+  backend tests all pass. `tsc --noEmit`, `eslint`, and a clean
+  production build all pass. Migration applied and verified directly
+  against a real Postgres database (SQLite has no equivalent trigger
+  syntax, so this one genuinely needed live verification rather than
+  the test suite alone). Verified live end-to-end against the real
+  running API and database for everything else: a real IP/User-Agent
+  on a real login row, a real audited inactive-account attempt, a real
+  audited own-password-change, a real masked bank-details trace, a
+  real coupon-update before-snapshot, a real ignored `stock_qty` PATCH,
+  a real 422 on a negative `limit`, and a real staff_id-filtered
+  audit-log query — all self-created rows cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6760,3 +6872,60 @@ version above:
       and for a wallet balance, a real cleared guest_phone, a real
       customer-side export download, and a real cancelled request — all
       self-created rows cleaned up, zero left behind.
+- [x] **F68 — Audit module pentest: ten findings fixed**: the trail-
+      integrity of the audit log itself. High: eleven separate mutation
+      call sites across coupons, marketing, and products (create/update
+      category and product, add/update variant, stock adjustment, CSV
+      import, broadcast create, coupon create) committed their own
+      transaction before the router's `record_audit` call, the same
+      RBAC-3 gap fixed for other modules in earlier rounds — all now
+      `flush()` in the service layer so the router's commit covers both
+      together; nothing stopped an UPDATE or DELETE on `audit_log`
+      itself once a row existed — a compromised staff account or a
+      direct DB session could rewrite history with no trace (new
+      Postgres trigger, migration `a1c4e9f27d3b`, blocks both
+      unconditionally except a narrow, transaction-scoped `SET LOCAL
+      app.audit_redaction = 'true'` escape hatch used only by DPDP
+      deletion's own redaction, and never for DELETE at all — verified
+      live directly against Postgres, both the block and the escape
+      hatch, and that the escape hatch doesn't leak across
+      transactions); `PATCH` variant's `stock_qty` field could silently
+      move real stock with no reason and no audit trail, bypassing the
+      already-audited `adjust-stock` endpoint entirely (field removed
+      from `VariantUpdateIn`; a stray `stock_qty` key in the body is now
+      just ignored). Medium: a customer's phone number survived inside
+      a manual order's own audit-log `after` snapshot even after
+      deletion redacted it everywhere else (now nulled via the same
+      `SET LOCAL` escape hatch, scoped to that customer's orders only);
+      an investigation had no way to filter by staff member or date
+      range, only a flat 200-row cap with no way to see older entries
+      (new `staff_id`/`date_from`/`date_to` filters plus offset-based
+      "Load older entries" paging on the admin page); an owner's own
+      password change left no audit trail at all; a failed login
+      against an inactive account, a bad password, or an unknown
+      identifier left no trace and captured no IP/User-Agent (all three
+      now recorded — an unknown identifier via structured app logging
+      keyed on a SHA-256 hash, since there's no staff row to attribute
+      it to); `coupon.update`, `category.update`, `variant.update`, and
+      `pincode.update` recorded what changed but not what it changed
+      from; bank-details changes left no trace at all in `after` (now
+      the same masked shape already used for `before`); banner/contact-
+      message deletion recorded no `before` snapshot of what was
+      removed. Low: `limit=-1` on `GET /audit-log` passed validation
+      and hit Postgres as a raw 500 (`ge=1` added, matching the existing
+      `le=200`). 27 new regression tests, every one of the highest-
+      severity fixes individually reverted and confirmed to reproduce
+      its exact symptom before being restored — including the CSV-
+      import RBAC-3 case, which needed an isolated SQLite engine to
+      work around the same begin_nested()/rollback durability quirk
+      already documented in F61. 703 backend tests all pass.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+      One migration (the immutability trigger), applied and verified
+      directly against real Postgres. Verified live end-to-end against
+      the real running API and database — a real audited login with a
+      real User-Agent, a real audited inactive-account failure, a real
+      audited password change, a real masked bank-details trace, a real
+      before-snapshot on a coupon update, real stock left untouched by
+      a `stock_qty` PATCH, a real 422 on `limit=-1`, and the trigger's
+      block/escape-hatch behavior confirmed directly against Postgres —
+      all self-created rows cleaned up, zero left behind.

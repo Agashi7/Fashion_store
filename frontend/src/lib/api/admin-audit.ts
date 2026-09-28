@@ -16,6 +16,11 @@ export interface AuditLogFilters {
   entityType?: string;
   entityId?: string;
   action?: string;
+  // A pentest pass found no way to narrow an investigation to one staff
+  // member or a date range at all.
+  staffId?: string;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   offset?: number;
 }
@@ -26,6 +31,9 @@ export async function listAuditLog(filters: AuditLogFilters = {}): Promise<Audit
       entity_type: filters.entityType || undefined,
       entity_id: filters.entityId || undefined,
       action: filters.action || undefined,
+      staff_id: filters.staffId || undefined,
+      date_from: filters.dateFrom || undefined,
+      date_to: filters.dateTo || undefined,
       limit: filters.limit ?? 50,
       offset: filters.offset ?? 0,
     },

@@ -105,10 +105,15 @@ def update_category(
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
 ) -> Category:
+    before = db.get(Category, category_id)
+    before_snapshot = (
+        {"name": before.name, "slug": before.slug, "parent_id": before.parent_id, "is_active": before.is_active}
+        if before is not None else None
+    )
     category = service.update_category(db, category_id, payload)
     record_audit(
         db, staff=acting_staff, action="category.update", entity_type="category",
-        entity_id=category.id, after=payload.model_dump(exclude_unset=True),
+        entity_id=category.id, before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
     return category
@@ -368,10 +373,18 @@ def update_variant(
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
 ):
+    before = db.get(ProductVariant, variant_id)
+    before_snapshot = (
+        {
+            "size": before.size, "color": before.color, "price": float(before.price),
+            "out_of_stock_behavior": before.out_of_stock_behavior.value, "is_active": before.is_active,
+        }
+        if before is not None else None
+    )
     variant = service.update_variant(db, variant_id, payload)
     record_audit(
         db, staff=acting_staff, action="variant.update", entity_type="product_variant",
-        entity_id=variant.id, after=payload.model_dump(exclude_unset=True),
+        entity_id=variant.id, before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
     product = service.get_product_or_404(db, variant.product_id)

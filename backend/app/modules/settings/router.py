@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from app.api.deps import get_db, require_owner
 from app.modules.audit.service import record_audit
 from app.modules.settings import service
+from app.modules.settings.models import ServiceablePincode
 from app.modules.settings.schemas import (
     ServiceabilityCheckOut,
     ServiceablePincodeIn,
@@ -63,6 +64,17 @@ def update_settings(
     before_row = service.get_or_create_settings(db)
     before = _to_out(before_row).model_dump(mode="json")
     updated = service.update_settings(db, payload)
+    after = payload.model_dump(exclude_unset=True, exclude={"bank_details"})
+    if payload.bank_details is not None:
+        # A pentest pass found a changed bank account left no trace at
+        # all: `before` already carries the masked bank details (via
+        # `_to_out`), but `after` dropped the field entirely — the raw
+        # payload has the full, unmasked account number, and that must
+        # never reach the audit log. Recording the same masked shape
+        # `before` uses (never the raw payload) means a reviewer can see
+        # *that* the payout account changed and to which masked number,
+        # without this trail ever holding a real account number.
+        after["bank_details"] = service.masked_bank_details(updated).model_dump(mode="json")
     record_audit(
         db,
         staff=acting_staff,
@@ -70,7 +82,7 @@ def update_settings(
         entity_type="store_settings",
         entity_id="1",
         before=before,
-        after=payload.model_dump(exclude_unset=True, exclude={"bank_details"}),
+        after=after,
     )
     db.commit()
     return _to_out(updated)
@@ -111,10 +123,21 @@ def update_pincode(
     db=Depends(get_db),
     acting_staff: Staff = Depends(require_owner),
 ):
+    before = db.get(ServiceablePincode, pincode_id)
+    before_snapshot = (
+        {
+            "area_name": before.area_name, "is_active": before.is_active, "cod_enabled": before.cod_enabled,
+            "cod_max_order_value_override": (
+                float(before.cod_max_order_value_override) if before.cod_max_order_value_override is not None else None
+            ),
+            "standard_delivery_days": before.standard_delivery_days,
+        }
+        if before is not None else None
+    )
     row = service.update_pincode(db, pincode_id, payload)
     record_audit(
         db, staff=acting_staff, action="pincode.update", entity_type="serviceable_pincode",
-        entity_id=str(row.id), after=payload.model_dump(exclude_unset=True),
+        entity_id=str(row.id), before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
     return row

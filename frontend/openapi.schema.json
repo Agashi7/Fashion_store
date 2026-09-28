@@ -723,12 +723,63 @@
                         }
                     },
                     {
+                        "name": "staff_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Staff Id"
+                        }
+                    },
+                    {
+                        "name": "date_from",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "format": "date"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Date From"
+                        }
+                    },
+                    {
+                        "name": "date_to",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "format": "date"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Date To"
+                        }
+                    },
+                    {
                         "name": "limit",
                         "in": "query",
                         "required": false,
                         "schema": {
                             "type": "integer",
                             "maximum": 200,
+                            "minimum": 1,
                             "default": 50,
                             "title": "Limit"
                         }
@@ -13832,18 +13883,6 @@
                             }
                         ],
                         "title": "Price"
-                    },
-                    "stock_qty": {
-                        "anyOf": [
-                            {
-                                "type": "integer",
-                                "minimum": 0.0
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Stock Qty"
                     },
                     "out_of_stock_behavior": {
                         "anyOf": [

@@ -92,8 +92,19 @@ def admin_update_banner(
 def admin_delete_banner(
     banner_id: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
 ) -> None:
-    service.get_banner_or_404(db, banner_id)  # 404 before the audit row would reference a deleted id
-    record_audit(db, staff=acting_staff, action="banner.delete", entity_type="banner", entity_id=banner_id)
+    before_row = service.get_banner_or_404(db, banner_id)  # 404 before the audit row would reference a deleted id
+    # A pentest pass found a deleted banner's audit row recorded only its
+    # id — with the row itself gone, there was no way to see afterwards
+    # what was actually deleted.
+    before_snapshot = {
+        "title": before_row.title, "image_url": before_row.image_url, "link_url": before_row.link_url,
+        "start_date": before_row.start_date.isoformat(), "end_date": before_row.end_date.isoformat(),
+        "sort_order": before_row.sort_order, "is_active": before_row.is_active,
+    }
+    record_audit(
+        db, staff=acting_staff, action="banner.delete", entity_type="banner", entity_id=banner_id,
+        before=before_snapshot,
+    )
     service.delete_banner(db, banner_id)
     db.commit()
 
@@ -195,7 +206,13 @@ def admin_update_contact_message(
 def admin_delete_contact_message(
     message_id: str, db: Session = Depends(get_db), acting_staff: Staff = Depends(require_any_staff)
 ) -> None:
-    service.get_contact_message_or_404(db, message_id)  # 404 before the audit row would reference a deleted id
-    record_audit(db, staff=acting_staff, action="contact_message.delete", entity_type="contact_message", entity_id=message_id)
+    before_row = service.get_contact_message_or_404(db, message_id)  # 404 before the audit row references a deleted id
+    # A pentest pass found this had the same gap as banner.delete: only
+    # the id survived deletion, with nothing to show what was removed.
+    before_snapshot = {"name": before_row.name, "email": before_row.email, "message": before_row.message}
+    record_audit(
+        db, staff=acting_staff, action="contact_message.delete", entity_type="contact_message", entity_id=message_id,
+        before=before_snapshot,
+    )
     service.delete_contact_message(db, message_id)
     db.commit()

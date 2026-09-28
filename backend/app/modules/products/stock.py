@@ -46,7 +46,7 @@ def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     if new_stock < 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Stock cannot go below zero (currently {stock_before})")
     variant.stock_qty = new_stock
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(variant)
 
     product = db.get(Product, variant.product_id)

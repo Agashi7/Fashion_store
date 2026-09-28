@@ -4379,8 +4379,6 @@ export interface components {
             color?: string | null;
             /** Price */
             price?: number | null;
-            /** Stock Qty */
-            stock_qty?: number | null;
             out_of_stock_behavior?: components["schemas"]["OutOfStockBehavior"] | null;
             /** Is Active */
             is_active?: boolean | null;
@@ -4952,6 +4950,9 @@ export interface operations {
                 entity_type?: string | null;
                 entity_id?: string | null;
                 action?: string | null;
+                staff_id?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
                 limit?: number;
                 offset?: number;
             };

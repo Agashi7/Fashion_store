@@ -68,6 +68,31 @@ def test_create_coupon_response_includes_created_at(client, db_session):
     assert "created_at" in body and body["created_at"]
 
 
+def test_update_coupon_audit_records_before_snapshot(client, db_session):
+    """A pentest pass found this recorded only `after` — a coupon's
+    expiry, usage limits, and active flag could all change with nothing
+    showing what they used to be."""
+    token = _staff_token(db_session, phone="+919222200201")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = client.post(
+        "/api/v1/coupons",
+        json={"code": "BEFORECHECK", "discount_type": "flat", "value": 50, "usage_limit": 100, "per_user_limit": 1},
+        headers=headers,
+    )
+    coupon_id = resp.json()["id"]
+
+    resp = client.patch(f"/api/v1/coupons/{coupon_id}", json={"usage_limit": 10, "is_active": False}, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    from app.modules.audit.models import AuditLog
+
+    row = db_session.query(AuditLog).filter_by(entity_type="coupon", action="coupon.update", entity_id=coupon_id).one()
+    assert row.before_value_json is not None
+    assert '"usage_limit": 100' in row.before_value_json
+    assert '"is_active": true' in row.before_value_json
+
+
 def test_list_coupons_includes_created_at_and_is_newest_first(client, db_session):
     token = _staff_token(db_session)
     headers = {"Authorization": f"Bearer {token}"}

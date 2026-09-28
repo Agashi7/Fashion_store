@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
@@ -7,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.core.redis import get_redis
 from app.core.security import (
     TokenAudience,
@@ -24,6 +26,7 @@ from app.modules.staff.models import Staff, StaffRole
 from app.modules.staff.schemas import StaffCreateRequest, StaffUpdateRequest
 
 settings = get_settings()
+logger = get_logger(__name__)
 
 # A pentest pass found an unknown login identifier returned faster than
 # a known one with a wrong password — `verify_password` (a deliberately
@@ -61,25 +64,39 @@ def _check_and_bump_staff_login_rate_limit(identifier: str) -> None:
         )
 
 
-def authenticate_staff(db: Session, *, identifier: str, password: str) -> Staff:
+def authenticate_staff(
+    db: Session, *, identifier: str, password: str, ip: str | None = None, user_agent: str | None = None
+) -> Staff:
     _check_and_bump_staff_login_rate_limit(identifier)
     stmt = select(Staff).where(or_(Staff.phone == identifier, Staff.email == identifier))
     staff = db.execute(stmt).scalar_one_or_none()
     if staff is None:
         verify_password(password, _TIMING_GUARD_HASH)  # see _TIMING_GUARD_HASH's own comment
+        # A pentest pass found this path left no record at all — an
+        # attacker sweeping through phone/email guesses that never
+        # matched a real account was invisible even to app logs.
+        # record_audit needs a real staff_id (FK, NOT NULL) this attempt
+        # never produced, so this goes to structured app logs instead —
+        # hashed, since an identifier someone typed (possibly a real
+        # customer's phone, guessed) has no business sitting in plaintext
+        # log storage.
+        logger.warning(
+            "staff_login_failed_unknown_identifier",
+            extra={"identifier_hash": hashlib.sha256(identifier.strip().lower().encode()).hexdigest(), "ip": ip, "user_agent": user_agent},
+        )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
     if not staff.is_active or not verify_password(password, staff.password_hash):
-        if staff.is_active:
-            # A pentest pass found staff logins — successful or failed —
-            # were never written to the audit log, unlike staff
-            # creation/edits. An inactive account's rejection isn't
-            # logged here: it's a permission gate on an account the
-            # Owner already deactivated on purpose, not a credential
-            # guess worth a security record.
-            record_audit(
-                db, staff=staff, action="staff.login_failed", entity_type="staff", entity_id=staff.id
-            )
-            db.commit()
+        # A pentest pass found an inactive account's own login attempts
+        # went unrecorded — the previous reasoning ("a permission gate,
+        # not a credential guess") missed that a login attempt on a
+        # deactivated account (a terminated employee, a suspended
+        # account) is itself exactly the kind of thing this trail
+        # exists to catch, wrong password or not.
+        record_audit(
+            db, staff=staff, action="staff.login_failed", entity_type="staff", entity_id=staff.id,
+            after={"reason": "inactive_account" if not staff.is_active else "bad_password", "ip": ip, "user_agent": user_agent},
+        )
+        db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
     # A successful login clears the budget — the limit exists to stop
     # guessing, not to lock out a real user logging in from several
@@ -87,7 +104,13 @@ def authenticate_staff(db: Session, *, identifier: str, password: str) -> Staff:
     # customer login rate limit this mirrors).
     get_redis().delete(f"{_STAFF_LOGIN_RATE_PREFIX}{identifier.strip().lower()}")
     staff.last_login_at = utcnow()
-    record_audit(db, staff=staff, action="staff.login_success", entity_type="staff", entity_id=staff.id)
+    # A pentest pass found no row here (success or failure) ever
+    # recorded where the attempt came from — closed by threading the
+    # request's own IP/user-agent through from the router.
+    record_audit(
+        db, staff=staff, action="staff.login_success", entity_type="staff", entity_id=staff.id,
+        after={"ip": ip, "user_agent": user_agent},
+    )
     db.commit()
     db.refresh(staff)
     return staff
@@ -231,11 +254,17 @@ def change_own_password(db: Session, staff: Staff, *, current_password: str, new
     """Self-service — the caller must prove they still know the current
     password. A pentest pass found there was no way for a staff member
     to rotate their own password at all, so a leaked one had no fix
-    short of the Owner deactivating the account."""
+    short of the Owner deactivating the account.
+
+    Does not commit — the caller (staff/router.py) pairs this with its
+    own audit_log row (RBAC-3 pattern). A pentest pass found this was
+    the one staff-mutating endpoint with no audit row at all: a
+    hijacked session silently changing the password to lock the real
+    owner of the account out left no trace."""
     if not verify_password(current_password, staff.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Current password is incorrect")
     staff.password_hash = hash_password(new_password)
-    db.commit()
+    db.flush()
     db.refresh(staff)
     return staff
 

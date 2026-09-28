@@ -3,13 +3,14 @@
 Route group: `(admin)/` login and `(admin)/staff/` (Reconciled Spec Frontend
 route table) — Module 13.1.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_staff, get_db, require_owner
+from app.core.rate_limit import client_ip
 from app.core.security import TokenAudience, decode_token
 from app.modules.audit.service import record_audit
 from app.modules.staff import service
@@ -30,8 +31,11 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 @router.post("/auth/login", response_model=StaffTokenResponse)
-def login(payload: StaffLoginRequest, db: Session = Depends(get_db)) -> StaffTokenResponse:
-    staff = service.authenticate_staff(db, identifier=payload.identifier, password=payload.password)
+def login(payload: StaffLoginRequest, request: Request, db: Session = Depends(get_db)) -> StaffTokenResponse:
+    staff = service.authenticate_staff(
+        db, identifier=payload.identifier, password=payload.password,
+        ip=client_ip(request), user_agent=request.headers.get("user-agent"),
+    )
     access, refresh = service.issue_staff_tokens(staff)
     return StaffTokenResponse(access_token=access, refresh_token=refresh)
 
@@ -79,9 +83,15 @@ def change_own_password(
     """A pentest pass found no staff member — Owner included — had any
     way to rotate their own password; a leaked one had no fix short of
     the Owner deactivating the whole account."""
-    return service.change_own_password(
+    updated = service.change_own_password(
         db, staff, current_password=payload.current_password, new_password=payload.new_password
     )
+    # A pentest pass found this was the one staff-mutating endpoint with
+    # no audit row — no `before`/`after` password material here, same as
+    # reset_staff_password below, only that a change happened and by whom.
+    record_audit(db, staff=updated, action="staff.password_change", entity_type="staff", entity_id=updated.id)
+    db.commit()
+    return updated
 
 
 @router.post("/{staff_id}/password/reset", response_model=StaffOut)

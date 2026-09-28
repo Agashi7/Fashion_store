@@ -153,5 +153,5 @@ def import_catalog_csv(db: Session, csv_text: str) -> ImportSummary:
         else:
             summary.variants_updated += 1
 
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     return summary

@@ -372,3 +372,57 @@ def test_contact_admin_list_pagination_and_unread_count_over_http(client, db_ses
     resp = client.get("/api/v1/contact/admin/unread-count", headers=headers)
     assert resp.status_code == 200, resp.text
     assert resp.json()["unread_count"] == 3
+
+
+# --- Audit module pentest, round 2: delete audits now snapshot what was ----
+# --- actually removed -------------------------------------------------------
+
+
+def test_banner_delete_audit_records_before_snapshot(client, db_session):
+    """A pentest pass found this recorded only the deleted banner's id —
+    with the row gone, there was no way to see afterwards what it was."""
+    token = _staff_token(db_session, phone="+919444500030")
+    headers = {"Authorization": f"Bearer {token}"}
+    now = utcnow()
+
+    resp = client.post(
+        "/api/v1/banners/admin",
+        json={
+            "image_url": "https://example.com/deleted-banner.jpg", "title": "About To Be Deleted",
+            "start_date": (now - timedelta(days=1)).isoformat(), "end_date": (now + timedelta(days=1)).isoformat(),
+        },
+        headers=headers,
+    )
+    banner_id = resp.json()["id"]
+
+    resp = client.delete(f"/api/v1/banners/admin/{banner_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+
+    from app.modules.audit.models import AuditLog
+
+    row = db_session.query(AuditLog).filter_by(entity_type="banner", action="banner.delete", entity_id=banner_id).one()
+    assert row.before_value_json is not None
+    assert "About To Be Deleted" in row.before_value_json
+
+
+def test_contact_message_delete_audit_records_before_snapshot(client, db_session):
+    resp = client.post(
+        "/api/v1/contact",
+        json={"name": "Deleted Sender", "email": "deleted-sender@example.com", "message": "Please delete this."},
+    )
+    message_id = resp.json()["id"]
+
+    token = _staff_token(db_session, phone="+919444500031")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.delete(f"/api/v1/contact/admin/{message_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+
+    from app.modules.audit.models import AuditLog
+
+    row = (
+        db_session.query(AuditLog)
+        .filter_by(entity_type="contact_message", action="contact_message.delete", entity_id=message_id)
+        .one()
+    )
+    assert row.before_value_json is not None
+    assert "Deleted Sender" in row.before_value_json

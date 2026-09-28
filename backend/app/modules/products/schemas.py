@@ -81,12 +81,15 @@ class VariantUpdateIn(BaseModel):
     size: str | None = Field(None, max_length=20)
     color: str | None = Field(None, max_length=50)
     price: float | None = Field(None, gt=0)
-    # `ge=0`: `POST /variants/{id}/adjust-stock` already refused to let
-    # stock go negative (adjust_stock's own explicit check) — this PATCH
-    # route shared the same invariant but never enforced it, so the same
-    # "never below zero" rule could be bypassed by using this endpoint
-    # instead of that one.
-    stock_qty: int | None = Field(None, ge=0)
+    # No `stock_qty` field here on purpose. A pentest pass found this
+    # endpoint let stock be set to an arbitrary number with no reason
+    # recorded and no before/after audit trail — unlike
+    # `POST /variants/{id}/adjust-stock`, which requires a `reason`, logs
+    # the before/after count, and is the one place stock changes are
+    # meant to happen (Module 9.4's own manual-reconciliation workflow;
+    # see stock.py's docstring). `stock_qty` in a PATCH body here is
+    # simply ignored (pydantic's default extra="ignore"), the same way
+    # `marketing_consent` is ignored on the customer profile PATCH.
     out_of_stock_behavior: OutOfStockBehavior | None = None
     is_active: bool | None = None
 

@@ -6,11 +6,12 @@ import json
 from datetime import timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
+from app.modules.audit.models import AuditLog
 from app.modules.cart.models import Cart, CartItem
 from app.modules.compliance.models import DataRequest, DataRequestStatus, DataRequestType
 from app.modules.compliance.schemas import DataRequestOut
@@ -423,6 +424,54 @@ def _redact_webhook_logs_for_customer(db: Session, customer_id: str) -> None:
             log.payload = json.dumps(data)
 
 
+def _set_audit_redaction_scope(db: Session) -> None:
+    """audit_log has a Postgres trigger blocking UPDATE/DELETE outright
+    (migration a1c4e9f27d3b) — deliberately, so nothing can quietly
+    rewrite the trail. A DPDP deletion is the one legitimate exception:
+    it has to be able to scrub a customer's own PII back out of a row
+    that recorded it (see _redact_manual_order_audit_logs_for_customer).
+    `SET LOCAL` scopes the trigger's escape hatch to this transaction
+    only — it's gone the moment this commits or rolls back, so no other
+    code path can piggyback on it. A no-op under SQLite (the test
+    database), which has no such trigger to bypass."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SET LOCAL app.audit_redaction = 'true'"))
+
+
+def _redact_manual_order_audit_logs_for_customer(db: Session, customer_id: str) -> None:
+    """A pentest pass found `order.create_manual`'s own audit row
+    (orders/router.py::admin_create_manual_order) stores the customer's
+    phone number in `after_value_json`, completely independent of the
+    customer row — the same class of leak as `Order.guest_phone`, just
+    in the audit trail instead of the order itself. Only the
+    `customer_phone` key is touched; every other field this action ever
+    recorded (delivery_method, ...) is left exactly as it was."""
+    order_ids = [row[0] for row in db.execute(select(Order.id).where(Order.customer_id == customer_id)).all()]
+    if not order_ids:
+        return
+    rows = db.execute(
+        select(AuditLog).where(
+            AuditLog.entity_type == "order",
+            AuditLog.action == "order.create_manual",
+            AuditLog.entity_id.in_(order_ids),
+        )
+    ).scalars().all()
+    if not rows:
+        return
+
+    _set_audit_redaction_scope(db)
+    for row in rows:
+        if not row.after_value_json:
+            continue
+        try:
+            data = json.loads(row.after_value_json)
+        except (ValueError, TypeError):
+            continue
+        if data.get("customer_phone"):
+            data["customer_phone"] = None
+            row.after_value_json = json.dumps(data)
+
+
 def anonymize_customer(db: Session, customer: Customer) -> None:
     """Orders, payments, returns, reviews, and wallet_ledger all
     reference customer_id and are retained for GST/accounting and audit
@@ -473,6 +522,7 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
     )
     db.execute(update(WhatsAppLog).where(WhatsAppLog.customer_id == customer.id).values(phone=redacted))
     _redact_webhook_logs_for_customer(db, customer.id)
+    _redact_manual_order_audit_logs_for_customer(db, customer.id)
 
     # A pentest pass found this unconditionally deleted every address,
     # including ones an order's own address_id (NOT NULL, no cascade)

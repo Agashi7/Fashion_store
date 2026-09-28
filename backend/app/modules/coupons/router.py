@@ -53,11 +53,16 @@ def update_coupon(
     coupon = db.get(Coupon, coupon_id)
     if coupon is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Coupon not found")
+    before_snapshot = {
+        "min_order_value": float(coupon.min_order_value) if coupon.min_order_value is not None else None,
+        "expires_at": coupon.expires_at.isoformat() if coupon.expires_at else None,
+        "usage_limit": coupon.usage_limit, "per_user_limit": coupon.per_user_limit, "is_active": coupon.is_active,
+    }
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(coupon, field, value)
     record_audit(
         db, staff=acting_staff, action="coupon.update", entity_type="coupon",
-        entity_id=coupon.id, after=payload.model_dump(exclude_unset=True),
+        entity_id=coupon.id, before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
     db.refresh(coupon)

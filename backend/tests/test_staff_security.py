@@ -430,3 +430,92 @@ def test_failed_login_against_a_real_account_is_audit_logged(client, db_session)
 
     rows = db_session.query(AuditLog).filter_by(staff_id=staff.id, action="staff.login_failed").all()
     assert len(rows) == 1
+
+
+# --- Audit module pentest, round 2 ------------------------------------------
+
+
+def test_login_attempt_on_an_inactive_account_is_now_audit_logged(client, db_session):
+    """A pentest pass found this specific case unrecorded: the original
+    reasoning ("a permission gate, not a credential guess") missed that
+    a login attempt on a deactivated account — a terminated employee, a
+    suspended account — is itself exactly what this trail exists to
+    catch, wrong password or not."""
+    from app.modules.audit.models import AuditLog
+
+    staff = _make_staff(db_session, phone="+919000000730")
+    staff.is_active = False
+    db_session.commit()
+
+    resp = client.post(
+        "/api/v1/staff/auth/login", json={"identifier": "+919000000730", "password": "realpassword123"}
+    )
+    assert resp.status_code == 401
+
+    rows = db_session.query(AuditLog).filter_by(staff_id=staff.id, action="staff.login_failed").all()
+    assert len(rows) == 1
+    assert rows[0].after_value_json is not None
+    assert "inactive_account" in rows[0].after_value_json
+
+
+def test_successful_login_records_ip_and_user_agent(client, db_session):
+    """A pentest pass found neither a successful nor a failed login row
+    ever recorded where the attempt came from."""
+    from app.modules.audit.models import AuditLog
+
+    staff = _make_staff(db_session, phone="+919000000731")
+    resp = client.post(
+        "/api/v1/staff/auth/login",
+        json={"identifier": "+919000000731", "password": "realpassword123"},
+        headers={"User-Agent": "PentestBrowser/1.0"},
+    )
+    assert resp.status_code == 200
+
+    row = db_session.query(AuditLog).filter_by(staff_id=staff.id, action="staff.login_success").one()
+    assert row.after_value_json is not None
+    assert "PentestBrowser/1.0" in row.after_value_json
+
+
+def test_own_password_change_is_audit_logged(client, db_session):
+    """A pentest pass found this was the one staff-mutating endpoint
+    with no audit row at all — a hijacked session silently changing the
+    password to lock the real owner out left no trace."""
+    from app.core.security import TokenAudience, TokenType, create_token
+    from app.modules.audit.models import AuditLog
+
+    staff = _make_staff(db_session, phone="+919000000732")
+    token = create_token(subject=staff.id, audience=TokenAudience.STAFF, token_type=TokenType.ACCESS, role=staff.role.value)
+
+    resp = client.post(
+        "/api/v1/staff/me/password",
+        json={"current_password": "realpassword123", "new_password": "newrealpassword456"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    rows = db_session.query(AuditLog).filter_by(staff_id=staff.id, action="staff.password_change").all()
+    assert len(rows) == 1
+
+
+def test_own_password_change_does_not_persist_if_audit_logging_fails(client, db_session, monkeypatch):
+    from app.core.security import TokenAudience, TokenType, create_token, verify_password
+    from app.modules.staff import router as staff_router
+
+    staff = _make_staff(db_session, phone="+919000000733")
+    token = create_token(subject=staff.id, audience=TokenAudience.STAFF, token_type=TokenType.ACCESS, role=staff.role.value)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated audit failure")
+
+    monkeypatch.setattr(staff_router, "record_audit", _boom)
+
+    with pytest.raises(RuntimeError):
+        client.post(
+            "/api/v1/staff/me/password",
+            json={"current_password": "realpassword123", "new_password": "newrealpassword456"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    db_session.rollback()
+
+    db_session.refresh(staff)
+    assert verify_password("realpassword123", staff.password_hash)  # untouched — the change never committed

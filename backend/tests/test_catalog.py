@@ -242,10 +242,18 @@ def test_pincode_serviceability_check_still_works_with_catalog_installed(db_sess
     assert result.serviceable is False
 
 
-def test_variant_update_stock(db_session):
+def test_variant_update_ignores_a_stock_qty_field(db_session):
+    """A pentest pass found `stock_qty` on this schema let stock be set
+    to an arbitrary number with no reason recorded and no audit trail —
+    unlike POST /variants/{id}/adjust-stock, the one place a stock
+    change is meant to happen. The field no longer exists on
+    VariantUpdateIn; an extra `stock_qty` key in the request body is
+    just ignored (pydantic's default extra="ignore"), same as
+    `marketing_consent` on the customer profile PATCH."""
     category = _make_category(db_session)
     product = _make_product(db_session, category)
     variant = product.variants[0]
+    stock_before = variant.stock_qty
 
     updated = service.update_variant(db_session, variant.id, VariantUpdateIn(stock_qty=0))
-    assert updated.stock_qty == 0
+    assert updated.stock_qty == stock_before

@@ -6,14 +6,18 @@ import { StatCard } from "@/components/admin/StatCard";
 import { getAuditLogFacets, getAuditLogStats, listAuditLog } from "@/lib/api/admin-audit";
 import type { AuditLogEntry, AuditLogFacets, AuditLogStats } from "@/lib/api/admin-audit";
 import { listStaff } from "@/lib/api/staff";
+import type { Staff } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
 
 const PAGE_SIZE = 15;
-// The list endpoint caps a single request at 200 rows (le=200) — plenty
-// for this store today, but the one genuinely unbounded list in the
-// admin app (every write, forever, across every module). A disclosed
-// cap beats silently truncating.
+// The list endpoint caps a single request at 200 rows (le=200) — the
+// one genuinely unbounded list in the admin app (every write, forever,
+// across every module). A pentest pass found this cap had no way past
+// it at all beyond narrowing with entity-type/action; staff/date
+// filters (above) now narrow the search itself, and "Load older
+// entries" (below) pages further back with the same filters applied,
+// so this is a per-request batch size, not a hard ceiling on the page.
 const FETCH_LIMIT = 200;
 
 type Operation = "Create" | "Update" | "Delete" | "Other";
@@ -81,37 +85,78 @@ export default function AuditLogPage() {
   const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
   const [stats, setStats] = useState<AuditLogStats | null>(null);
   const [facets, setFacets] = useState<AuditLogFacets | null>(null);
+  const [staffList, setStaffList] = useState<Staff[]>([]);
   const [staffNames, setStaffNames] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [entityTypeFilter, setEntityTypeFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
+  // A pentest pass found no way to narrow an investigation to one staff
+  // member or a date range — an owner searching for what someone did
+  // last month had nothing but the 200-row fetch cap to eyeball.
+  const [staffFilter, setStaffFilter] = useState("");
+  const [dateFromFilter, setDateFromFilter] = useState("");
+  const [dateToFilter, setDateToFilter] = useState("");
   const [page, setPage] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the most recent fetch returned a full batch — if so, there
+  // may be older matching rows beyond what's currently loaded.
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   useEffect(() => {
     // Owner-only too, but a 403 here just means the name column falls
     // back to a raw staff_id — not worth failing the whole page over.
     listStaff()
-      .then((staff) => setStaffNames(Object.fromEntries(staff.map((s) => [s.id, s.name]))))
+      .then((staff) => {
+        setStaffList(staff);
+        setStaffNames(Object.fromEntries(staff.map((s) => [s.id, s.name])));
+      })
       .catch(() => {});
     getAuditLogStats().then(setStats).catch(() => {});
     getAuditLogFacets().then(setFacets).catch(() => {});
   }, []);
 
-  // entityTypeFilter/actionFilter are real server-side filters (a
-  // fresh fetch on change); search is client-side over the fetched
-  // batch — see FETCH_LIMIT above for why this trail is fetched as one
-  // capped batch rather than paginated server-side like everything
-  // else in this app.
+  // entityTypeFilter/actionFilter/staffFilter/date filters are real
+  // server-side filters (a fresh fetch on change, replacing whatever
+  // was loaded before — including anything pulled in via "Load older
+  // entries" below); search is client-side over the fetched batch.
   useEffect(() => {
-    listAuditLog({ entityType: entityTypeFilter || undefined, action: actionFilter || undefined, limit: FETCH_LIMIT })
+    listAuditLog({
+      entityType: entityTypeFilter || undefined, action: actionFilter || undefined,
+      staffId: staffFilter || undefined, dateFrom: dateFromFilter || undefined, dateTo: dateToFilter || undefined,
+      limit: FETCH_LIMIT, offset: 0,
+    })
       .then((data) => {
         setEntries(data);
+        setHasMore(data.length === FETCH_LIMIT);
         setError(null);
       })
       .catch((err) => setError(errorMessage(err, "Could not load the audit log — you may not have permission.")));
-  }, [entityTypeFilter, actionFilter]);
+  }, [entityTypeFilter, actionFilter, staffFilter, dateFromFilter, dateToFilter]);
+
+  // A pentest pass found this trail had no way to reach anything past
+  // the first 200 matching rows at all — narrowing with a filter above
+  // usually brings the real target range well under that cap, but for
+  // a broad, long-lived investigation this pages further back on demand
+  // rather than silently stopping.
+  async function handleLoadMore() {
+    if (!entries) return;
+    setIsLoadingMore(true);
+    try {
+      const more = await listAuditLog({
+        entityType: entityTypeFilter || undefined, action: actionFilter || undefined,
+        staffId: staffFilter || undefined, dateFrom: dateFromFilter || undefined, dateTo: dateToFilter || undefined,
+        limit: FETCH_LIMIT, offset: entries.length,
+      });
+      setEntries([...entries, ...more]);
+      setHasMore(more.length === FETCH_LIMIT);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load older entries."));
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }
 
   const rows = useMemo(() => {
     if (!entries) return null;
@@ -132,7 +177,7 @@ export default function AuditLogPage() {
   // A new filter/search invalidates the current page — adjusted here,
   // at render time (same pattern as the Customers page's own
   // search-reset).
-  const pageSignature = `${entityTypeFilter}|${actionFilter}|${search}`;
+  const pageSignature = `${entityTypeFilter}|${actionFilter}|${staffFilter}|${dateFromFilter}|${dateToFilter}|${search}`;
   const [pagedForSignature, setPagedForSignature] = useState(pageSignature);
   if (pagedForSignature !== pageSignature) {
     setPagedForSignature(pageSignature);
@@ -141,7 +186,6 @@ export default function AuditLogPage() {
 
   const totalPages = rows ? Math.max(1, Math.ceil(rows.length / PAGE_SIZE)) : 1;
   const pageRows = rows?.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [];
-  const hitFetchCap = entries != null && entries.length >= FETCH_LIMIT;
 
   // Exports every row currently matching the active filters/search
   // (not just this page) — same client-side pattern as Reviews/Orders;
@@ -216,6 +260,32 @@ export default function AuditLogPage() {
               </option>
             ))}
           </select>
+          <select
+            value={staffFilter}
+            onChange={(e) => setStaffFilter(e.target.value)}
+            className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
+          >
+            <option value="">All staff</option>
+            {staffList.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={dateFromFilter}
+            onChange={(e) => setDateFromFilter(e.target.value)}
+            aria-label="From date"
+            className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft"
+          />
+          <input
+            type="date"
+            value={dateToFilter}
+            onChange={(e) => setDateToFilter(e.target.value)}
+            aria-label="To date"
+            className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft"
+          />
         </div>
         <button
           type="button"
@@ -227,9 +297,17 @@ export default function AuditLogPage() {
         </button>
       </div>
 
-      {hitFetchCap && (
-        <p className="text-xs text-ink-soft">
-          Showing the most recent {FETCH_LIMIT} matching records — narrow with a filter to see older ones.
+      {hasMore && (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+          Showing {entries?.length ?? 0} matching records — there may be more.
+          <button
+            type="button"
+            onClick={handleLoadMore}
+            disabled={isLoadingMore}
+            className="rounded-md border border-line px-2 py-1 text-xs text-ink disabled:opacity-50"
+          >
+            {isLoadingMore ? "Loading…" : "Load older entries"}
+          </button>
         </p>
       )}
 

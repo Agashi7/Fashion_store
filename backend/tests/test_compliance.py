@@ -775,3 +775,56 @@ def test_cancel_my_data_request_rejects_a_different_customers_request(db_session
         compliance_service.cancel_my_data_request(db_session, request.id, customer_id=other_customer.id)
     assert exc_info.value.status_code == 404
     assert db_session.get(DataRequest, request.id) is not None  # untouched
+
+
+# --- Audit module pentest, round 2: a deleted customer's manual-order ------
+# --- audit row kept their real phone -----------------------------------
+
+
+def test_anonymize_redacts_customer_phone_from_manual_order_audit_log(db_session):
+    """A pentest pass found `order.create_manual`'s own audit row stores
+    the customer's phone in `after_value_json`, completely independent
+    of the customer row — the same class of leak as Order.guest_phone,
+    just in the audit trail instead of the order itself."""
+    from app.modules.audit.models import AuditLog
+
+    customer = _make_customer(db_session, phone="+919555500048")
+    order, _, _ = _seed_delivered_order(db_session, customer, slug="manual-order-audit-item")
+    staff_id = _make_staff_id(db_session, phone="+919555599048")
+    db_session.add(AuditLog(
+        staff_id=staff_id, action="order.create_manual", entity_type="order", entity_id=order.id,
+        after_value_json='{"customer_phone": "+919555500048", "delivery_method": "cod"}',
+    ))
+    db_session.commit()
+
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    row = db_session.query(AuditLog).filter_by(entity_type="order", action="order.create_manual", entity_id=order.id).one()
+    assert "+919555500048" not in row.after_value_json
+    assert '"delivery_method": "cod"' in row.after_value_json  # untouched — only the phone is redacted
+
+
+def test_anonymize_leaves_unrelated_manual_order_audit_logs_alone(db_session):
+    """A different customer's own manual-order audit row must never be
+    touched by someone else's deletion."""
+    from app.modules.audit.models import AuditLog
+
+    customer = _make_customer(db_session, phone="+919555500049")
+    other_customer = _make_customer(db_session, phone="+919555500050")
+    order, _, _ = _seed_delivered_order(db_session, customer, slug="manual-order-audit-item-2")
+    other_order, _, _ = _seed_delivered_order(db_session, other_customer, slug="manual-order-audit-item-3")
+    staff_id = _make_staff_id(db_session, phone="+919555599049")
+    db_session.add(AuditLog(
+        staff_id=staff_id, action="order.create_manual", entity_type="order", entity_id=other_order.id,
+        after_value_json='{"customer_phone": "+919555500050", "delivery_method": "cod"}',
+    ))
+    db_session.commit()
+
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    other_row = db_session.query(AuditLog).filter_by(entity_type="order", action="order.create_manual", entity_id=other_order.id).one()
+    assert "+919555500050" in other_row.after_value_json

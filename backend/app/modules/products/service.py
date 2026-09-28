@@ -49,7 +49,7 @@ def create_category(db: Session, payload: CategoryCreateIn) -> Category:
         raise HTTPException(status.HTTP_409_CONFLICT, "A category with this slug already exists")
     category = Category(**payload.model_dump())
     db.add(category)
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(category)
     return category
 
@@ -88,7 +88,7 @@ def update_category(db: Session, category_id: str, payload: CategoryUpdateIn) ->
         _assert_no_parent_cycle(db, category, data["parent_id"])
     for field, value in data.items():
         setattr(category, field, value)
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(category)
     bump_products_cache_version()  # a category rename/deactivation affects listings
     return category
@@ -138,7 +138,7 @@ def create_product(db: Session, payload: ProductCreateIn) -> Product:
     for variant_in in payload.variants:
         _add_variant(db, product, variant_in)
 
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(product)
     bump_products_cache_version()
     return product
@@ -155,7 +155,7 @@ def update_product(db: Session, product_id: str, payload: ProductUpdateIn) -> Pr
     if payload.secondary_category_ids is not None:
         _apply_secondary_categories(db, product, payload.secondary_category_ids)
 
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(product)
     bump_products_cache_version()  # WP04-T18 done-when: cache invalidates on product update
     return product
@@ -220,7 +220,7 @@ def _add_variant(db: Session, product: Product, payload: VariantIn) -> ProductVa
 def add_variant(db: Session, product_id: str, payload: VariantIn) -> ProductVariant:
     product = get_product_or_404(db, product_id)
     variant = _add_variant(db, product, payload)
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(variant)
     bump_products_cache_version()
     return variant
@@ -233,7 +233,7 @@ def update_variant(db: Session, variant_id: str, payload: VariantUpdateIn) -> Pr
     price_before = float(variant.price)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(variant, field, value)
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(variant)
     bump_products_cache_version()
     if payload.price is not None and payload.price < price_before:
@@ -252,7 +252,7 @@ def add_image(db: Session, product_id: str, *, url: str, is_primary: bool = Fals
         product_id=product.id, url=url, is_primary=is_primary, sort_order=len(product.images)
     )
     db.add(image)
-    db.commit()
+    db.flush()  # RBAC-3
     db.refresh(image)
     bump_products_cache_version()
     return image

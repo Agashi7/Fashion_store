@@ -59,7 +59,7 @@ def create_broadcast(db: Session, payload: BroadcastCreateIn) -> Broadcast:
         scheduled_at=payload.scheduled_at,
     )
     db.add(broadcast)
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(broadcast)
     return broadcast
 

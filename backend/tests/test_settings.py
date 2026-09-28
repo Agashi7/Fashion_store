@@ -71,6 +71,61 @@ def test_store_address_roundtrips_via_update(db_session):
     assert row.store_address == "12 Weavers Street, Kovilpatti, Tamil Nadu 628501"
 
 
+# --- Audit module pentest, round 2 ------------------------------------------
+
+
+def test_bank_details_change_leaves_a_masked_trace_in_the_audit_log(client, db_session):
+    """A pentest pass found `before` carried the masked bank details
+    (via `_to_out`) but `after` dropped the field entirely — a reviewer
+    could see the *old* masked account but nothing showed a change had
+    even happened, let alone to what. The raw account number must never
+    reach the audit log either way."""
+    token = _owner_token(db_session)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = client.put(
+        "/api/v1/settings",
+        json={
+            "bank_details": {
+                "account_holder_name": "Kovilpatti Textiles", "account_number": "1234567890123",
+                "ifsc_code": "SBIN0001234", "bank_name": "State Bank of India",
+            }
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    from app.modules.audit.models import AuditLog
+
+    row = (
+        db_session.query(AuditLog)
+        .filter_by(entity_type="store_settings", action="store_settings.update")
+        .order_by(AuditLog.created_at.desc())
+        .first()
+    )
+    assert row is not None
+    assert "1234567890123" not in row.after_value_json  # never the raw account number
+    assert "*********0123" in row.after_value_json  # the same masked shape `before` uses
+
+
+def test_pincode_update_audit_records_before_snapshot(client, db_session):
+    from app.modules.settings.schemas import ServiceablePincodeIn
+
+    token = _owner_token(db_session, phone="+919555500100")
+    headers = {"Authorization": f"Bearer {token}"}
+    row = service.create_pincode(db_session, ServiceablePincodeIn(pincode="628601", cod_enabled=True))
+    db_session.commit()
+
+    resp = client.patch(f"/api/v1/settings/pincodes/{row.id}", json={"cod_enabled": False}, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    from app.modules.audit.models import AuditLog
+
+    audit_row = db_session.query(AuditLog).filter_by(entity_type="serviceable_pincode", action="pincode.update").one()
+    assert audit_row.before_value_json is not None
+    assert '"cod_enabled": true' in audit_row.before_value_json
+
+
 def test_public_settings_endpoint_omits_sensitive_fields(client):
     resp = client.get("/api/v1/settings/public")
     assert resp.status_code == 200, resp.text

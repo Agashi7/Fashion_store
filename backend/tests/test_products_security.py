@@ -80,19 +80,25 @@ def test_product_update_base_price_must_be_positive():
         ProductUpdateIn(base_price=-1)
 
 
-# --- HIGH: PATCH variant bypassed the negative-stock guard -------------------
+# --- HIGH (F41): PATCH variant bypassed the negative-stock guard, fixed by --
+# --- removing stock_qty from this endpoint's surface entirely (Audit -------
+# --- module pentest, round 2) ------------------------------------------------
 
 
-def test_variant_update_stock_qty_must_not_be_negative():
-    """POST /variants/{id}/adjust-stock already refused to go below zero;
-    PATCH /products/admin/variants/{id} shared the same invariant but
-    never enforced it, so the same "never below zero" rule was
-    bypassable by using this endpoint instead of that one."""
-    with pytest.raises(ValidationError):
-        VariantUpdateIn(stock_qty=-100)
+def test_variant_update_schema_has_no_stock_qty_field():
+    """F41 originally closed this by validating stock_qty >= 0 on
+    VariantUpdateIn. A later pentest pass found the deeper problem: this
+    endpoint let stock be set to an arbitrary number at all, with no
+    reason recorded and no audit trail — unlike
+    POST /variants/{id}/adjust-stock, the one place a stock change is
+    meant to happen (Module 9.4). The field no longer exists here."""
+    assert "stock_qty" not in VariantUpdateIn.model_fields
 
 
-def test_patch_variant_with_negative_stock_rejected_at_the_api(client, db_session):
+def test_patch_variant_with_stock_qty_in_body_ignores_it(client, db_session):
+    """An extra `stock_qty` key in the request body is silently ignored
+    (pydantic's default extra="ignore") rather than validated or
+    applied — stock changes only ever happen through adjust-stock now."""
     token = _staff_token(db_session)
     headers = {"Authorization": f"Bearer {token}"}
     category = _category(db_session, slug="pentest-cat-2")
@@ -106,10 +112,10 @@ def test_patch_variant_with_negative_stock_rejected_at_the_api(client, db_sessio
     variant_id = product.variants[0].id
 
     resp = client.patch(f"/api/v1/products/admin/variants/{variant_id}", json={"stock_qty": -100}, headers=headers)
-    assert resp.status_code == 422
+    assert resp.status_code == 200, resp.text
 
     db_session.refresh(product.variants[0])
-    assert product.variants[0].stock_qty == 10  # untouched
+    assert product.variants[0].stock_qty == 10  # untouched — stock_qty was ignored, not applied
 
 
 def test_variant_stock_qty_defaults_and_create_reject_negative():

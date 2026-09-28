@@ -55,7 +55,7 @@ def create_coupon(db: Session, payload: CouponCreateIn) -> Coupon:
         db.add(CouponScope(coupon_id=coupon.id, category_id=category_id))
     for product_id in payload.product_ids:
         db.add(CouponScope(coupon_id=coupon.id, product_id=product_id))
-    db.commit()
+    db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(coupon)
     return coupon
 
