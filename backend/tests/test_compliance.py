@@ -1,6 +1,8 @@
 """Compliance — Master Plan WP18: data_requests workflow (Module 5.4),
 30-day SLA (Open Question #9).
 """
+import hashlib
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -9,13 +11,17 @@ from fastapi import HTTPException
 
 from app.core.security import hash_password
 from app.core.time import utcnow
+from app.modules.cart.models import Cart, CartItem
 from app.modules.compliance import service as compliance_service
 from app.modules.compliance.models import DataRequest, DataRequestStatus, DataRequestType
-from app.modules.customers.models import Address, Customer
+from app.modules.customers.models import Address, Customer, OTPVerification
 from app.modules.notifications.models import EmailLog
-from app.modules.orders.models import Order
+from app.modules.orders.models import Order, OrderItem, OrderStatus
+from app.modules.payments.models import Payment, PaymentType, WebhookLog
 from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
+from app.modules.returns.models import Return, ReturnReason, ReturnStatus
+from app.modules.reviews.models import Review, ReviewStatus
 from app.modules.staff.models import Staff, StaffRole
 from app.modules.wallet import service as wallet_service
 from app.modules.wallet.models import WalletTransactionType
@@ -210,7 +216,15 @@ def test_complete_deletion_request_redacts_address_referenced_by_an_order(db_ses
     address = Address(customer_id=customer.id, line1="1 Main St", landmark="Near Bus Stand", city="Kovilpatti", state="Tamil Nadu", pincode="628501")
     db_session.add(address)
     db_session.flush()
-    db_session.add(Order(customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state"))
+    # DELIVERED (a final status) — this test is about address redaction
+    # (C1), not the open-business gate this round's own pentest pass
+    # added; an order not yet DELIVERED would now correctly block
+    # deletion outright (see test_complete_deletion_request_blocks_when_
+    # an_order_is_still_open below).
+    db_session.add(Order(
+        customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state",
+        status=OrderStatus.DELIVERED,
+    ))
     db_session.commit()
     staff_id = _make_staff_id(db_session, phone="+919555599020")
     request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
@@ -426,3 +440,338 @@ def test_build_customer_export_includes_avatar_and_wishlist_notify_prefs(db_sess
     assert export_data["profile"]["avatar_url"] == customer.avatar_url
     assert export_data["wishlist"][0]["notify_on_restock"] is True
     assert export_data["wishlist"][0]["notify_on_discount"] is True
+
+
+def _seed_delivered_order(db_session, customer, *, slug="order-item", status=OrderStatus.DELIVERED):
+    """An order + order_item + address, wired the way a real placed
+    order is — reused by several of the findings below that need a real
+    order to hang a return/review/webhook off of."""
+    variant = _seed_variant(db_session, slug=slug)
+    address = Address(customer_id=customer.id, line1="1 Main St", city="Kovilpatti", state="Tamil Nadu", pincode="628501")
+    db_session.add(address)
+    db_session.flush()
+    order = Order(
+        customer_id=customer.id, address_id=address.id, subtotal=500, total=525, tax_type="intra_state",
+        status=status,
+    )
+    db_session.add(order)
+    db_session.flush()
+    item = OrderItem(order_id=order.id, variant_id=variant.id, quantity=1, price_at_purchase=500)
+    db_session.add(item)
+    db_session.commit()
+    db_session.refresh(order)
+    db_session.refresh(item)
+    return order, item, variant
+
+
+# --- New pentest pass, round 2: open-business gate before deletion ---------
+
+
+def test_complete_deletion_request_blocks_when_an_order_is_still_open(db_session):
+    """A pentest pass found nothing stopped a deletion request from being
+    approved while an order was still mid-fulfillment — its shipping
+    address got blanked out from under it."""
+    customer = _make_customer(db_session, phone="+919555500030")
+    _seed_delivered_order(db_session, customer, slug="open-order-item", status=OrderStatus.SHIPPED)
+    staff_id = _make_staff_id(db_session, phone="+919555599030")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    assert exc_info.value.status_code == 409
+    assert "order" in exc_info.value.detail.lower()
+
+    db_session.refresh(customer)
+    assert customer.name is not None  # untouched — anonymize never ran
+
+
+def test_complete_deletion_request_blocks_when_a_return_is_still_pending(db_session):
+    """A pentest pass found a pending return's eventual refund could
+    land in a wallet on an account nobody could ever log into again."""
+    customer = _make_customer(db_session, phone="+919555500031")
+    order, item, _ = _seed_delivered_order(db_session, customer, slug="pending-return-item")
+    db_session.add(Return(order_id=order.id, order_item_id=item.id, reason=ReturnReason.DAMAGED, status=ReturnStatus.REQUESTED))
+    db_session.commit()
+    staff_id = _make_staff_id(db_session, phone="+919555599031")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    assert exc_info.value.status_code == 409
+    assert "return" in exc_info.value.detail.lower()
+
+
+def test_complete_deletion_request_blocks_when_wallet_balance_nonzero(db_session):
+    """A pentest pass found a wallet balance was simply discarded on
+    deletion, with nothing prompting a refund or a warning first."""
+    customer = _make_customer(db_session, phone="+919555500032")
+    staff_id = _make_staff_id(db_session, phone="+919555599032")
+    wallet_service.post_wallet_entry(
+        db_session, customer_id=customer.id, entry_type=WalletTransactionType.CREDIT,
+        amount=Decimal("250"), reason="Goodwill", staff_id=staff_id,
+    )
+    db_session.commit()
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    assert exc_info.value.status_code == 409
+    assert "wallet" in exc_info.value.detail.lower()
+
+
+def test_complete_deletion_request_allowed_once_order_delivered_and_wallet_zero(db_session):
+    """The gate only blocks genuinely open business — a DELIVERED order
+    with no wallet balance and no open return still deletes cleanly."""
+    customer = _make_customer(db_session, phone="+919555500033")
+    _seed_delivered_order(db_session, customer, slug="closed-order-item", status=OrderStatus.DELIVERED)
+    staff_id = _make_staff_id(db_session, phone="+919555599033")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    updated = compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+    assert updated.status == DataRequestStatus.COMPLETED
+
+
+# --- New pentest pass, round 2: guest_phone survives anonymization ---------
+
+
+def test_anonymize_clears_guest_phone_on_orders(db_session):
+    """A pentest pass found a deleted guest's real phone number kept
+    showing up in the admin order list, invoices, and reporting exports
+    — Order.guest_phone snapshots it independently of the customer row,
+    and get_customer_display_name falls back to it the instant
+    customer.name goes blank."""
+    customer = _make_customer(db_session, phone="+919555500034")
+    order, _, _ = _seed_delivered_order(db_session, customer, slug="guest-phone-item")
+    order.guest_phone = customer.phone
+    db_session.commit()
+    staff_id = _make_staff_id(db_session, phone="+919555599034")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+    db_session.refresh(order)
+
+    assert order.guest_phone is None
+
+
+# --- New pentest pass, round 2: webhook logs keep the payer's contact info -
+
+
+def test_anonymize_redacts_email_and_contact_in_matching_webhook_logs(db_session):
+    """A pentest pass found WebhookLog.payload — the raw Razorpay
+    webhook body, kept for PAY-2's own replay-dedup — carries the
+    payer's email/contact straight from Razorpay, untouched by
+    anonymization since there's no customer_id column on this table at
+    all."""
+    customer = _make_customer(db_session, phone="+919555500035")
+    order, _, _ = _seed_delivered_order(db_session, customer, slug="webhook-item")
+    payment = Payment(
+        order_id=order.id, razorpay_order_id="order_LiveVerifyABC123", razorpay_payment_id="pay_LiveVerifyXYZ789",
+        payment_type=PaymentType.PREPAID_FULL, amount=525,
+    )
+    db_session.add(payment)
+    payload = {
+        "event": "payment.captured",
+        "payload": {"payment": {"entity": {
+            "id": "pay_LiveVerifyXYZ789", "order_id": "order_LiveVerifyABC123",
+            "email": customer.email, "contact": customer.phone,
+        }}},
+    }
+    raw = json.dumps(payload).encode()
+    db_session.add(WebhookLog(
+        source="razorpay", event_type="payment.captured",
+        payload_hash=hashlib.sha256(raw).hexdigest(), payload=raw.decode(), processed=True,
+    ))
+    # An unrelated webhook log (a different order's payment) must be
+    # left completely alone.
+    other_payload = {"payload": {"payment": {"entity": {"id": "pay_Unrelated999", "email": "someone-else@example.com", "contact": "+919000000000"}}}}
+    other_raw = json.dumps(other_payload).encode()
+    db_session.add(WebhookLog(
+        source="razorpay", event_type="payment.captured",
+        payload_hash=hashlib.sha256(other_raw).hexdigest(), payload=other_raw.decode(), processed=True,
+    ))
+    db_session.commit()
+    staff_id = _make_staff_id(db_session, phone="+919555599035")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    matching_log = db_session.query(WebhookLog).filter_by(payload_hash=hashlib.sha256(raw).hexdigest()).one()
+    matching_data = json.loads(matching_log.payload)
+    entity = matching_data["payload"]["payment"]["entity"]
+    assert entity["email"] is None
+    assert entity["contact"] is None
+    assert entity["id"] == "pay_LiveVerifyXYZ789"  # non-identifying fields untouched
+
+    unrelated_log = db_session.query(WebhookLog).filter_by(payload_hash=hashlib.sha256(other_raw).hexdigest()).one()
+    unrelated_data = json.loads(unrelated_log.payload)
+    assert unrelated_data["payload"]["payment"]["entity"]["email"] == "someone-else@example.com"
+
+
+# --- New pentest pass, round 2: OTP records keep the real phone ------------
+
+
+def test_anonymize_deletes_otp_verification_rows_for_the_original_phone(db_session):
+    customer = _make_customer(db_session, phone="+919555500036")
+    db_session.add(OTPVerification(phone=customer.phone, otp_hash="x", expires_at=utcnow() + timedelta(minutes=5)))
+    db_session.commit()
+    staff_id = _make_staff_id(db_session, phone="+919555599036")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+    original_phone = customer.phone
+
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    assert db_session.query(OTPVerification).filter_by(phone=original_phone).count() == 0
+
+
+# --- New pentest pass, round 2: review/return photos survive deletion ------
+
+
+def test_anonymize_clears_review_and_return_photo_urls(db_session):
+    """A pentest pass found a customer's published review photos and
+    return photos survived deletion untouched — the review/return
+    records themselves (rating, text, reason, status) are legitimately
+    retained, but the photo content is not."""
+    customer = _make_customer(db_session, phone="+919555500037")
+    order, item, variant = _seed_delivered_order(db_session, customer, slug="photo-item")
+    review = Review(
+        order_item_id=item.id, customer_id=customer.id, product_id=variant.product_id, rating=5,
+        review_text="Great fit", photo_url="https://cdn.example.com/review123.jpg", status=ReviewStatus.APPROVED,
+    )
+    db_session.add(review)
+    ret = Return(
+        order_id=order.id, order_item_id=item.id, reason=ReturnReason.DAMAGED,
+        photo_url="https://cdn.example.com/return456.jpg", status=ReturnStatus.REJECTED,
+    )
+    db_session.add(ret)
+    db_session.commit()
+    staff_id = _make_staff_id(db_session, phone="+919555599037")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    compliance_service.complete_deletion_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+    db_session.refresh(review)
+    db_session.refresh(ret)
+
+    assert review.photo_url is None
+    assert review.review_text == "Great fit"  # the record itself is retained
+    assert ret.photo_url is None
+    assert ret.reason == ReturnReason.DAMAGED  # the record itself is retained
+
+
+# --- New pentest pass, round 2: export omissions ----------------------------
+
+
+def test_build_customer_export_includes_notification_history_prior_requests_and_cart(db_session):
+    customer = _make_customer(db_session, phone="+919555500038")
+    db_session.add(EmailLog(customer_id=customer.id, to_email=customer.email, template_name="order_confirmation"))
+    db_session.add(WhatsAppLog(customer_id=customer.id, phone=customer.phone, template_name="order_confirmation"))
+    variant = _seed_variant(db_session, slug="cart-export-item")
+    cart = Cart(customer_id=customer.id)
+    db_session.add(cart)
+    db_session.flush()
+    db_session.add(CartItem(cart_id=cart.id, variant_id=variant.id, quantity=2))
+    db_session.commit()
+    compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.EXPORT)
+
+    export_data = compliance_service.build_customer_export(db_session, customer.id)
+
+    assert len(export_data["notification_history"]["email"]) == 1
+    assert export_data["notification_history"]["email"][0]["to_email"] == customer.email
+    assert len(export_data["notification_history"]["whatsapp"]) == 1
+    assert len(export_data["data_requests"]) == 1
+    assert export_data["data_requests"][0]["type"] == "export"
+    assert len(export_data["cart"]) == 1
+    assert export_data["cart"][0]["quantity"] == 2
+
+
+def test_build_customer_export_order_items_include_product_name(db_session):
+    """A pentest pass found the export's own hand-rolled order-item list
+    carried variant_id/quantity/price only, never the product name a
+    customer would actually recognise their own order by."""
+    customer = _make_customer(db_session, phone="+919555500039")
+    _seed_delivered_order(db_session, customer, slug="export-name-item")
+
+    export_data = compliance_service.build_customer_export(db_session, customer.id)
+    item = export_data["orders"][0]["items"][0]
+    assert item["product_name"] == "Item"
+    assert item["size"] == "M"
+    assert item["color"] == "Blue"
+
+
+# --- New pentest pass, round 2: the customer never received their export --
+
+
+def test_get_my_completed_export_requires_completed_status(db_session):
+    customer = _make_customer(db_session, phone="+919555500040")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.EXPORT)
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.get_my_completed_export(db_session, request.id, customer_id=customer.id)
+    assert exc_info.value.status_code == 409
+
+
+def test_get_my_completed_export_rejects_a_different_customers_request(db_session):
+    owner_customer = _make_customer(db_session, phone="+919555500041")
+    other_customer = _make_customer(db_session, phone="+919555500042")
+    staff_id = _make_staff_id(db_session, phone="+919555599041")
+    request = compliance_service.create_data_request(db_session, customer_id=owner_customer.id, request_type=DataRequestType.EXPORT)
+    compliance_service.complete_export_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.get_my_completed_export(db_session, request.id, customer_id=other_customer.id)
+    assert exc_info.value.status_code == 404
+
+
+def test_get_my_completed_export_returns_the_real_export_once_completed(db_session):
+    customer = _make_customer(db_session, phone="+919555500043")
+    staff_id = _make_staff_id(db_session, phone="+919555599043")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.EXPORT)
+    compliance_service.complete_export_request(db_session, request.id, staff_id=staff_id)
+    db_session.commit()
+
+    export_data = compliance_service.get_my_completed_export(db_session, request.id, customer_id=customer.id)
+    assert export_data["profile"]["id"] == customer.id
+
+
+# --- New pentest pass, round 2: a customer can cancel their own pending ----
+# --- request -----------------------------------------------------------
+
+
+def test_cancel_my_data_request_removes_a_pending_request(db_session):
+    customer = _make_customer(db_session, phone="+919555500044")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+    compliance_service.cancel_my_data_request(db_session, request.id, customer_id=customer.id)
+
+    assert db_session.get(DataRequest, request.id) is None
+    # And filing a new one of the same type is allowed again — no
+    # leftover "pending" row blocking it.
+    compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.DELETION)
+
+
+def test_cancel_my_data_request_rejects_an_already_resolved_request(db_session):
+    customer = _make_customer(db_session, phone="+919555500045")
+    staff_id = _make_staff_id(db_session, phone="+919555599045")
+    request = compliance_service.create_data_request(db_session, customer_id=customer.id, request_type=DataRequestType.EXPORT)
+    compliance_service.reject_data_request(db_session, request.id, staff_id=staff_id, reason="x")
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.cancel_my_data_request(db_session, request.id, customer_id=customer.id)
+    assert exc_info.value.status_code == 409
+
+
+def test_cancel_my_data_request_rejects_a_different_customers_request(db_session):
+    owner_customer = _make_customer(db_session, phone="+919555500046")
+    other_customer = _make_customer(db_session, phone="+919555500047")
+    request = compliance_service.create_data_request(db_session, customer_id=owner_customer.id, request_type=DataRequestType.EXPORT)
+
+    with pytest.raises(HTTPException) as exc_info:
+        compliance_service.cancel_my_data_request(db_session, request.id, customer_id=other_customer.id)
+    assert exc_info.value.status_code == 404
+    assert db_session.get(DataRequest, request.id) is not None  # untouched

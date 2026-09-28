@@ -212,6 +212,11 @@ function RequestRow({
     try {
       const url = await exportDataRequest(request.id);
       window.open(url, "_blank");
+      // A pentest pass found this object URL was never released — a
+      // full customer data dump stayed resident in this tab's memory
+      // until the tab closed. A short delay (not an immediate revoke)
+      // leaves the just-opened tab time to finish loading it first.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       await onSaved();
     } catch (err) {
       setError(errorMessage(err, "Could not export this customer's data."));

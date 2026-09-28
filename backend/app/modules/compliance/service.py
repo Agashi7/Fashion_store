@@ -2,20 +2,24 @@
 
 Ref: Master Plan WP18.
 """
+import json
 from datetime import timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
+from app.modules.cart.models import Cart, CartItem
 from app.modules.compliance.models import DataRequest, DataRequestStatus, DataRequestType
 from app.modules.compliance.schemas import DataRequestOut
-from app.modules.customers.models import Address, Customer
+from app.modules.customers.models import Address, Customer, OTPVerification
 from app.modules.notifications.models import EmailLog
-from app.modules.orders.models import Order, OrderItem
-from app.modules.returns.models import Return
+from app.modules.orders import service as orders_service
+from app.modules.orders.models import Order, OrderStatus
+from app.modules.payments.models import Payment, WebhookLog
+from app.modules.returns.models import Return, ReturnStatus
 from app.modules.reviews.models import Review
 from app.modules.wallet.models import WalletLedger
 from app.modules.whatsapp.models import WhatsAppLog
@@ -92,6 +96,38 @@ def list_data_requests_admin(db: Session, *, status_filter: DataRequestStatus | 
     return list(db.execute(stmt).scalars().all())
 
 
+def cancel_my_data_request(db: Session, request_id: str, *, customer_id: str) -> None:
+    """A pentest pass found a customer had no way to withdraw a request
+    they'd filed — a deletion request, once submitted, could only be
+    acted on by staff (approve or reject), never taken back by the
+    person who filed it. Only a still-PENDING request is cancellable;
+    one already resolved has nothing left to cancel."""
+    request = db.get(DataRequest, request_id)
+    if request is None or request.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Data request not found")
+    if request.status != DataRequestStatus.PENDING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a pending request can be cancelled")
+    db.delete(request)
+    db.commit()
+
+
+def get_my_completed_export(db: Session, request_id: str, *, customer_id: str) -> dict:
+    """A pentest pass found the export flow only ever handed the file to
+    the *staff member's* browser (`admin_export_data_request`'s own
+    Content-Disposition download) — the customer whose data it was never
+    actually received it; the owner was left to relay a file full of
+    someone's personal data by hand. Once staff has approved and
+    completed the request (proving intent/identity was checked), the
+    customer can now pull the same export themselves, rebuilt fresh from
+    current data rather than served from any stored copy (none is kept)."""
+    request = db.get(DataRequest, request_id)
+    if request is None or request.customer_id != customer_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Data request not found")
+    if request.type != DataRequestType.EXPORT or request.status != DataRequestStatus.COMPLETED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This export is not ready to download yet")
+    return build_customer_export(db, customer_id)
+
+
 def _get_data_request_for_update(db: Session, request_id: str) -> DataRequest:
     """Row-locked variant for the three functions below that actually
     resolve a request (reject / export / anonymize) — a pentest pass
@@ -136,10 +172,11 @@ def reject_data_request(db: Session, request_id: str, *, staff_id: str, reason: 
 
 def build_customer_export(db: Session, customer_id: str) -> dict:
     """Assembles the customer's own data as a JSON-serialisable dict —
-    profile, addresses, orders, returns, reviews, wallet ledger, and
-    wishlist. Deliberately excludes password_hash: a credential hash
-    isn't "the customer's data" in the DPDP sense, it's security
-    material with no legitimate reason to appear in an export.
+    profile, addresses, orders, returns, reviews, wallet ledger,
+    wishlist, notification history, prior data requests, and cart.
+    Deliberately excludes password_hash: a credential hash isn't "the
+    customer's data" in the DPDP sense, it's security material with no
+    legitimate reason to appear in an export.
     """
     customer = db.get(Customer, customer_id)
     if customer is None:
@@ -148,15 +185,26 @@ def build_customer_export(db: Session, customer_id: str) -> dict:
     addresses = db.execute(select(Address).where(Address.customer_id == customer_id)).scalars().all()
     orders = db.execute(select(Order).where(Order.customer_id == customer_id)).scalars().all()
     order_ids = [o.id for o in orders]
-    order_items = (
-        db.execute(select(OrderItem).where(OrderItem.order_id.in_(order_ids))).scalars().all() if order_ids else []
-    )
     returns = (
         db.execute(select(Return).where(Return.order_id.in_(order_ids))).scalars().all() if order_ids else []
     )
     reviews = db.execute(select(Review).where(Review.customer_id == customer_id)).scalars().all()
     wallet_entries = db.execute(select(WalletLedger).where(WalletLedger.customer_id == customer_id)).scalars().all()
     wishlist_items = db.execute(select(Wishlist).where(Wishlist.customer_id == customer_id)).scalars().all()
+    # A pentest pass found this omitted several things the customer had
+    # actually stored: which email/WhatsApp sends reached them and at
+    # what contact value, their own prior data requests, and their
+    # current cart — all real personal data DPDP's "a copy of your data"
+    # covers, not just the profile/order rows already here.
+    email_logs = db.execute(select(EmailLog).where(EmailLog.customer_id == customer_id)).scalars().all()
+    whatsapp_logs = db.execute(select(WhatsAppLog).where(WhatsAppLog.customer_id == customer_id)).scalars().all()
+    prior_requests = db.execute(
+        select(DataRequest).where(DataRequest.customer_id == customer_id).order_by(DataRequest.requested_at)
+    ).scalars().all()
+    cart = db.execute(select(Cart).where(Cart.customer_id == customer_id)).scalar_one_or_none()
+    cart_items = (
+        db.execute(select(CartItem).where(CartItem.cart_id == cart.id)).scalars().all() if cart is not None else []
+    )
 
     return {
         "profile": {
@@ -184,10 +232,12 @@ def build_customer_export(db: Session, customer_id: str) -> dict:
                 "id": o.id, "status": o.status.value, "subtotal": float(o.subtotal), "discount": float(o.discount),
                 "total": float(o.total), "coupon_code": o.coupon_code, "source": o.source.value,
                 "created_at": str(o.created_at),
-                "items": [
-                    {"variant_id": i.variant_id, "quantity": i.quantity, "price_at_purchase": float(i.price_at_purchase)}
-                    for i in order_items if i.order_id == o.id
-                ],
+                # Shared with the order-detail API/PDF documents (TAX-3-
+                # style reuse) — a pentest pass found this export's own
+                # hand-rolled item list carried variant_id/quantity/price
+                # only, never the product name a customer would actually
+                # recognise their own order by.
+                "items": orders_service.build_order_line_items(db, o),
             }
             for o in orders
         ],
@@ -219,6 +269,34 @@ def build_customer_export(db: Session, customer_id: str) -> dict:
                 "notify_on_discount": w.notify_on_discount, "created_at": str(w.created_at),
             }
             for w in wishlist_items
+        ],
+        "notification_history": {
+            "email": [
+                {
+                    "id": e.id, "to_email": e.to_email, "template_name": e.template_name,
+                    "status": e.status.value, "order_id": e.order_id, "created_at": str(e.created_at),
+                }
+                for e in email_logs
+            ],
+            "whatsapp": [
+                {
+                    "id": w.id, "phone": w.phone, "template_name": w.template_name,
+                    "status": w.status.value, "order_id": w.order_id, "created_at": str(w.created_at),
+                }
+                for w in whatsapp_logs
+            ],
+        },
+        "data_requests": [
+            {
+                "id": r.id, "type": r.type.value, "status": r.status.value,
+                "requested_at": str(r.requested_at), "completed_at": str(r.completed_at) if r.completed_at else None,
+                "resolution_note": r.resolution_note,
+            }
+            for r in prior_requests
+        ],
+        "cart": [
+            {"id": ci.id, "variant_id": ci.variant_id, "quantity": ci.quantity}
+            for ci in cart_items
         ],
     }
 
@@ -253,6 +331,97 @@ def complete_export_request(db: Session, request_id: str, *, staff_id: str) -> t
 
 # --- Deletion / anonymisation (Module 5.4, deletion path) -------------------
 
+# A pentest pass found nothing stopped a deletion request from being
+# approved while the account still had open business — an order still
+# being shipped had its street address blanked mid-fulfillment, a
+# pending return's refund would land in a wallet nobody could ever spend
+# from again, and any wallet balance was simply discarded. These are the
+# same "not actually done yet" states orders/service.py's own status
+# machine and returns/service.py's own resolution flow already track —
+# reused here rather than inventing a second notion of "in progress."
+_OPEN_ORDER_STATUSES = (
+    OrderStatus.PLACED, OrderStatus.CONFIRMED, OrderStatus.PACKED,
+    OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY,
+)
+_OPEN_RETURN_STATUSES = (ReturnStatus.REQUESTED, ReturnStatus.APPROVED)
+
+
+def _check_can_delete_customer(db: Session, customer: Customer) -> None:
+    blockers: list[str] = []
+
+    open_orders = db.scalar(
+        select(func.count()).select_from(Order).where(
+            Order.customer_id == customer.id, Order.status.in_(_OPEN_ORDER_STATUSES)
+        )
+    ) or 0
+    if open_orders:
+        blockers.append(f"{open_orders} order(s) still in progress")
+
+    open_returns = db.scalar(
+        select(func.count()).select_from(Return).join(Order, Return.order_id == Order.id).where(
+            Order.customer_id == customer.id, Return.status.in_(_OPEN_RETURN_STATUSES)
+        )
+    ) or 0
+    if open_returns:
+        blockers.append(f"{open_returns} return(s) still pending")
+
+    if customer.wallet_balance:
+        blockers.append(f"a wallet balance of {customer.wallet_balance}")
+
+    if blockers:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This account cannot be deleted yet: " + "; ".join(blockers) + ". Resolve these first.",
+        )
+
+
+def _redact_webhook_logs_for_customer(db: Session, customer_id: str) -> None:
+    """A pentest pass found `WebhookLog.payload` — the raw Razorpay
+    webhook body, stored verbatim for PAY-2's own replay-dedup — carries
+    the payer's email/contact straight from Razorpay's own payload,
+    completely independent of anything on the customer row. There's no
+    direct customer_id/order_id column on this table to filter by (it
+    predates any order match succeeding — see payments/service.py's own
+    handle_webhook_event), so this locates a customer's own webhook logs
+    the same way that function does: by the razorpay_order_id/
+    razorpay_payment_id on their Payment rows, then redacts just the
+    email/contact fields in place. The row itself (and its payload_hash,
+    untouched) stays — a legitimate delivery/replay record, same
+    "retain but scrub" reasoning as every other log this function
+    touches."""
+    order_ids = [row[0] for row in db.execute(select(Order.id).where(Order.customer_id == customer_id)).all()]
+    if not order_ids:
+        return
+    razorpay_ids: set[str] = set()
+    for razorpay_order_id, razorpay_payment_id in db.execute(
+        select(Payment.razorpay_order_id, Payment.razorpay_payment_id).where(Payment.order_id.in_(order_ids))
+    ).all():
+        if razorpay_order_id:
+            razorpay_ids.add(razorpay_order_id)
+        if razorpay_payment_id:
+            razorpay_ids.add(razorpay_payment_id)
+    if not razorpay_ids:
+        return
+
+    logs = db.execute(
+        select(WebhookLog).where(or_(*(WebhookLog.payload.like(f"%{rid}%") for rid in razorpay_ids)))
+    ).scalars().all()
+    for log in logs:
+        try:
+            data = json.loads(log.payload)
+        except (ValueError, TypeError):
+            continue
+        entity = data.get("payload", {}).get("payment", {}).get("entity", {})
+        changed = False
+        if entity.get("email"):
+            entity["email"] = None
+            changed = True
+        if entity.get("contact"):
+            entity["contact"] = None
+            changed = True
+        if changed:
+            log.payload = json.dumps(data)
+
 
 def anonymize_customer(db: Session, customer: Customer) -> None:
     """Orders, payments, returns, reviews, and wallet_ledger all
@@ -265,16 +434,21 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
     addresses that aren't tied to a retained order outright (pure PII
     with no financial record-keeping reason to retain).
     """
+    # phone is unique + NOT NULL (String(20)) and the key several other
+    # tables (OTPVerification, guest orders) still hold the *original*
+    # value under — capture it before it's overwritten below.
+    original_phone = customer.phone
+
     customer.name = None
     customer.email = None
-    # phone is unique + NOT NULL (String(20)) — can't null it, so replace
-    # it with a synthetic, still-unique-enough placeholder that is no
-    # longer real PII. The full 36-char customer.id doesn't fit in
-    # String(20) — "deleted-" + the full id overflowed the column on a
-    # real Postgres run (SQLite doesn't enforce VARCHAR length, so this
-    # only surfaced there, not in the test suite); 8 hex chars is well
-    # within budget and, derived from an already-unique id, collision
-    # odds are negligible at this store's scale.
+    # can't null phone, so replace it with a synthetic, still-unique-
+    # enough placeholder that is no longer real PII. The full 36-char
+    # customer.id doesn't fit in String(20) — "deleted-" + the full id
+    # overflowed the column on a real Postgres run (SQLite doesn't
+    # enforce VARCHAR length, so this only surfaced there, not in the
+    # test suite); 8 hex chars is well within budget and, derived from
+    # an already-unique id, collision odds are negligible at this
+    # store's scale.
     redacted = f"deleted-{customer.id[:8]}"
     customer.phone = redacted
     customer.password_hash = None
@@ -298,6 +472,7 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
         update(EmailLog).where(EmailLog.customer_id == customer.id).values(to_email=f"{redacted}@redacted.invalid")
     )
     db.execute(update(WhatsAppLog).where(WhatsAppLog.customer_id == customer.id).values(phone=redacted))
+    _redact_webhook_logs_for_customer(db, customer.id)
 
     # A pentest pass found this unconditionally deleted every address,
     # including ones an order's own address_id (NOT NULL, no cascade)
@@ -323,6 +498,38 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
         else:
             db.delete(address)
 
+    # A pentest pass found a deleted guest's real phone number kept
+    # showing up everywhere an order was displayed: `Order.guest_phone`
+    # snapshots it independently of the customer row (see checkout's own
+    # `place_order`), and `get_customer_display_name` falls back to it
+    # the instant `customer.name` goes blank — the admin order list,
+    # invoices, and reporting exports all kept printing it after
+    # "deletion." Every order this customer placed is already tied to
+    # them via customer_id, so the display name helper has no need for
+    # this snapshot any more once the customer row itself is anonymised.
+    db.execute(update(Order).where(Order.customer_id == customer.id).values(guest_phone=None))
+
+    # A pentest pass found this had no legitimate reason to be kept once
+    # the account is gone — unlike EmailLog/WhatsAppLog, an OTP row is
+    # not a send-audit record anyone would ever need to reconcile
+    # against, it's just a short-lived login artifact carrying the real
+    # phone number in the clear.
+    db.execute(delete(OTPVerification).where(OTPVerification.phone == original_phone))
+
+    # A pentest pass found a customer's published review photos and
+    # return photos survived deletion untouched — real personal photos,
+    # not metadata. The review/return records themselves (rating, text,
+    # reason, status) stay, same "retain but scrub" reasoning as
+    # everything else here; reviews already display as "Verified Buyer"
+    # regardless (reviews/service.py::_customer_display_name), so this is
+    # about the photo content itself, not attribution.
+    db.execute(update(Review).where(Review.customer_id == customer.id).values(photo_url=None))
+    db.execute(
+        update(Return)
+        .where(Return.order_id.in_(select(Order.id).where(Order.customer_id == customer.id)))
+        .values(photo_url=None)
+    )
+
 
 def complete_deletion_request(db: Session, request_id: str, *, staff_id: str) -> DataRequest:
     """Does not commit — the caller (compliance/router.py) pairs this with
@@ -336,6 +543,10 @@ def complete_deletion_request(db: Session, request_id: str, *, staff_id: str) ->
     customer = db.get(Customer, request.customer_id)
     if customer is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Customer not found")
+    # A pentest pass found nothing checked for open business before
+    # anonymising an account — see _check_can_delete_customer's own
+    # comment for what that let through.
+    _check_can_delete_customer(db, customer)
     anonymize_customer(db, customer)
 
     request.status = DataRequestStatus.COMPLETED

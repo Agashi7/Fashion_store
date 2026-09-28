@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createDataRequest, listMyDataRequests } from "@/lib/api/compliance";
+import { cancelDataRequest, createDataRequest, downloadMyExport, listMyDataRequests } from "@/lib/api/compliance";
 import type { DataRequest, DataRequestType } from "@/lib/api/compliance";
 import { errorMessage } from "@/lib/api/error-message";
 
@@ -90,37 +90,100 @@ export default function DataRequestPage() {
         {requests?.length === 0 && <p className="text-sm text-ink-soft">No requests filed yet.</p>}
         <ul className="flex flex-col gap-2">
           {requests?.map((r) => (
-            <li key={r.id} className="flex items-center justify-between rounded-lg border border-line bg-surface p-3 text-sm">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-ink">{TYPE_LABEL[r.type]}</span>
-                <span className="text-xs text-ink-soft">
-                  Filed {new Date(r.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · Due{" "}
-                  {new Date(r.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                  {r.is_overdue && r.status === "pending" ? " · Overdue" : ""}
-                </span>
-                {/* A pentest pass found the API already returns why a
-                    request was rejected (resolution_note) but this page
-                    never rendered it — a shopper had no way to know
-                    without contacting support. */}
-                {r.status === "rejected" && r.resolution_note && (
-                  <span className="text-xs text-danger">Reason: {r.resolution_note}</span>
-                )}
-              </div>
-              <span
-                className={`rounded-full border px-2.5 py-1 text-xs ${
-                  r.status === "completed"
-                    ? "border-good text-good"
-                    : r.status === "rejected"
-                      ? "border-danger text-danger"
-                      : "border-line text-ink-soft"
-                }`}
-              >
-                {STATUS_LABEL[r.status]}
-              </span>
-            </li>
+            <RequestRow key={r.id} request={r} onChanged={load} />
           ))}
         </ul>
       </div>
     </div>
+  );
+}
+
+function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState<"cancel" | "download" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleCancel() {
+    setBusy("cancel");
+    setError(null);
+    try {
+      await cancelDataRequest(r.id);
+      await onChanged();
+    } catch (err) {
+      setError(errorMessage(err, "Could not cancel this request."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // A pentest pass found this download had no way back to the customer
+  // it belongs to — the export only ever reached staff's own browser.
+  // Opened the same way the admin side's own export button does.
+  async function handleDownload() {
+    setBusy("download");
+    setError(null);
+    try {
+      const url = await downloadMyExport(r.id);
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      setError(errorMessage(err, "Could not download your data."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <li className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-ink">{TYPE_LABEL[r.type]}</span>
+          <span className="text-xs text-ink-soft">
+            Filed {new Date(r.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · Due{" "}
+            {new Date(r.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+            {r.is_overdue && r.status === "pending" ? " · Overdue" : ""}
+          </span>
+          {/* A pentest pass found the API already returns why a
+              request was rejected (resolution_note) but this page
+              never rendered it — a shopper had no way to know
+              without contacting support. */}
+          {r.status === "rejected" && r.resolution_note && (
+            <span className="text-xs text-danger">Reason: {r.resolution_note}</span>
+          )}
+        </div>
+        <span
+          className={`shrink-0 rounded-full border px-2.5 py-1 text-xs ${
+            r.status === "completed"
+              ? "border-good text-good"
+              : r.status === "rejected"
+                ? "border-danger text-danger"
+                : "border-line text-ink-soft"
+          }`}
+        >
+          {STATUS_LABEL[r.status]}
+        </span>
+      </div>
+
+      {r.status === "pending" && (
+        <button
+          type="button"
+          onClick={handleCancel}
+          disabled={busy !== null}
+          className="self-start text-xs text-ink-soft underline disabled:opacity-50"
+        >
+          {busy === "cancel" ? "Cancelling…" : "Cancel this request"}
+        </button>
+      )}
+      {r.status === "completed" && r.type === "export" && (
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={busy !== null}
+          className="self-start rounded-md border border-accent px-3 py-1.5 text-xs font-medium text-accent disabled:opacity-50"
+        >
+          {busy === "download" ? "Downloading…" : "Download my data"}
+        </button>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </li>
   );
 }

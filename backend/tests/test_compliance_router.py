@@ -134,13 +134,18 @@ def test_profile_update_no_longer_accepts_marketing_consent_field(client, db_ses
 
 def test_anonymize_with_an_address_referenced_by_an_order_via_http(client, db_session):
     from app.modules.customers.models import Address
-    from app.modules.orders.models import Order
+    from app.modules.orders.models import Order, OrderStatus
 
     customer, token = _customer_with_token(db_session, phone="+919555600016")
     address = Address(customer_id=customer.id, line1="1 Main St", city="Kovilpatti", state="Tamil Nadu", pincode="628501")
     db_session.add(address)
     db_session.flush()
-    db_session.add(Order(customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state"))
+    # DELIVERED — a final status, so this stays a pure C1 (address
+    # redaction) test and doesn't trip this round's new open-business gate.
+    db_session.add(Order(
+        customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state",
+        status=OrderStatus.DELIVERED,
+    ))
     db_session.commit()
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -221,3 +226,97 @@ def test_reject_strips_and_accepts_a_reasonable_reason(client, db_session):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["resolution_note"] == "Could not verify identity"
+
+
+# --- New pentest pass, round 2 --------------------------------------------
+
+
+def test_download_my_export_via_http(client, db_session):
+    """A pentest pass found the export flow never actually got the file
+    to the customer it belongs to — only to the staff member's own
+    browser."""
+    customer, token = _customer_with_token(db_session, phone="+919555600020")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    # Not ready yet — staff hasn't approved it.
+    resp = client.get(f"/api/v1/data-requests/{request_id}/download", headers=headers)
+    assert resp.status_code == 409
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600021")
+    resp = client.post(
+        f"/api/v1/data-requests/admin/{request_id}/export", headers={"Authorization": f"Bearer {owner_token}"}
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = client.get(f"/api/v1/data-requests/{request_id}/download", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.json()["profile"]["id"] == customer.id
+
+
+def test_download_my_export_rejects_another_customers_request(client, db_session):
+    owner_customer, owner_token_c = _customer_with_token(db_session, phone="+919555600022")
+    other_customer, other_token = _customer_with_token(db_session, phone="+919555600023")
+    headers = {"Authorization": f"Bearer {owner_token_c}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_staff_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600024")
+    client.post(f"/api/v1/data-requests/admin/{request_id}/export", headers={"Authorization": f"Bearer {owner_staff_token}"})
+
+    resp = client.get(f"/api/v1/data-requests/{request_id}/download", headers={"Authorization": f"Bearer {other_token}"})
+    assert resp.status_code == 404
+
+
+def test_cancel_my_pending_request_via_http(client, db_session):
+    customer, token = _customer_with_token(db_session, phone="+919555600025")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "deletion"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    resp = client.delete(f"/api/v1/data-requests/{request_id}", headers=headers)
+    assert resp.status_code == 204
+
+    resp = client.get("/api/v1/data-requests", headers=headers)
+    assert resp.json() == []
+
+    # Cancelling freed up the slot — filing a new deletion request works.
+    resp = client.post("/api/v1/data-requests", json={"type": "deletion"}, headers=headers)
+    assert resp.status_code == 201, resp.text
+
+
+def test_cancel_someone_elses_request_via_http_404s(client, db_session):
+    owner_customer, owner_token = _customer_with_token(db_session, phone="+919555600026")
+    _, other_token = _customer_with_token(db_session, phone="+919555600027")
+    resp = client.post("/api/v1/data-requests", json={"type": "export"}, headers={"Authorization": f"Bearer {owner_token}"})
+    request_id = resp.json()["id"]
+
+    resp = client.delete(f"/api/v1/data-requests/{request_id}", headers={"Authorization": f"Bearer {other_token}"})
+    assert resp.status_code == 404
+
+
+def test_deletion_blocked_via_http_when_an_order_is_still_open(client, db_session):
+    from app.modules.customers.models import Address
+    from app.modules.orders.models import Order, OrderStatus
+
+    customer, token = _customer_with_token(db_session, phone="+919555600028")
+    address = Address(customer_id=customer.id, line1="1 Main St", city="Kovilpatti", state="Tamil Nadu", pincode="628501")
+    db_session.add(address)
+    db_session.flush()
+    db_session.add(Order(
+        customer_id=customer.id, address_id=address.id, subtotal=1000, total=1050, tax_type="intra_state",
+        status=OrderStatus.SHIPPED,
+    ))
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.post("/api/v1/data-requests", json={"type": "deletion"}, headers=headers)
+    request_id = resp.json()["id"]
+
+    owner_token = _staff_token(db_session, role=StaffRole.OWNER, phone="+919555600029")
+    resp = client.post(
+        f"/api/v1/data-requests/admin/{request_id}/anonymize", headers={"Authorization": f"Bearer {owner_token}"}
+    )
+    assert resp.status_code == 409, resp.text

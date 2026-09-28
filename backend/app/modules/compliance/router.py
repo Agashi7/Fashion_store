@@ -38,6 +38,33 @@ def list_my_data_requests(
     return [service.data_request_out(r) for r in service.list_my_data_requests(db, customer.id)]
 
 
+@router.delete("/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
+def cancel_my_data_request(
+    request_id: str, customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)
+) -> None:
+    """A pentest pass found a customer had no way to withdraw a request
+    of their own — see compliance/service.py::cancel_my_data_request."""
+    service.cancel_my_data_request(db, request_id, customer_id=customer.id)
+
+
+@router.get("/{request_id}/download")
+def download_my_export(
+    request_id: str, customer: Customer = Depends(get_current_customer), db: Session = Depends(get_db)
+) -> Response:
+    """A pentest pass found the export flow never actually got the file
+    to the customer it belongs to — see
+    compliance/service.py::get_my_completed_export."""
+    export_data = service.get_my_completed_export(db, request_id, customer_id=customer.id)
+    return Response(
+        content=json.dumps(export_data, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": "attachment; filename=my-data-export.json",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("/admin", response_model=list[DataRequestOut], dependencies=[Depends(require_owner)])
 def admin_list_data_requests(
     db: Session = Depends(get_db), request_status: DataRequestStatus | None = Query(default=None, alias="status")
@@ -59,7 +86,10 @@ def admin_export_data_request(
     return Response(
         content=json.dumps(export_data, indent=2, ensure_ascii=False),
         media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename=customer-{request.customer_id}-export.json"},
+        headers={
+            "Content-Disposition": f"attachment; filename=customer-{request.customer_id}-export.json",
+            "Cache-Control": "no-store",
+        },
     )
 
 

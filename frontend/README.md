@@ -4891,6 +4891,130 @@ version above:
   500, real explicit-`null` rejections, and the real unread-count
   endpoint — all self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F67 — Compliance module pentest, round 2: ten more findings fixed)
+
+- **Ten more findings from an adversarial pentest pass, fixed on
+  request** — `compliance/service.py`, on top of the earlier F59
+  round's own eight fixes (C1–C8: address-redaction-on-FK, the
+  concurrent-request race, avatar/log redaction, re-downloadable
+  exports, reason validation). This pass focused on what F59 left open:
+  data that survived "deletion" by a side door, an export the customer
+  never actually received, and a deletion with no safety check before
+  it ran.
+- **High — a deleted guest's real phone number kept showing up
+  everywhere an order was displayed.** Guest checkout snapshots the
+  phone onto `Order.guest_phone` independently of the customer row, and
+  `get_customer_display_name` falls back to it the instant
+  `customer.name` goes blank — so the admin order list, invoices, and
+  reporting exports all kept printing a "deleted" guest's real number.
+  Fixed: `anonymize_customer` now clears `guest_phone` on every order
+  tied to the account, since each is already linked via `customer_id`
+  and has no further need of the snapshot once the customer row itself
+  is anonymised.
+- **Medium — nothing stopped a deletion from running while the account
+  still had open business.** An order still being shipped had its
+  street address blanked mid-fulfillment; a pending return's eventual
+  refund would land in a wallet nobody could ever spend from again; any
+  wallet balance was simply discarded with no prompt to settle it
+  first. Fixed with a new `_check_can_delete_customer` gate — reusing
+  the same order-status and return-status states orders/service.py and
+  returns/service.py already track as "not finished yet," not a second
+  definition of "open" — that returns a clear 409 naming what's still
+  outstanding (open orders, pending returns, a nonzero wallet balance)
+  instead of letting the anonymisation proceed underneath it.
+- **Medium — Razorpay webhook logs kept the payer's email and phone
+  after "deletion."** `WebhookLog.payload` stores the full raw webhook
+  body verbatim (for PAY-2's own replay-dedup) — Razorpay's own
+  payload carries the payer's `email`/`contact` directly on the
+  payment entity, completely untouched by anonymisation since this
+  table has no `customer_id` column at all. Fixed by locating a
+  customer's own webhook logs the same way `handle_webhook_event`
+  itself does — via the `razorpay_order_id`/`razorpay_payment_id` on
+  their `Payment` rows — and blanking just those two fields in the
+  stored JSON in place; the row and its `payload_hash` (the actual
+  replay-dedup key) are untouched.
+- **Medium — the customer never actually received their own data
+  export.** "Export & complete" only ever downloaded the file to the
+  *staff member's* browser — the request was marked COMPLETED with
+  nothing ever reaching the customer it was about, leaving the owner to
+  relay a file full of someone's personal data by hand. Fixed with a
+  new customer-facing `GET /data-requests/{id}/download`: once staff
+  has approved and completed the request (the identity/intent check
+  stays exactly where it was), the customer can now pull the same
+  export themselves, rebuilt fresh from current data — no copy is ever
+  stored. The account page's request list gained a "Download my data"
+  button for a completed export.
+- **Medium — a customer had no way to withdraw a request they'd
+  filed.** Once submitted, a pending export or deletion request could
+  only be acted on by staff (approve or reject); the person who filed
+  it had no way to change their mind. Fixed with a new
+  `DELETE /data-requests/{id}`, customer-facing, only for a request
+  they own that's still PENDING — a "Cancel this request" button on
+  the account page.
+- **Low — OTP verification rows kept the real phone number
+  indefinitely.** Unlike `EmailLog`/`WhatsAppLog` (legitimate send-
+  audit records, correctly redacted-not-deleted since F59), an
+  `OTPVerification` row is a short-lived login artifact with no
+  reconciliation reason to keep — fixed by deleting every row matching
+  the account's phone (captured before the customer row's own `phone`
+  column gets overwritten with the redacted placeholder).
+- **Low — a customer's review photos and return photos survived
+  deletion untouched.** Real personal photos, not metadata; the
+  review/return records themselves (rating, text, reason, status) are
+  legitimately retained, same "retain but scrub" reasoning as
+  everything else here — reviews already render as "Verified Buyer"
+  regardless of this fix (`reviews/service.py::_customer_display_name`),
+  so this was about the photo content itself, not attribution. Fixed by
+  clearing `photo_url` on both.
+- **Low — the export still omitted real stored data.** Notification
+  history (which email/WhatsApp sends reached the customer, and at
+  what contact value), the customer's own prior data requests, and
+  their current cart were all missing; order line items carried
+  `variant_id`/`quantity`/`price_at_purchase` only, never a product
+  name a customer would recognise their own order by. Fixed: the export
+  now includes `notification_history` (email + WhatsApp), `data_requests`,
+  and `cart`, and order items are built via the same
+  `orders_service.build_order_line_items` the order-detail API and PDF
+  documents already share, instead of a second hand-rolled item list.
+- **Low — the export download wasn't handled safely.** No
+  `Cache-Control: no-store` on either the admin or customer download
+  response, so a browser or proxy could cache a file full of personal
+  data; the admin page's own `URL.createObjectURL` blob was never
+  released, staying resident in that tab's memory until the tab closed.
+  Fixed: both download responses now send `Cache-Control: no-store`,
+  and both the admin and customer download flows revoke their object
+  URL after a short delay (long enough for the just-opened tab to
+  finish loading it).
+- **Considered and deliberately left as-is: freeing a deleted
+  customer's phone number lets a new signup on that same number reset
+  per-customer coupon usage limits.** Closing this would mean retaining
+  some fingerprint of the phone (even hashed) specifically to defeat a
+  future signup's own fresh start — in tension with what "delete my
+  account" is supposed to mean under DPDP, for a coupon-abuse edge case
+  this store's real risk profile doesn't currently justify. Flagged
+  rather than fixed silently.
+- **21 new backend regression tests** across `test_compliance.py`/
+  `test_compliance_router.py`; every one of the highest-severity fixes
+  (the open-business gate, the guest_phone leak, the webhook redaction,
+  the OTP/photo cleanup) was individually reverted and confirmed to
+  reproduce its exact symptom before being restored — including the
+  literal stray phone number and un-redacted webhook payload the report
+  described. Two pre-existing C1 regression tests (address-redaction-
+  on-referenced-order) needed a small update: their order now has to be
+  explicitly DELIVERED, since an order left at its old default PLACED
+  status would otherwise (correctly) trip this round's new open-
+  business gate before ever reaching the address-redaction code path
+  under test. 676 backend tests all pass. `tsc --noEmit`, `eslint`, and
+  a clean production build all pass. No schema changes, no migration.
+  Verified live end-to-end against the real running API and database:
+  a real 409 naming the blocker for an open order and for a nonzero
+  wallet balance, a real cleared `guest_phone` once the order reached
+  DELIVERED, a real customer-side export download (with the real
+  `Cache-Control: no-store` header) that 409s before staff approval and
+  succeeds after, and a real customer-cancelled request disappearing
+  from their own list — all self-created rows cleaned up, zero left
+  behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -6591,3 +6715,48 @@ version above:
       No schema changes, no migration. Verified live end-to-end against
       the real running API and database — all self-created rows
       cleaned up, zero left behind.
+- [x] **F67 — Compliance module pentest, round 2: ten more findings
+      fixed**: `compliance/service.py`, on top of F59's own eight fixes.
+      High: a deleted guest's real phone number kept showing up in the
+      admin order list, invoices, and reports — `Order.guest_phone`
+      survives independently of the customer row (now cleared on every
+      order the account placed). Medium: nothing stopped a deletion
+      from running while the account had open business — an in-flight
+      order, a pending return, or a nonzero wallet balance (now a clean
+      409 naming what's outstanding, reusing orders/returns' own status
+      states); Razorpay webhook logs kept the payer's email/contact
+      after "deletion" — no customer_id column exists on that table, so
+      matching logs are now found via the account's own Payment rows'
+      razorpay ids and just those two fields redacted in place; the
+      export flow never actually reached the customer it was about —
+      only ever the staff member's own browser (new customer-facing
+      `GET /data-requests/{id}/download`, gated on staff having already
+      approved the request, plus a "Download my data" button); a
+      customer had no way to withdraw a request they'd filed (new
+      `DELETE /data-requests/{id}`, PENDING-only, own-request-only,
+      plus a "Cancel this request" button). Low: OTP verification rows
+      kept the real phone indefinitely (now deleted, unlike the
+      legitimately-retained-and-redacted email/WhatsApp send logs);
+      review and return photos survived deletion untouched (now
+      cleared, the records themselves retained); the export still
+      omitted notification history, prior data requests, cart contents,
+      and product names on order lines (now included, the last one via
+      the same `build_order_line_items` the order API/PDFs already
+      share); the export download had no `Cache-Control: no-store` and
+      never released its object URL. Considered and deliberately left
+      as-is: freeing a deleted customer's phone number resets that
+      number's per-customer coupon limits on a future signup — closing
+      it would mean retaining a fingerprint of the phone specifically
+      to defeat a fresh start, in tension with what account deletion is
+      supposed to mean. 21 new regression tests, every one of the
+      highest-severity fixes individually reverted and confirmed to
+      reproduce its exact symptom before being restored; two
+      pre-existing F59 tests updated to use an explicitly DELIVERED
+      order so this round's new open-business gate doesn't shadow what
+      they're actually testing. 676 backend tests all pass.
+      `tsc --noEmit`, `eslint`, and a clean production build all pass.
+      No schema changes, no migration. Verified live end-to-end against
+      the real running API and database — a real 409 for an open order
+      and for a wallet balance, a real cleared guest_phone, a real
+      customer-side export download, and a real cancelled request — all
+      self-created rows cleaned up, zero left behind.

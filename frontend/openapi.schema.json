@@ -6367,6 +6367,93 @@
                 ]
             }
         },
+        "/api/v1/data-requests/{request_id}": {
+            "delete": {
+                "tags": [
+                    "compliance"
+                ],
+                "summary": "Cancel My Data Request",
+                "description": "A pentest pass found a customer had no way to withdraw a request\nof their own \u2014 see compliance/service.py::cancel_my_data_request.",
+                "operationId": "cancel_my_data_request_api_v1_data_requests__request_id__delete",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Request Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/data-requests/{request_id}/download": {
+            "get": {
+                "tags": [
+                    "compliance"
+                ],
+                "summary": "Download My Export",
+                "description": "A pentest pass found the export flow never actually got the file\nto the customer it belongs to \u2014 see\ncompliance/service.py::get_my_completed_export.",
+                "operationId": "download_my_export_api_v1_data_requests__request_id__download_get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Request Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/data-requests/admin": {
             "get": {
                 "tags": [
