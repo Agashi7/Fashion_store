@@ -5630,6 +5630,74 @@ slip caught on the way: an over-broad edit to the login form removed the
 ordinary phone-OTP UI, which ESLint flagged as unused handlers; the file was
 restored from git and the edit redone anchored inside the Google block only.
 
+## Architecture notes (Phase F76 — Background jobs, Razorpay/WhatsApp edges and Redis outages: seven findings fixed)
+
+The last cross-cutting items: the scheduled jobs, the two external
+integrations, and what happens when Redis is down. High — abandoned-cart
+reminders repeated forever: stamping `last_reminder_sent_at` also bumped
+`carts.updated_at` (its `onupdate`) a hair later, so the "already reminded
+since this cart last changed" test (`last_reminder_sent_at >= updated_at`)
+was never true and an idle cart nobody touched was re-messaged on every
+daytime scan (confirmed by a failing test; no earlier test ran the scan a
+second time after time had passed). The scan now claims each cart with one
+conditional `UPDATE ... WHERE last_reminder_sent_at IS NULL OR
+last_reminder_sent_at < updated_at` *before* sending, pinning `updated_at`
+so only a genuine shopper edit re-arms the cart, and gives the claim back if
+the enqueue fails. The same claim closes the overlap case: two scheduler
+processes, or a slow scan still running when the next fires, previously both
+read the same carts as never-reminded and both sent. High — a late
+`payment.failed` webhook overwrote a paid payment (it set FAILED
+unconditionally, and Razorpay routinely sends a failure for a first attempt
+plus a capture for the retry, in either order); the confirmed order was left
+with a "failed" payment and cancelling it skipped F74's refund, which only
+refunds PAID payments. Only an unsettled payment can be marked failed now,
+and a capture event for an already REFUNDED/PARTIALLY_REFUNDED payment (a
+re-delivery with different bytes, past the byte-hash dedupe) is ignored
+instead of re-entering the confirm branch and sending a second refund on a
+cancelled order. Medium — every Razorpay failure was reported as "could not
+reach the gateway — try again shortly", including permanent rejections
+(confirmed live: a real 401 came back as that message), so an order Razorpay
+refuses to refund stayed stuck behind it after F74. Errors are now
+classified: network, timeout, 5xx, 408 and 429 stay a retryable 502;
+401/403 (wrong keys) is a 503 "not configured correctly"; any other 4xx is a
+409 "rejected — contact support" with Razorpay's own description logged; and
+a 400 saying the payment is already fully refunded counts as done. Medium —
+refunds were treated as complete when merely accepted: Razorpay usually takes
+a refund request as pending and settles later, and nothing listened for the
+outcome. `refund.failed` now puts a cancellation refund's payment back to
+PAID (a PAID payment on a CANCELLED order is the visible "needs a manual
+refund" state), adds an order-history note and logs loudly;
+`refund.processed` is acknowledged; a failed *return* refund (matched by its
+gateway refund id) is noted but its staff-owned Return row is left alone;
+`payment.authorized` is logged as a warning since only `payment.captured`
+confirms an order; and order creation now sends `payment_capture: 1` so
+auto-capture is requested explicitly. Medium — a Redis outage was a raw 500
+on every login, OTP request and signed-in page. Those checks correctly stay
+fail-closed, but a `RedisError` handler now returns a clean retryable 503
+with `Retry-After` (registered for `RedisError`, not the base `Exception`, so
+it runs inside CORS); the product-listing cache degrades to a miss instead of
+failing catalog reads; and order placement's rate limit fails open, since
+refusing every order because a counter store is down costs far more than the
+few hoarding orders an outage window could let through (the F70 expiry job
+still releases them). Low — unset WhatsApp credentials produced an "Illegal
+header value b'Bearer '" httpx error, logged as a network failure and
+retried three times (now a non-retryable `WhatsAppNotConfiguredError`), and
+the template language was hard-coded to `en` (now
+`WHATSAPP_TEMPLATE_LANGUAGE`; per-customer Tamil is deliberately not sent,
+since it needs a separately approved template per language).
+
+Two existing tests that pinned the old blanket-502 behaviour were updated to
+the new contract (a 401 is now a 503). 27 new tests in
+`test_ops_resilience_pentest.py`; the reminder claim and the payment-failed
+guard were disabled in turn and confirmed to fail exactly the three tests
+that should. 857 backend tests pass. No migration, no frontend changes.
+Verified live against real Postgres and a real Redis outage: an untouched
+idle cart got exactly one reminder across four scans (`[1, 0, 0, 0]`); with
+Redis actually stopped, an OTP request returned 503 with `Retry-After: 5`
+while the catalog and health endpoints kept returning 200; test rows cleaned
+up, zero left behind. A *successful* real Razorpay refund or WhatsApp
+delivery still needs live credentials and is covered by fakes only.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7545,3 +7613,15 @@ restored from git and the edit redone anchored inside the Google block only.
       watching real flows. Tokens remain in `localStorage` (documented
       trade-off). 17 new tests, 830 backend tests pass, verified live. No
       migration.
+- [x] **F76 — Background jobs, Razorpay/WhatsApp edges and Redis outages:
+      seven findings fixed**: abandoned-cart reminders no longer repeat
+      forever, and overlapping scans can't double-send (atomic claim); a
+      late `payment.failed` can't overwrite a paid payment and settled
+      payments ignore re-delivered captures; gateway errors are classified
+      (retryable vs permanent) and an already-refunded payment counts as
+      done; refund failure/success events are handled and auto-capture is
+      requested explicitly; a Redis outage is a clean 503 while the catalog
+      cache degrades and order placement fails open; unset WhatsApp
+      credentials aren't retried and the template language is
+      configurable. 27 new tests, 857 backend tests pass, verified live.
+      No migration.
