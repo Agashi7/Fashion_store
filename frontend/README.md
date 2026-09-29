@@ -5497,14 +5497,57 @@ got a real 422; a coupon created as ` lv73once ` was stored as
 self-created rows (including their `cod_remittances`, `wallet_ledger`,
 `cart_items` and `addresses` dependents) cleaned up, zero left behind.
 
-**Flagged, not fixed — needs a product decision.** Cancelling a *paid*
-prepaid (or paid COD-token-advance) order restocks it but does not refund
-the captured payment: `self_service_cancel` allows cancelling a CONFIRMED
-order until the configured cutoff, and nothing on that path calls the
-gateway. The wallet portion is now returned; the gateway portion is a
-separate refund flow (`returns/service.py` already has one for returns).
-Options are a gateway refund on cancel, store credit instead, or blocking
-self-cancel once payment is captured.
+**Follow-up.** The gap this section originally flagged — cancelling a paid
+order does not refund the captured payment — is closed in F74.
+
+## Architecture notes (Phase F74 — Cancelling a paid order refunds the captured payment)
+
+The gap F73 flagged and left for a product decision: cancelling a *paid*
+prepaid order (or a COD order's paid token advance) restocked and
+cancelled it but kept the captured money — `self_service_cancel` lets a
+shopper cancel a CONFIRMED order until the configured cutoff, staff can
+cancel through the admin status route, and neither called the gateway.
+Decision taken: refund through the gateway to the original payment
+method, the same channel returns already use for prepaid orders. New
+`refund_captured_payment_on_cancel` runs *before* the cancellation, from
+both entry points (customer cancel and the staff status route), and is
+ordered deliberately: the transition is validated first, so an illegal
+cancel (a shipped order) 409s without ever sending a refund; the gateway
+call happens with nothing else pending, so an unreachable gateway (502)
+leaves the order paid and open for a retry instead of cancelled with the
+money still held; and once the gateway succeeds the payment is marked
+REFUNDED and committed immediately — the same rule
+`returns/service.py::resolve_return` follows — so a later failure in the
+cancel (audit write, dropped connection) can never let a retry send a
+second refund. The Payment row is locked and re-read so two concurrent
+cancels can't both refund, and a captured payment with no gateway
+available fails closed (503) rather than cancelling without refunding.
+Only the gateway-captured amount is refunded here; wallet balance
+redeemed at checkout is still returned by F73's `_release_order_holds`,
+so a partly wallet-paid order gets each portion back through its own
+channel. The cancellation's status-log note records the refund amount and
+the gateway's refund id, and the customer gets the existing "refund
+processed" notification after commit. A closely related hole found while
+tracing this: F70's auto-expiry cancels an unpaid order at 30 minutes,
+but a shopper who then paid at minute 31 had their payment recorded as
+PAID on a cancelled order — the store kept money for an order that would
+never ship. `handle_webhook_event` now refunds a capture that lands on a
+CANCELLED order straight back through the gateway; if the gateway is
+unreachable the error propagates before commit, which also rolls back the
+webhook's dedupe row, so Razorpay's own retry re-delivers it rather than
+the refund being dropped. 8 new tests in `test_cancel_refund.py`; both
+fixes were disabled in turn and confirmed to fail exactly the four tests
+that should. 813 backend tests pass. No migration, no frontend changes.
+Verified live against the real API, Postgres and Redis using the real
+`RazorpayGateway` class: a real HMAC-signed capture confirmed a prepaid
+order; cancelling it as the customer and as staff, with Razorpay
+unreachable from this sandbox, both returned a clean 502 and left the
+order confirmed and paid; an unpaid order still cancelled normally; and a
+signed capture arriving on a cancelled order returned 502 with no
+webhook-log row left behind (so it stays retryable). The one thing this
+sandbox cannot show is a *successful* real refund — that needs live
+Razorpay keys — so the success path is covered by the fake-gateway tests
+only. All self-created rows cleaned up, zero left behind.
 
 ## Phase status
 
@@ -7400,6 +7443,14 @@ self-cancel once payment is captured.
       stored normalized; `coupon_redemptions.order_id` is a real foreign
       key. 25 new tests, the two HIGH fixes reverted and confirmed to
       reproduce their exact symptom, and verified live. One migration. 805
-      backend tests pass. One newly noticed gap flagged for a decision, not fixed: a
-      *paid* prepaid order that is cancelled is not refunded through the
-      gateway.
+      backend tests pass. A newly noticed gap (a cancelled *paid* order not
+      being refunded through the gateway) was closed in F74.
+- [x] **F74 — Cancelling a paid order refunds the captured payment**:
+      customer and staff cancels now refund the gateway-captured amount
+      to the original payment method before cancelling (fail-closed on
+      gateway errors, no double refund on retry, illegal cancels never
+      refund); a payment that lands after the order was auto-expired is
+      refunded straight back instead of being kept. 8 new tests, both
+      fixes reverted and confirmed, 813 backend tests pass, verified live
+      against the real gateway class (the success path needs real Razorpay
+      keys and is covered by tests only). No migration.

@@ -174,13 +174,42 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
             payment.status = PaymentStatus.PAID
             payment.razorpay_payment_id = razorpay_payment_id
             order = db.get(Order, payment.order_id)
+            late_refund_amount: Decimal | None = None
             if order is not None and order.status == OrderStatus.PLACED:
                 transition_order_status(db, order, OrderStatus.CONFIRMED, staff_id=None)
                 if order.customer_id:
                     _clear_customer_cart(db, order.customer_id)
+            elif order is not None and order.status == OrderStatus.CANCELLED:
+                # A pentest pass found a payment captured *after* its order
+                # was cancelled — most commonly the F70 auto-expiry cancelled
+                # an unpaid order at minute 30 and the shopper then paid at
+                # minute 31 — was recorded as PAID on a cancelled order:
+                # the store kept money for an order that will never ship.
+                # Refund it straight back through the gateway. If the
+                # gateway is unreachable this raises before commit, rolling
+                # back the WebhookLog row too, so Razorpay's own webhook
+                # retry re-delivers and tries again rather than the refund
+                # being silently dropped.
+                late_refund_amount = Decimal(str(payment.amount))
+                refund = gateway.refund_payment(
+                    payment_id=razorpay_payment_id, amount_rupees=float(late_refund_amount)
+                )
+                payment.status = PaymentStatus.REFUNDED
+                logger.warning(
+                    "late_payment_refunded_for_cancelled_order",
+                    extra={
+                        "order_id": order.id, "razorpay_payment_id": razorpay_payment_id,
+                        "gateway_refund_id": refund.gateway_refund_id,
+                    },
+                )
             db.commit()
             if order is not None:
-                notify_order_status(db, order)  # only after commit — see orders/notifications.py
+                if late_refund_amount is not None:
+                    from app.modules.returns.service import notify_refund_processed
+
+                    notify_refund_processed(db, order, late_refund_amount)
+                else:
+                    notify_order_status(db, order)  # only after commit — see orders/notifications.py
         else:
             db.commit()
     elif event_type == "payment.failed":

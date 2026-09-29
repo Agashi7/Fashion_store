@@ -30,6 +30,7 @@ from app.modules.logistics.service import create_remittance_for_order, void_pend
 from app.modules.orders.models import Order, OrderItem, OrderSource, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.schemas import ManualOrderCreateIn, PlaceOrderIn
+from app.modules.payments.gateway import PaymentGateway
 from app.modules.payments.models import Payment, PaymentStatus, PaymentType
 from app.modules.products.models import Product, ProductVariant
 from app.modules.products.stock import maybe_alert_low_stock
@@ -111,6 +112,77 @@ def _restock_cancelled_order(db: Session, order: Order) -> list[str]:
     return restocked_variant_ids
 
 
+def _assert_transition_allowed(order: Order, new_status: OrderStatus) -> None:
+    allowed = _ALLOWED_TRANSITIONS.get(order.status, set())
+    if new_status not in allowed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Cannot move an order from '{order.status.value}' to '{new_status.value}'",
+        )
+
+
+def refund_captured_payment_on_cancel(
+    db: Session, order: Order, *, gateway: PaymentGateway | None
+) -> tuple[Decimal, str] | None:
+    """A pentest pass found cancelling a *paid* order restocked it and
+    cancelled it but never gave the captured money back: a prepaid order
+    (or a COD order's token advance) that had already been paid through
+    the gateway was simply kept by the store. `self_service_cancel` lets a
+    shopper cancel a CONFIRMED order until the configured cutoff, and
+    staff can cancel through the admin status route — neither touched the
+    gateway.
+
+    Refunds the captured amount back to the original payment method, and
+    must be called *before* `transition_order_status(..., CANCELLED)`:
+
+    - The transition is validated first, so an illegal cancel (409) never
+      sends a refund for an order that stays open.
+    - The gateway call happens with nothing else pending. If the gateway
+      is unreachable it raises (502) and the order is left untouched, so
+      the customer can simply retry — never a cancelled order with the
+      money still held.
+    - Once the gateway succeeds, real money has left the store's account.
+      Like returns/service.py::resolve_return, this commits *itself*
+      immediately, marking the payment REFUNDED, so a failure later in the
+      cancel (an audit-log write, a dropped connection) can never lead a
+      retry to send a second refund: the retry sees REFUNDED and skips
+      straight to cancelling.
+
+    The Payment row is locked and re-read (`populate_existing`) so two
+    concurrent cancels of the same order can't both refund. Returns
+    (amount, gateway refund id) when a refund was sent, else None (nothing
+    captured: an unpaid prepaid order, a plain COD order, or an order fully
+    covered by wallet balance — that portion is returned by
+    `_release_order_holds`). Stashes the same tuple on the order as
+    `_gateway_refund` so the cancellation's status-log note can record it
+    and the caller can send the refund notification after its own commit.
+    """
+    _assert_transition_allowed(order, OrderStatus.CANCELLED)
+    payment = db.execute(
+        select(Payment).where(Payment.order_id == order.id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if payment is None or payment.status != PaymentStatus.PAID or not payment.razorpay_payment_id:
+        return None
+    amount = Decimal(str(payment.amount))
+    if amount <= 0:
+        return None
+    if gateway is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This order has a captured payment that must be refunded, but the payment gateway is unavailable.",
+        )
+    result = gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(amount))
+    payment.status = PaymentStatus.REFUNDED
+    db.commit()
+    logger.info(
+        "order_cancel_payment_refunded",
+        extra={"order_id": order.id, "amount": str(amount), "gateway_refund_id": result.gateway_refund_id},
+    )
+    refund = (amount, result.gateway_refund_id)
+    order._gateway_refund = refund
+    return refund
+
+
 def _release_order_holds(db: Session, order: Order, *, staff_id: str | None) -> None:
     """A pentest pass found cancelling an order gave back its stock but not
     the two other things placement took from the customer: the wallet
@@ -148,12 +220,7 @@ def transition_order_status(
     hand the caller what to notify about after its own commit, without
     changing this function's return type for the several callers that
     transition to other statuses and have nothing to do with it."""
-    allowed = _ALLOWED_TRANSITIONS.get(order.status, set())
-    if new_status not in allowed:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Cannot move an order from '{order.status.value}' to '{new_status.value}'",
-        )
+    _assert_transition_allowed(order, new_status)
     if new_status == OrderStatus.CANCELLED:
         order._pending_restock_variant_ids = _restock_cancelled_order(db, order)
         # A pentest pass found a cancelled order's COD remittance row
@@ -166,6 +233,11 @@ def transition_order_status(
         # of what happens to the order afterward.
         void_pending_remittance(db, order)
         _release_order_holds(db, order, staff_id=staff_id)
+    if new_status == OrderStatus.CANCELLED:
+        refund = getattr(order, "_gateway_refund", None)
+        if refund is not None:
+            refund_note = f"Payment of ₹{refund[0]} refunded to the original payment method (refund {refund[1]})"
+            note = f"{note}. {refund_note}" if note else refund_note
     order.status = new_status
     db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
     db.flush()
@@ -702,9 +774,12 @@ def get_customer_display_name(db: Session, order: Order) -> str:
     return order.guest_phone or "Customer"
 
 
-def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order:
+def self_service_cancel(
+    db: Session, order: Order, *, customer_id: str, gateway: PaymentGateway | None = None
+) -> Order:
     """Module 4.3 — allowed only strictly before the configured cutoff
-    status (default 'packed')."""
+    status (default 'packed'). A payment already captured through the
+    gateway is refunded first — see refund_captured_payment_on_cancel."""
     if order.customer_id != customer_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
 
@@ -726,6 +801,7 @@ def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order
             "Please contact support.",
         )
 
+    refund_captured_payment_on_cancel(db, order, gateway=gateway)
     transition_order_status(db, order, OrderStatus.CANCELLED, staff_id=None, note="Self-service cancellation")
     restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
     db.commit()

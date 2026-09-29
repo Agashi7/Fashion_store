@@ -46,6 +46,7 @@ from app.modules.orders.schemas import (
     OrderOut,
     PlaceOrderIn,
 )
+from app.modules.payments.gateway import PaymentGateway, get_payment_gateway
 from app.modules.payments.models import Payment, PaymentType
 from app.modules.products.models import ProductVariant
 from app.modules.returns import service as returns_service
@@ -98,6 +99,14 @@ def _to_out(db: Session, order: Order) -> OrderOut:
         customer_phone=customer_phone,
         shipping_address=AddressOut.model_validate(service.get_display_address(db, order)),
     )
+
+
+def _notify_cancellation_refund(db: Session, order: Order) -> None:
+    """The "refund processed" message for a gateway refund sent as part of a
+    cancellation — only after the cancelling transaction has committed."""
+    refund = getattr(order, "_gateway_refund", None)
+    if refund is not None:
+        returns_service.notify_refund_processed(db, order, refund[0])
 
 
 @router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
@@ -165,11 +174,16 @@ def admin_update_status(
     payload: AdminStatusUpdateIn,
     db: Session = Depends(get_db),
     acting_staff: Staff = Depends(require_any_staff),
+    gateway: PaymentGateway = Depends(get_payment_gateway),
 ) -> OrderOut:
     """Module 10.2 / WP08-T41 — ORD-4: `changed_by_staff_id` set on every
     staff-initiated change, in the same transaction as the audit_log row."""
     order = service.get_order_or_404(db, order_id)
     before_status = order.status
+    if payload.status == OrderStatus.CANCELLED:
+        # A captured payment goes back to the customer before the order is
+        # cancelled — see service.refund_captured_payment_on_cancel.
+        service.refund_captured_payment_on_cancel(db, order, gateway=gateway)
     service.transition_order_status(db, order, payload.status, staff_id=acting_staff.id, note=payload.note)
     restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
     record_audit(
@@ -179,6 +193,7 @@ def admin_update_status(
     db.commit()
     db.refresh(order)
     notify_order_status(db, order)
+    _notify_cancellation_refund(db, order)
     # See orders/service.py::transition_order_status's own comment on why
     # this fires here, after commit, rather than inside the cancellation
     # restock logic itself.
@@ -266,12 +281,16 @@ def list_my_orders(
 
 @router.post("/{order_id}/cancel", response_model=OrderOut)
 def cancel_order(
-    order_id: str, customer: Customer | None = Depends(get_optional_customer), db: Session = Depends(get_db)
+    order_id: str,
+    customer: Customer | None = Depends(get_optional_customer),
+    db: Session = Depends(get_db),
+    gateway: PaymentGateway = Depends(get_payment_gateway),
 ) -> OrderOut:
     if customer is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     order = service.get_order_or_404(db, order_id)
-    order = service.self_service_cancel(db, order, customer_id=customer.id)
+    order = service.self_service_cancel(db, order, customer_id=customer.id, gateway=gateway)
+    _notify_cancellation_refund(db, order)
     return _to_out(db, order)
 
 
