@@ -56,4 +56,6 @@ class CouponRedemption(UUIDPKMixin, TimestampMixin, Base):
     customer_id: Mapped[str] = mapped_column(
         String(UUID_LENGTH), ForeignKey("customers.id"), nullable=False, index=True
     )
-    order_id: Mapped[str | None] = mapped_column(String(UUID_LENGTH), nullable=True)  # FK added once orders exist (WP06)
+    order_id: Mapped[str | None] = mapped_column(
+        String(UUID_LENGTH), ForeignKey("orders.id"), nullable=True, index=True
+    )

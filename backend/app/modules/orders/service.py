@@ -18,7 +18,12 @@ from app.core.time import utcnow
 from app.modules.cart.checkout_schemas import InlineAddressIn
 from app.modules.cart.models import Cart
 from app.modules.cart.service import get_cart_detail
-from app.modules.coupons.service import ScopedCartLine, apportion_discount_by_scope, redeem_coupon
+from app.modules.coupons.service import (
+    ScopedCartLine,
+    apportion_discount_by_scope,
+    redeem_coupon,
+    release_coupon_for_order,
+)
 from app.modules.customers.models import Address, Customer
 from app.modules.customers.service import get_or_create_guest_customer
 from app.modules.logistics.service import create_remittance_for_order, void_pending_remittance
@@ -106,6 +111,30 @@ def _restock_cancelled_order(db: Session, order: Order) -> list[str]:
     return restocked_variant_ids
 
 
+def _release_order_holds(db: Session, order: Order, *, staff_id: str | None) -> None:
+    """A pentest pass found cancelling an order gave back its stock but not
+    the two other things placement took from the customer: the wallet
+    balance redeemed at checkout (a customer who redeemed ₹200 and then
+    cancelled an unpaid order simply lost the ₹200) and the coupon
+    redemption (a `usage_limit=1` coupon stayed burned forever by an order
+    that never completed). Both are given back here, in the same
+    transaction as the status change. `transition_order_status`'s graph
+    (CANCELLED has no outgoing edges) guarantees this runs at most once per
+    order, so the credit can never be applied twice.
+
+    Only the wallet portion is returned here. A payment already captured by
+    the gateway is a separate refund flow (see returns/service.py) and is
+    deliberately not touched by this helper."""
+    wallet_used = Decimal(str(order.wallet_amount_used or 0))
+    if wallet_used > 0 and order.customer_id:
+        post_wallet_entry(
+            db, customer_id=order.customer_id, entry_type=WalletTransactionType.CREDIT,
+            amount=wallet_used, reason=f"Refund of wallet balance — order {order.id} cancelled",
+            staff_id=staff_id, order_id=order.id,
+        )
+    release_coupon_for_order(db, order.id)
+
+
 def transition_order_status(
     db: Session, order: Order, new_status: OrderStatus, *, staff_id: str | None = None, note: str | None = None
 ) -> Order:
@@ -136,6 +165,7 @@ def transition_order_status(
         # has actually changed hands, that history stays real regardless
         # of what happens to the order afterward.
         void_pending_remittance(db, order)
+        _release_order_holds(db, order, staff_id=staff_id)
     order.status = new_status
     db.add(OrderStatusLog(order_id=order.id, status=new_status, note=note, changed_by_staff_id=staff_id))
     db.flush()

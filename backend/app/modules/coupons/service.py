@@ -44,8 +44,28 @@ def _round(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def normalize_coupon_code(code: str) -> str:
+    """Codes are matched case-insensitively and ignoring surrounding
+    whitespace — a shopper typing `festive10 ` must reach `FESTIVE10`. New
+    codes are stored normalized; lookups also compare `UPPER(code)` so any
+    coupon created before this rule (possibly mixed-case) still resolves."""
+    return code.strip().upper()
+
+
+def _coupon_by_code_stmt(code: str):
+    return (
+        select(Coupon)
+        .where(func.upper(Coupon.code) == normalize_coupon_code(code))
+        .order_by(Coupon.is_active.desc(), Coupon.created_at.desc())
+    )
+
+
+def find_coupon_by_code(db: Session, code: str) -> Coupon | None:
+    return db.execute(_coupon_by_code_stmt(code)).scalars().first()
+
+
 def create_coupon(db: Session, payload: CouponCreateIn) -> Coupon:
-    if db.execute(select(Coupon).where(Coupon.code == payload.code)).scalar_one_or_none():
+    if find_coupon_by_code(db, payload.code) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A coupon with this code already exists")
     data = payload.model_dump(exclude={"category_ids", "product_ids"})
     coupon = Coupon(**data)
@@ -61,9 +81,7 @@ def create_coupon(db: Session, payload: CouponCreateIn) -> Coupon:
 
 
 def get_active_coupon_by_code(db: Session, code: str) -> Coupon | None:
-    return db.execute(
-        select(Coupon).where(Coupon.code == code, Coupon.is_active.is_(True))
-    ).scalar_one_or_none()
+    return db.execute(_coupon_by_code_stmt(code).where(Coupon.is_active.is_(True))).scalars().first()
 
 
 def _scope_membership(db: Session, coupon: Coupon) -> tuple[set[str], set[str]] | None:
@@ -139,7 +157,7 @@ def redeem_coupon(db: Session, *, code: str, customer_id: str, order_id: str, ca
     acquire the lock re-reads `used_count` post-lock and is rejected.
     Called inside the same transaction as order placement (WP06, IDM-1);
     never call this outside that transaction."""
-    coupon = db.execute(select(Coupon).where(Coupon.code == code).with_for_update()).scalar_one_or_none()
+    coupon = db.execute(_coupon_by_code_stmt(code).with_for_update()).scalars().first()
     if coupon is None or not coupon.is_active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Coupon is no longer valid")
 
@@ -152,6 +170,29 @@ def redeem_coupon(db: Session, *, code: str, customer_id: str, order_id: str, ca
     db.add(redemption)
     db.flush()
     return redemption
+
+
+def release_coupon_for_order(db: Session, order_id: str) -> bool:
+    """A cancelled order never received its discount, so the redemption it
+    consumed is given back: `used_count` goes down under the same coupon
+    row lock `redeem_coupon` takes, and the redemption row is deleted so the
+    shopper's per-user allowance and the coupon analytics (which join to
+    non-cancelled outcomes only) no longer count it. Without this a
+    place-then-cancel loop permanently exhausted any limited coupon.
+    Does not commit. Safe to call for an order that used no coupon."""
+    redemption = db.execute(
+        select(CouponRedemption).where(CouponRedemption.order_id == order_id)
+    ).scalars().first()
+    if redemption is None:
+        return False
+    coupon = db.execute(
+        select(Coupon).where(Coupon.id == redemption.coupon_id).with_for_update()
+    ).scalar_one_or_none()
+    if coupon is not None and coupon.used_count > 0:
+        coupon.used_count -= 1
+    db.delete(redemption)
+    db.flush()
+    return True
 
 
 def apportion_discount_by_scope(

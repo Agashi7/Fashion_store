@@ -5443,6 +5443,69 @@ phone resets that number's per-customer coupon limits (F59's accepted
 DPDP trade-off), and the storefront does not yet request Tamil category
 names.
 
+## Architecture notes (Phase F73 — Orders + Payments second-pass pentest: five findings fixed)
+
+A second pass over the two modules that move real money, after F70 added
+order auto-expiry and placement rate limiting on top of them. High —
+cancelling an order returned its stock but nothing else placement had
+taken: a customer with ₹300 store credit who redeemed ₹200 at checkout
+and then cancelled the still-unpaid order simply lost the ₹200 (confirmed
+live: balance stayed ₹100 after the cancel). This applied to every path
+into `CANCELLED` — self-service cancel, staff status change, and the F70
+auto-expiry job — because they all go through `transition_order_status`.
+That function now calls a new `_release_order_holds` on the CANCELLED
+edge, crediting `wallet_amount_used` back as a wallet ledger entry tied to
+the order, inside the same transaction as the status change; the
+transition graph (`CANCELLED` has no outgoing edges) guarantees it runs at
+most once per order, so the credit can never be applied twice. Also high —
+the same edge never released the order's coupon redemption, so a
+`usage_limit=1` coupon stayed burned forever by an order that never
+completed (a place-then-cancel loop could exhaust any limited coupon, and
+a per-user coupon was consumed for a customer who never got the
+discount). New `release_coupon_for_order` decrements `used_count` under
+the same coupon row lock `redeem_coupon` takes and deletes the redemption
+row, which also keeps the coupon analytics (joined through redemptions)
+from counting cancelled orders. This was already recorded as "noted, not
+fixed" in F49; this pass confirmed it was still reachable through the
+normal cancel endpoint. Medium — the admin coupon API accepted a 500%
+discount, a `per_user_limit` of 0 (which makes `count >= per_user_limit`
+true for everyone and silently bricks the coupon), and a negative
+`usage_limit`, all with a 201; `CouponCreateIn`/`CouponUpdateIn` now bound
+`value`, `min_order_value`, `usage_limit` and `per_user_limit`, and a
+percent coupon cannot exceed 100. Low — coupon codes were exact-match, so
+`festive10 ` never reached `FESTIVE10`; new codes are stored
+normalized (stripped, upper-cased), every lookup compares `UPPER(code)` so
+a coupon created before this rule still resolves, a code differing only in
+case is rejected as a duplicate, and applying a coupon to a cart stores
+the coupon's canonical spelling. Low — `coupon_redemptions.order_id` was a
+plain nullable string with a stale "FK added once orders exist (WP06)"
+comment; now a real, indexed foreign key to `orders.id`. One migration
+(`a73c5e1d9f04`): nulls any pre-existing orphaned `order_id` first so the
+constraint can be created on a database that already holds such rows,
+then adds the index and constraint; applied, rolled back and re-applied
+against real Postgres. 25 new tests in `test_orders_payments_pentest.py`;
+disabling the cancel hook was confirmed to fail exactly the four
+wallet/coupon tests that should fail before the hook was restored.
+805 backend tests pass. No frontend changes this round. Verified live
+against the real API, Postgres and Redis as a real customer: coupon
+creation with a 500% value, `per_user_limit=0` and `usage_limit=-5` all
+got a real 422; a coupon created as ` lv73once ` was stored as
+`LV73ONCE` and applied from a lowercase, space-padded code; redeeming
+₹200 of a ₹300 wallet left ₹100, and cancelling through `POST
+/orders/{id}/cancel` put the wallet back to ₹300, dropped the coupon's
+`used_count` to 0, and let the same coupon be applied again; all
+self-created rows (including their `cod_remittances`, `wallet_ledger`,
+`cart_items` and `addresses` dependents) cleaned up, zero left behind.
+
+**Flagged, not fixed — needs a product decision.** Cancelling a *paid*
+prepaid (or paid COD-token-advance) order restocks it but does not refund
+the captured payment: `self_service_cancel` allows cancelling a CONFIRMED
+order until the configured cutoff, and nothing on that path calls the
+gateway. The wallet portion is now returned; the gateway portion is a
+separate refund flow (`returns/service.py` already has one for returns).
+Options are a gateway refund on cancel, store credit instead, or blocking
+self-cancel once payment is captured.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7327,3 +7390,16 @@ names.
       admin top-nav overflow confirmed already gone at 390px. 5 new
       tests, 780 backend tests pass, verified live in a real browser. No
       migration.
+- [x] **F73 — Orders + Payments second-pass pentest: five findings
+      fixed**: cancelling an order (self-service, staff, or the F70
+      auto-expiry) now gives back the wallet balance redeemed at
+      checkout and the coupon redemption it consumed — both were lost
+      forever before; coupon `value`/limits are bounded (no >100%
+      percent, no `per_user_limit=0`, no zero/negative `usage_limit`);
+      coupon codes are matched case- and whitespace-insensitively and
+      stored normalized; `coupon_redemptions.order_id` is a real foreign
+      key. 25 new tests, the two HIGH fixes reverted and confirmed to
+      reproduce their exact symptom, and verified live. One migration. 805
+      backend tests pass. One newly noticed gap flagged for a decision, not fixed: a
+      *paid* prepaid order that is cancelled is not refunded through the
+      gateway.

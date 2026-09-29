@@ -286,7 +286,12 @@ def get_cart_detail(
 
 
 def apply_coupon(db: Session, cart: Cart, *, code: str, customer_id: str | None) -> CartOut:
-    cart.coupon_code = code
+    # Store the coupon's canonical code when one matches (case/whitespace
+    # insensitive lookup), so every later read sees the same spelling the
+    # admin created; an unknown code is kept as typed and reported as
+    # "not found" by the validation below.
+    matched = coupons_service.find_coupon_by_code(db, code)
+    cart.coupon_code = matched.code if matched is not None else code.strip()
     db.commit()
     db.refresh(cart)
     detail = get_cart_detail(db, cart, customer_id=customer_id)
