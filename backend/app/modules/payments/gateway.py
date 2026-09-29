@@ -50,6 +50,55 @@ class PaymentGateway(ABC):
         ...
 
 
+def _raise_gateway_error(exc: httpx.HTTPError, *, action: str, context: dict) -> None:
+    """A pentest pass found every Razorpay failure was reported as "could not
+    reach the payment gateway — please try again shortly" — including a
+    permanent rejection that retrying can never fix (wrong keys, an amount
+    over what was captured). Combined with cancel-time refunds, an order
+    Razorpay refuses to refund stayed stuck behind a message telling the
+    customer or staff member to keep retrying.
+
+    Only network failures, timeouts, 5xx and 429 are retryable (502). A
+    401/403 means the keys are wrong — an operator problem (503). Any other
+    4xx is Razorpay saying this specific request is invalid (409), with
+    Razorpay's own description logged for whoever investigates."""
+    response = getattr(exc, "response", None)
+    code = response.status_code if response is not None else None
+    description = ""
+    if response is not None:
+        try:
+            description = response.json().get("error", {}).get("description", "")
+        except ValueError:
+            description = response.text[:200]
+    logger.warning(
+        f"razorpay_{action}_failed", extra={**context, "status": code, "description": description, "error": str(exc)}
+    )
+    if code in (401, 403):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The payment gateway is not configured correctly. Please contact support.",
+        ) from exc
+    if code is not None and 400 <= code < 500 and code not in (408, 429):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The payment gateway rejected this request. Please contact support.",
+        ) from exc
+    raise HTTPException(
+        status.HTTP_502_BAD_GATEWAY, "Could not reach the payment gateway — please try again shortly."
+    ) from exc
+
+
+def _already_refunded(exc: httpx.HTTPError) -> bool:
+    response = getattr(exc, "response", None)
+    if response is None or response.status_code != 400:
+        return False
+    try:
+        description = response.json().get("error", {}).get("description", "").lower()
+    except ValueError:
+        return False
+    return "fully refunded" in description or "already been refunded" in description
+
+
 class RazorpayGateway(PaymentGateway):
     """Talks to Razorpay's REST API directly over httpx rather than pulling
     in the `razorpay` SDK — order creation and HMAC webhook verification
@@ -69,23 +118,16 @@ class RazorpayGateway(PaymentGateway):
             response = httpx.post(
                 f"{self._BASE_URL}/orders",
                 auth=(self._key_id, self._key_secret),
-                json={"amount": amount_paise, "currency": "INR", "receipt": receipt},
+                # `payment_capture: 1` asks for auto-capture explicitly. Only
+                # `payment.captured` confirms an order, so a payment left
+                # merely *authorized* (the account's auto-capture setting
+                # being off) would otherwise never confirm.
+                json={"amount": amount_paise, "currency": "INR", "receipt": receipt, "payment_capture": 1},
                 timeout=10.0,
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            # An unhandled httpx exception here was surfacing to the
-            # shopper as a bare 500 with no body — real, observed while
-            # verifying the frontend's payment-initiation error handling
-            # (Master Plan F4): a misconfigured/invalid Razorpay key_id
-            # or key_secret gets a 401 from Razorpay itself, and a network
-            # blip gets a connection error, neither of which the shopper
-            # can do anything about — but the frontend needs a clean JSON
-            # error to show something better than "Something went wrong."
-            logger.warning("razorpay_create_order_failed", extra={"receipt": receipt, "error": str(exc)})
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY, "Could not reach the payment gateway — please try again shortly."
-            ) from exc
+            _raise_gateway_error(exc, action="create_order", context={"receipt": receipt})
         data = response.json()
         return GatewayOrder(gateway_order_id=data["id"], amount=data["amount"], currency=data["currency"])
 
@@ -118,13 +160,14 @@ class RazorpayGateway(PaymentGateway):
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            # Same reasoning as create_order above — a staff member
-            # processing a return (WP12) deserves a clean error too, not
-            # a bare 500.
-            logger.warning("razorpay_refund_failed", extra={"payment_id": payment_id, "error": str(exc)})
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY, "Could not reach the payment gateway — please try again shortly."
-            ) from exc
+            if _already_refunded(exc):
+                # Razorpay says this payment is already fully refunded (e.g.
+                # a retry after our own commit was lost): the customer has
+                # their money, so treat it as done rather than an error
+                # that could never clear.
+                logger.warning("razorpay_refund_already_done", extra={"payment_id": payment_id})
+                return GatewayRefund(gateway_refund_id="already_refunded", amount=amount_paise, status="already_refunded")
+            _raise_gateway_error(exc, action="refund", context={"payment_id": payment_id})
         data = response.json()
         return GatewayRefund(gateway_refund_id=data["id"], amount=data["amount"], status=data.get("status", ""))
 

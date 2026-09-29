@@ -105,6 +105,10 @@ class Settings(BaseSettings):
     WHATSAPP_PHONE_NUMBER_ID: str = ""
     WHATSAPP_ACCESS_TOKEN: str = ""
     WHATSAPP_BUSINESS_ACCOUNT_ID: str = ""
+    # The language code the message templates are registered under in Meta's
+    # Business Manager (e.g. "en", "en_US"). A template only resolves under
+    # the exact code it was approved with.
+    WHATSAPP_TEMPLATE_LANGUAGE: str = "en"
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
     # F69 — Meta's per-app secret, used to verify the `X-Hub-Signature-256`
     # HMAC on every incoming webhook POST (whatsapp/router.py). Distinct

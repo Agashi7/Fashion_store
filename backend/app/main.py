@@ -9,6 +9,7 @@ import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -71,6 +72,24 @@ async def security_headers(request: Request, call_next):
     if settings.ENVIRONMENT == "production":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
+
+
+@app.exception_handler(RedisError)
+async def redis_unavailable_handler(request: Request, exc: RedisError) -> JSONResponse:
+    """A pentest pass found a Redis outage surfaced as a raw 500 on every
+    login, OTP request and signed-in page: rate limits and the revoked-token
+    check both depend on it. Those checks correctly fail *closed* (allowing a
+    request through with no revocation check or brute-force limit would be
+    worse), but the honest answer is a clean, retryable 503, not an
+    "Internal server error" that pages like a code bug. Registered for
+    `RedisError` (not the base `Exception`), so it runs inside CORSMiddleware
+    and the browser can actually read the response."""
+    logger.error("redis_unavailable", extra={"path": request.url.path, "error": str(exc)})
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Service temporarily unavailable. Please try again shortly."},
+        headers={"Retry-After": "5"},
+    )
 
 
 @app.exception_handler(Exception)

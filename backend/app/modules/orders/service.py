@@ -8,6 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, status
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -409,7 +410,14 @@ def place_order(
     # normalized it (same E.164 canonicalization OTP request uses), so a
     # stray-space/no-country-code variant can't mint itself a fresh
     # rate-limit budget the way the pre-F69 OTP bug once let it.
-    _check_and_bump_order_placement_rate_limit(customer.phone, client_ip)
+    # Fail *open* on a Redis outage, unlike the login/OTP limiters: this is
+    # abuse mitigation on the revenue path, and refusing every order because
+    # a counter store is down costs far more than the few hoarding orders an
+    # outage window could let through (the expiry job still releases them).
+    try:
+        _check_and_bump_order_placement_rate_limit(customer.phone, client_ip)
+    except RedisError:
+        logger.warning("order_placement_rate_limit_unavailable")
 
     address = _resolve_or_create_address(
         db, customer_id=customer.id, address_id=payload.address_id, address=payload.address

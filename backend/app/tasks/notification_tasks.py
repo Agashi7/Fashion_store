@@ -12,7 +12,7 @@ from app.modules.notifications import service as email_service
 from app.modules.notifications.client import EmailSendError
 from app.modules.whatsapp import client as whatsapp_client
 from app.modules.whatsapp import service as whatsapp_service
-from app.modules.whatsapp.client import WhatsAppSendError
+from app.modules.whatsapp.client import WhatsAppNotConfiguredError, WhatsAppSendError
 from app.tasks.celery_app import celery_app
 
 logger = get_logger(__name__)
@@ -49,6 +49,10 @@ def send_whatsapp_template(
             db, whatsapp_client.get_whatsapp_client(), to_phone=to, template_name=template_name, params=params,
             customer_id=customer_id, order_id=order_id, celery_task_id=self.request.id,
         )
+    except WhatsAppNotConfiguredError:
+        # Missing credentials never fix themselves between retries — the
+        # log row is already FAILED; just say why, once.
+        logger.error("whatsapp_not_configured", extra={"template_name": template_name})
     except WhatsAppSendError as exc:
         if template_name == "otp_code":
             # A pentest pass found the shared 3-retries/30s-backoff

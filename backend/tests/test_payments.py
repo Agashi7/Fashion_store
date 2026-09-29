@@ -330,7 +330,9 @@ def test_razorpay_gateway_create_order_wraps_http_errors(monkeypatch):
 
     with pytest.raises(HTTPException) as exc_info:
         gateway.create_order(amount_rupees=100.0, receipt="order123")
-    assert exc_info.value.status_code == 502
+    # A 401 means wrong keys — a permanent operator problem, reported as 503
+    # rather than the retry-later 502 (see gateway._raise_gateway_error).
+    assert exc_info.value.status_code == 503
 
 
 def test_razorpay_gateway_refund_wraps_http_errors(monkeypatch):
@@ -341,7 +343,7 @@ def test_razorpay_gateway_refund_wraps_http_errors(monkeypatch):
 
     with pytest.raises(HTTPException) as exc_info:
         gateway.refund_payment(payment_id="pay_123", amount_rupees=100.0)
-    assert exc_info.value.status_code == 502
+    assert exc_info.value.status_code == 503
 
 
 # --- HIGH (pentest): an unconfigured webhook secret must fail closed -------

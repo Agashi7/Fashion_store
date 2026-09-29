@@ -21,6 +21,11 @@ class WhatsAppSendError(Exception):
     Celery task) decide whether that's worth retrying."""
 
 
+class WhatsAppNotConfiguredError(WhatsAppSendError):
+    """The WhatsApp credentials are missing. Permanent until an operator
+    sets them, so — unlike a network blip — retrying can never help."""
+
+
 def _sanitize_param_value(value: str) -> str:
     """Meta rejects a template body parameter that's empty, or that
     contains a newline/tab or more than four consecutive spaces — a
@@ -50,6 +55,13 @@ class MetaWhatsAppClient(WhatsAppSender):
         self._access_token = access_token
 
     def send_template_message(self, *, to_phone: str, template_name: str, params: dict[str, str]) -> str:
+        if not self._phone_number_id or not self._access_token:
+            # A pentest pass found unset credentials produced an
+            # "Illegal header value b'Bearer '" httpx error, reported as a
+            # network failure and retried three times for nothing.
+            raise WhatsAppNotConfiguredError(
+                "WhatsApp is not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN unset)"
+            )
         spec = get_template_spec(template_name)
         ordered_values = [_sanitize_param_value(str(params[key])) for key in spec.param_keys]
 
@@ -63,7 +75,7 @@ class MetaWhatsAppClient(WhatsAppSender):
                     "type": "template",
                     "template": {
                         "name": template_name,
-                        "language": {"code": "en"},
+                        "language": {"code": get_settings().WHATSAPP_TEMPLATE_LANGUAGE},
                         "components": [
                             {
                                 "type": "body",

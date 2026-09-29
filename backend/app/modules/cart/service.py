@@ -9,7 +9,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.logging import get_logger
@@ -411,6 +411,35 @@ def send_abandoned_cart_reminders(db: Session) -> int:
         # separate, broader signal.
         if customer.whatsapp_opted_out_at is not None:
             continue
+        # Claim the reminder atomically *before* sending, then send. A pentest
+        # pass found two bugs in the old "send, then stamp" order:
+        #
+        # 1. The stamp itself bumped `carts.updated_at` (its `onupdate`) a
+        #    hair after `last_reminder_sent_at`, so the "already reminded
+        #    since this cart last changed" test (`last_reminder_sent_at >=
+        #    updated_at`) was never true — a cart nobody touched was
+        #    re-reminded on *every* daytime scan once it was idle again.
+        #    The claim below pins `updated_at` to its current value (an
+        #    explicit value suppresses `onupdate`), so only a real shopper
+        #    edit can make the cart eligible for another reminder.
+        # 2. Nothing stopped two scan runs overlapping (a second beat
+        #    scheduler process, or a slow scan still going when the next
+        #    fires) from both reading the same carts as never-reminded and
+        #    both sending. The conditional UPDATE matches a row only for
+        #    whichever run gets there first; the other sees rowcount 0.
+        now = utcnow()
+        previous_reminder = cart.last_reminder_sent_at
+        claimed = db.execute(
+            update(Cart)
+            .where(
+                Cart.id == cart.id,
+                or_(Cart.last_reminder_sent_at.is_(None), Cart.last_reminder_sent_at < Cart.updated_at),
+            )
+            .values(last_reminder_sent_at=now, updated_at=Cart.updated_at)
+        ).rowcount
+        db.commit()
+        if claimed != 1:
+            continue  # another scan run claimed this cart first
         try:
             send_whatsapp_template.delay(
                 to=customer.phone, template_name="abandoned_cart_reminder",
@@ -419,8 +448,12 @@ def send_abandoned_cart_reminders(db: Session) -> int:
             )
         except Exception:
             logger.exception("abandoned_cart_reminder_enqueue_failed", extra={"cart_id": cart.id})
-            continue  # don't mark as reminded if it was never actually queued
-        cart.last_reminder_sent_at = utcnow()
+            # Never queued, so give the claim back — the next scan retries.
+            db.execute(
+                update(Cart).where(Cart.id == cart.id)
+                .values(last_reminder_sent_at=previous_reminder, updated_at=Cart.updated_at)
+            )
+            db.commit()
+            continue
         sent += 1
-        db.commit()
     return sent

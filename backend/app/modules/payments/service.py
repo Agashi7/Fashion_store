@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.modules.cart.models import Cart
-from app.modules.orders.models import Order, OrderStatus
+from app.modules.orders.models import Order, OrderStatus, OrderStatusLog
 from app.modules.orders.notifications import notify_order_status
 from app.modules.orders.service import transition_order_status
 from app.modules.payments.gateway import PaymentGateway
@@ -103,6 +103,54 @@ def _clear_customer_cart(db: Session, customer_id: str) -> None:
     cart.coupon_code = None
 
 
+def _handle_refund_event(db: Session, event_type: str, data: dict) -> None:
+    """A pentest pass found nothing listened for refund outcomes. Razorpay
+    usually accepts a refund request as *pending* and settles it later, so
+    "the API call succeeded" (all `refund_payment` can know) is not "the
+    customer has their money": a refund that fails afterwards stayed
+    recorded as REFUNDED forever with nobody told.
+
+    `refund.processed` needs no state change. `refund.failed` means the
+    money is still with the store: for a cancellation refund the payment is
+    put back to PAID — a PAID payment on a CANCELLED order is exactly the
+    "needs a manual refund" state staff can see — and the order's history
+    gets a note. A failed *return* refund (matched by its gateway refund
+    id) is only logged and noted: its Return row is staff-owned."""
+    from app.modules.returns.models import Return
+
+    refund = data.get("payload", {}).get("refund", {}).get("entity", {})
+    refund_id = refund.get("id")
+    gateway_payment_id = refund.get("payment_id")
+    if event_type == "refund.processed":
+        logger.info("gateway_refund_processed", extra={"refund_id": refund_id, "payment_id": gateway_payment_id})
+        db.commit()
+        return
+
+    logger.error(
+        "gateway_refund_failed_manual_action_required",
+        extra={"refund_id": refund_id, "payment_id": gateway_payment_id},
+    )
+    payment = (
+        db.execute(select(Payment).where(Payment.razorpay_payment_id == gateway_payment_id)).scalars().first()
+        if gateway_payment_id else None
+    )
+    if payment is not None:
+        is_return_refund = refund_id is not None and db.execute(
+            select(Return.id).where(Return.gateway_refund_id == refund_id)
+        ).first() is not None
+        if not is_return_refund and payment.status == PaymentStatus.REFUNDED:
+            payment.status = PaymentStatus.PAID
+        order = db.get(Order, payment.order_id)
+        if order is not None:
+            db.add(
+                OrderStatusLog(
+                    order_id=order.id, status=order.status, changed_by_staff_id=None,
+                    note=f"Refund {refund_id} failed at the payment gateway — refund this customer manually",
+                )
+            )
+    db.commit()
+
+
 def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: bytes, signature: str) -> None:
     if not gateway.verify_webhook_signature(payload_body=payload_body, signature=signature):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid webhook signature")
@@ -121,6 +169,10 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
             db.flush()
     except IntegrityError:
         return  # already processed this exact delivery
+
+    if event_type in ("refund.processed", "refund.failed"):
+        _handle_refund_event(db, event_type, data)
+        return
 
     entity = data.get("payload", {}).get("payment", {}).get("entity", {})
     razorpay_order_id = entity.get("order_id")
@@ -141,6 +193,20 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
         # *different* webhook delivery that ultimately reports the same
         # already-PAID payment must not re-run the confirm/clear-cart side
         # effects a second time.
+        #
+        # A pentest pass also found a capture event for an already
+        # REFUNDED / PARTIALLY_REFUNDED payment (a re-delivery with
+        # different bytes, so the dedupe above doesn't catch it) fell into
+        # this same branch: it flipped the payment back to PAID and, on a
+        # cancelled order, sent a *second* refund. A settled payment is
+        # never re-processed.
+        if payment.status in (PaymentStatus.REFUNDED, PaymentStatus.PARTIALLY_REFUNDED):
+            logger.warning(
+                "webhook_capture_ignored_settled_payment",
+                extra={"order_id": payment.order_id, "payment_status": payment.status.value},
+            )
+            db.commit()
+            return
         if payment.status != PaymentStatus.PAID:
             # A pentest pass found this branch trusted ANY validly-signed
             # payment.captured event as full proof the order was paid in
@@ -212,10 +278,37 @@ def handle_webhook_event(db: Session, *, gateway: PaymentGateway, payload_body: 
                     notify_order_status(db, order)  # only after commit — see orders/notifications.py
         else:
             db.commit()
+    elif event_type == "payment.authorized":
+        # Nothing here captures an authorized payment. If the Razorpay
+        # account is not set to auto-capture, payments sit authorized and
+        # the order never confirms (Razorpay eventually returns the money on
+        # its own) — surfaced loudly so it is noticed and the account
+        # setting fixed, rather than failing silently.
+        logger.warning(
+            "payment_authorized_not_captured",
+            extra={"order_id": payment.order_id, "razorpay_payment_id": razorpay_payment_id},
+        )
+        db.commit()
     elif event_type == "payment.failed":
         # PAY-3 — the order simply stays PLACED (retryable); the cart is
         # never touched, so its contents are retained for a retry.
-        payment.status = PaymentStatus.FAILED
+        #
+        # A pentest pass found this set FAILED unconditionally. Razorpay
+        # routinely sends `payment.failed` for a shopper's *first* attempt
+        # and `payment.captured` for the retry that then succeeded, and
+        # deliveries can arrive out of order — a late failure event
+        # overwrote a genuinely PAID payment with FAILED. That left a
+        # confirmed order with a "failed" payment, and cancelling it then
+        # skipped the F74 gateway refund (which only refunds PAID
+        # payments), silently keeping the customer's money. Only a payment
+        # that hasn't settled can be marked failed.
+        if payment.status in (PaymentStatus.PENDING, PaymentStatus.AUTHORIZED, PaymentStatus.FAILED):
+            payment.status = PaymentStatus.FAILED
+        else:
+            logger.warning(
+                "webhook_failure_ignored_settled_payment",
+                extra={"order_id": payment.order_id, "payment_status": payment.status.value},
+            )
         db.commit()
     else:
         db.commit()
