@@ -1164,6 +1164,53 @@
                 }
             }
         },
+        "/api/v1/customers/logout": {
+            "post": {
+                "tags": [
+                    "customers"
+                ],
+                "summary": "Logout",
+                "description": "Revokes the presented access token and, when supplied, its refresh\ntoken \u2014 until now a customer's only \"logout\" was deleting local\nstorage, leaving a copied token valid for its full lifetime.",
+                "operationId": "logout_api_v1_customers_logout_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "anyOf": [
+                                    {
+                                        "$ref": "#/components/schemas/CustomerRefreshIn"
+                                    },
+                                    {
+                                        "type": "null"
+                                    }
+                                ],
+                                "title": "Payload"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ]
+            }
+        },
         "/api/v1/customers/me": {
             "get": {
                 "tags": [
@@ -9512,13 +9559,16 @@
                     },
                     "value": {
                         "type": "number",
+                        "maximum": 1000000.0,
                         "exclusiveMinimum": 0.0,
                         "title": "Value"
                     },
                     "min_order_value": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "maximum": 1000000.0,
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -9541,7 +9591,9 @@
                     "usage_limit": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "maximum": 10000000.0,
+                                "minimum": 1.0
                             },
                             {
                                 "type": "null"
@@ -9551,6 +9603,8 @@
                     },
                     "per_user_limit": {
                         "type": "integer",
+                        "maximum": 1000.0,
+                        "minimum": 1.0,
                         "title": "Per User Limit",
                         "default": 1
                     },
@@ -9708,7 +9762,9 @@
                     "min_order_value": {
                         "anyOf": [
                             {
-                                "type": "number"
+                                "type": "number",
+                                "maximum": 1000000.0,
+                                "minimum": 0.0
                             },
                             {
                                 "type": "null"
@@ -9731,7 +9787,9 @@
                     "usage_limit": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "maximum": 10000000.0,
+                                "minimum": 1.0
                             },
                             {
                                 "type": "null"
@@ -9742,7 +9800,9 @@
                     "per_user_limit": {
                         "anyOf": [
                             {
-                                "type": "integer"
+                                "type": "integer",
+                                "maximum": 1000.0,
+                                "minimum": 1.0
                             },
                             {
                                 "type": "null"
@@ -10683,6 +10743,12 @@
                         "minLength": 10,
                         "title": "Phone"
                     },
+                    "otp": {
+                        "type": "string",
+                        "maxLength": 10,
+                        "minLength": 4,
+                        "title": "Otp"
+                    },
                     "guest_session_token": {
                         "anyOf": [
                             {
@@ -10698,7 +10764,8 @@
                 "type": "object",
                 "required": [
                     "signup_token",
-                    "phone"
+                    "phone",
+                    "otp"
                 ],
                 "title": "GoogleCompleteSignupIn"
             },

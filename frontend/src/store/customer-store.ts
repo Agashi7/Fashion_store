@@ -13,7 +13,7 @@ import { create } from "zustand";
 import { getMe, removeAvatar, setMarketingConsent, updateProfile, uploadAvatar } from "@/lib/api/account";
 import { errorMessage } from "@/lib/api/error-message";
 import type { Customer } from "@/lib/api/account";
-import { clearTokens } from "@/lib/auth/tokens";
+import { logoutCustomer } from "@/lib/auth/customer-auth";
 
 interface CustomerState {
   customer: Customer | null;
@@ -93,7 +93,9 @@ export const useCustomerStore = create<CustomerState>((set) => ({
   },
 
   logout: () => {
-    clearTokens("customer");
+    // Tokens are cleared inside logoutCustomer once the server-side
+    // revocation call settles (success or failure).
+    void logoutCustomer();
     set({ customer: null });
   },
 }));

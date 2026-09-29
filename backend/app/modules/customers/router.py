@@ -6,6 +6,7 @@ Module 5.
 import hashlib
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy.orm import Session
 
@@ -13,7 +14,7 @@ from app.api.deps import get_current_customer, get_db, require_any_staff
 from app.core.logging import get_logger
 from app.core.media import upload_image
 from app.core.rate_limit import client_ip
-from app.core.security import TokenAudience, TokenType, decode_token
+from app.core.security import TokenAudience, decode_token
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
 from app.modules.customers import service
@@ -42,6 +43,7 @@ from app.modules.customers.schemas import (
 from app.tasks.notification_tasks import send_whatsapp_template
 
 router = APIRouter(prefix="/customers", tags=["customers"])
+_logout_bearer = HTTPBearer(auto_error=False)
 logger = get_logger(__name__)
 
 # A pentest pass found the avatar upload had no content-type or size
@@ -134,7 +136,9 @@ def oauth_google(payload: GoogleLoginIn, db: Session = Depends(get_db)) -> Custo
 
 @router.post("/oauth/google/complete", response_model=CustomerTokenResponse, status_code=status.HTTP_201_CREATED)
 def oauth_google_complete(payload: GoogleCompleteSignupIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
-    customer = service.complete_google_signup(db, signup_token=payload.signup_token, phone=payload.phone)
+    customer = service.complete_google_signup(
+        db, signup_token=payload.signup_token, phone=payload.phone, otp=payload.otp
+    )
     cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
     return CustomerTokenResponse(access_token=access, refresh_token=refresh)
@@ -142,17 +146,34 @@ def oauth_google_complete(payload: GoogleCompleteSignupIn, db: Session = Depends
 
 @router.post("/token/refresh", response_model=CustomerTokenResponse)
 def refresh_token(payload: CustomerRefreshIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
-    try:
-        decoded = decode_token(payload.refresh_token, audience=TokenAudience.CUSTOMER)
-    except JWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token") from None
-    if decoded.token_type != TokenType.REFRESH:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not a refresh token")
-    customer = db.get(Customer, decoded.sub)
-    if customer is None or not customer.is_active:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Customer not found or inactive")
-    access, refresh = service.issue_customer_tokens(customer)
+    access, refresh = service.refresh_customer_tokens(db, refresh_token=payload.refresh_token)
     return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    payload: CustomerRefreshIn | None = None,
+    creds: HTTPAuthorizationCredentials | None = Depends(_logout_bearer),
+) -> None:
+    """Revokes the presented access token and, when supplied, its refresh
+    token — until now a customer's only "logout" was deleting local
+    storage, leaving a copied token valid for its full lifetime."""
+    if creds is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    try:
+        access = decode_token(creds.credentials, audience=TokenAudience.CUSTOMER)
+    except JWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
+    refresh_jti, refresh_exp = None, None
+    if payload is not None and payload.refresh_token:
+        try:
+            refresh_decoded = decode_token(payload.refresh_token, audience=TokenAudience.CUSTOMER)
+            refresh_jti, refresh_exp = refresh_decoded.jti, refresh_decoded.exp
+        except JWTError:
+            pass  # already-invalid refresh tokens need no blacklisting
+    service.logout_customer(
+        access_jti=access.jti, access_exp=access.exp, refresh_jti=refresh_jti, refresh_exp=refresh_exp
+    )
 
 
 @router.get("/me", response_model=CustomerOut)

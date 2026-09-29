@@ -70,6 +70,9 @@ class GoogleSignupRequiredOut(BaseModel):
 class GoogleCompleteSignupIn(BaseModel):
     signup_token: str
     phone: str = Field(..., min_length=10, max_length=20)
+    # The code sent to `phone` (POST /customers/otp/request) — proves the
+    # caller controls the number before it is attached to this Google account.
+    otp: str = Field(..., min_length=4, max_length=10)
     guest_session_token: str | None = None
 
 

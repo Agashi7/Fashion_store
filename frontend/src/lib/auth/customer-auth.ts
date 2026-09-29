@@ -5,7 +5,7 @@
  * call sites never touch localStorage directly.
  */
 import { customerApi } from "@/lib/api";
-import { clearTokens, setTokens } from "@/lib/auth/tokens";
+import { clearTokens, getRefreshToken, setTokens } from "@/lib/auth/tokens";
 import type { ApiComponents } from "@/lib/api";
 
 type TokenResponse = ApiComponents["schemas"]["CustomerTokenResponse"];
@@ -85,22 +85,32 @@ export async function loginWithGoogle(
   return { status: "signup_required", signupToken: data.signup_token, email: data.email, name: data.name ?? null };
 }
 
+/** `otp` is the code sent to `phone` via `requestOtp` — the backend
+ * refuses to attach a phone number to a Google account without proof the
+ * caller controls it. */
 export async function completeGoogleSignup(
   signupToken: string,
   phone: string,
+  otp: string,
   guestSessionToken?: string | null,
 ): Promise<void> {
   const { data } = await customerApi.post<TokenResponse>("/customers/oauth/google/complete", {
     signup_token: signupToken,
     phone,
+    otp,
     guest_session_token: guestSessionToken ?? null,
   });
   setTokens("customer", data.access_token, data.refresh_token);
 }
 
-export function logoutCustomer(): void {
-  // No server-side customer logout/blacklist endpoint exists (only staff
-  // has one, staff/router.py's /auth/logout) — clearing the local tokens
-  // is the complete client-side logout for this audience.
-  clearTokens("customer");
+export async function logoutCustomer(): Promise<void> {
+  const refreshToken = getRefreshToken("customer");
+  try {
+    await customerApi.post("/customers/logout", refreshToken ? { refresh_token: refreshToken } : undefined);
+  } catch {
+    // Revoking server-side is best-effort — a network drop or an already
+    // expired session must never leave the shopper stuck "logged in".
+  } finally {
+    clearTokens("customer");
+  }
 }

@@ -9,19 +9,28 @@ import hashlib
 import json
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
+from jose import JWTError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.rate_limit import bump_and_check
 from app.core.redis import get_redis
-from app.core.security import TokenAudience, TokenType, create_token, hash_password, verify_password
+from app.core.security import (
+    TokenAudience,
+    TokenType,
+    create_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
 from app.core.time import utcnow
+from app.core.token_blacklist import blacklist_jti, is_blacklisted
 from app.modules.customers.models import Address, Customer, OTPVerification
 from app.modules.customers.schemas import AddressIn, AddressUpdateIn
 from app.modules.orders.models import Order, OrderStatus
@@ -144,8 +153,28 @@ def get_or_create_guest_customer(db: Session, *, phone: str, name: str | None = 
     return customer
 
 
-def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
+_OTP_VERIFY_FAIL_PREFIX = "otp_verify_fail:"
+
+
+def _consume_otp(db: Session, *, phone: str, otp: str) -> None:
+    """Checks a phone's newest unconsumed OTP and consumes it, raising if it
+    is missing, expired, wrong, or the phone has exhausted its guessing
+    budget. Shared by OTP login and Google sign-up completion — both must
+    prove control of the phone the same way.
+
+    Two limits apply to wrong guesses: `_MAX_VERIFY_ATTEMPTS` per code, and
+    a longer-horizon per-phone cap — a pentest pass found requesting a fresh
+    code re-armed the per-code budget, so the real ceiling was roughly
+    (codes per window x attempts per code) guesses every 10 minutes with no
+    limit over a longer period."""
     phone = normalize_phone(phone)
+    r = get_redis()
+    fail_key = f"{_OTP_VERIFY_FAIL_PREFIX}{phone}"
+    failed = int(r.get(fail_key) or 0)
+    if failed >= settings.OTP_MAX_FAILED_VERIFY_PER_WINDOW:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "Too many incorrect attempts. Please try again later."
+        )
     stmt = (
         select(OTPVerification)
         .where(OTPVerification.phone == phone, OTPVerification.consumed.is_(False))
@@ -160,10 +189,17 @@ def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
     record.attempts += 1
     if record.otp_hash != _hash_otp(otp, phone):
         db.commit()
+        bump_and_check(_OTP_VERIFY_FAIL_PREFIX, phone, window_seconds=settings.OTP_VERIFY_FAIL_WINDOW_SECONDS)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Incorrect OTP")
 
     record.consumed = True
     db.commit()
+    r.delete(fail_key)
+
+
+def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
+    phone = normalize_phone(phone)
+    _consume_otp(db, phone=phone, otp=otp)
     return _get_or_create_customer(db, phone=phone, mark_verified=True)
 
 
@@ -254,6 +290,37 @@ def update_profile(db: Session, customer: Customer, data: dict) -> Customer:
     return customer
 
 
+def refresh_customer_tokens(db: Session, *, refresh_token: str) -> tuple[str, str]:
+    """A pentest pass found customer refresh tokens never rotated and could
+    not be revoked: this issued a new pair but left the presented refresh
+    token valid for its full 30 days, and no customer logout existed at
+    all, so a leaked token could not be killed early. Mirrors the staff
+    flow (staff/service.py::refresh_staff_tokens): a blacklisted refresh
+    token is refused with the same 401 as an invalid one, and every
+    successful refresh spends the presented token (single-use rotation)."""
+    try:
+        decoded = decode_token(refresh_token, audience=TokenAudience.CUSTOMER)
+    except JWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token") from None
+    if decoded.token_type != TokenType.REFRESH:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not a refresh token")
+    if is_blacklisted(decoded.jti):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+    customer = db.get(Customer, decoded.sub)
+    if customer is None or not customer.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Customer not found or inactive")
+    ttl = decoded.exp - int(datetime.now(UTC).timestamp())
+    blacklist_jti(decoded.jti, max(ttl, 0))
+    return issue_customer_tokens(customer)
+
+
+def logout_customer(*, access_jti: str, access_exp: int, refresh_jti: str | None, refresh_exp: int | None) -> None:
+    now = int(datetime.now(UTC).timestamp())
+    blacklist_jti(access_jti, max(access_exp - now, 0))
+    if refresh_jti is not None and refresh_exp is not None:
+        blacklist_jti(refresh_jti, max(refresh_exp - now, 0))
+
+
 def issue_customer_tokens(customer: Customer) -> tuple[str, str]:
     """Both the OTP path and the email+password path call this same
     function — the tokens they produce are equivalent in every respect."""
@@ -305,10 +372,22 @@ def google_login(db: Session, *, id_token_str: str) -> Customer | dict:
     return {"signup_token": signup_token, "email": email, "name": payload.get("name")}
 
 
-def complete_google_signup(db: Session, *, signup_token: str, phone: str) -> Customer:
+def complete_google_signup(db: Session, *, signup_token: str, phone: str, otp: str) -> Customer:
     """The email/name came from a Google-verified token, not this request,
     so they're read back from what `google_login` stashed under the
-    (single-use) signup_token rather than trusted from the client here."""
+    (single-use) signup_token rather than trusted from the client here.
+
+    A pentest pass found the *phone* was trusted just as blindly: a Google
+    account could be completed with any number, and if a guest/WhatsApp
+    customer row already existed for it, the Google email was attached to
+    that row and marked verified — handing the caller that customer's order
+    history, saved addresses and wallet balance without ever proving they
+    control the phone. A brand-new row for an unproven number was nearly as
+    bad (the real owner's later OTP login would land in the squatter's
+    account). Completing sign-up now requires the OTP sent to that number,
+    the same proof OTP login demands. The signup token is only spent once
+    the OTP is right, so a mistyped code doesn't force a fresh Google
+    sign-in."""
     r = get_redis()
     key = f"{_GOOGLE_SIGNUP_PREFIX}{signup_token}"
     raw = r.get(key)
@@ -316,10 +395,15 @@ def complete_google_signup(db: Session, *, signup_token: str, phone: str) -> Cus
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "This sign-up has expired. Please try Google Sign-In again."
         )
-    r.delete(key)
+    phone = normalize_phone(phone)
+    _consume_otp(db, phone=phone, otp=otp)
+    if r.delete(key) != 1:
+        # A concurrent completion with the same token got here first.
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "This sign-up has expired. Please try Google Sign-In again."
+        )
     data = json.loads(raw)
     email, name = data["email"], data.get("name")
-    phone = normalize_phone(phone)
 
     # A guest row may already exist for this phone (checkout, WhatsApp
     # signup) — claim it, same principle as `_get_or_create_customer` for

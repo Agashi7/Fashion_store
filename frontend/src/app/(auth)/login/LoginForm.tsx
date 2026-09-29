@@ -45,6 +45,10 @@ export function LoginForm() {
   // signup with and the email to show the shopper what account they're
   // about to create.
   const [googleSignup, setGoogleSignup] = useState<{ signupToken: string; email: string } | null>(null);
+  // The phone must be proven with a code before it is attached to the
+  // Google account — see completeGoogleSignup.
+  const [googleOtp, setGoogleOtp] = useState("");
+  const [googleOtpSent, setGoogleOtpSent] = useState(false);
 
   async function afterLogin() {
     await Promise.all([fetchMe(), fetchCart()]); // fetchCart picks up the just-merged guest cart
@@ -99,12 +103,25 @@ export function LoginForm() {
     }
   }
 
+  async function handleSendGoogleOtp() {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      await requestOtp(phone);
+      setGoogleOtpSent(true);
+    } catch (err) {
+      setError(errorMessage(err, "Could not send the code — check the number and try again."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleCompleteGoogleSignup() {
     if (!googleSignup) return;
     setIsSubmitting(true);
     setError(null);
     try {
-      await completeGoogleSignup(googleSignup.signupToken, phone, getGuestCartToken());
+      await completeGoogleSignup(googleSignup.signupToken, phone, googleOtp, getGuestCartToken());
       await afterLogin();
     } catch (err) {
       setError(errorMessage(err, "Could not finish creating your account — check the number and try again."));
@@ -200,23 +217,51 @@ export function LoginForm() {
             <input
               type="tel"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setGoogleOtpSent(false);
+                setGoogleOtp("");
+              }}
               placeholder="+91XXXXXXXXXX"
               className="rounded-md border border-line bg-surface px-3 py-2.5 focus:border-accent focus:outline-none"
             />
           </label>
-          <button
-            type="button"
-            onClick={handleCompleteGoogleSignup}
-            disabled={isSubmitting || phone.trim().length < 10}
-            className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
-          >
-            {isSubmitting ? "Creating account…" : "Create Account"}
-          </button>
+          {!googleOtpSent ? (
+            <button
+              type="button"
+              onClick={handleSendGoogleOtp}
+              disabled={isSubmitting || phone.trim().length < 10}
+              className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
+            >
+              {isSubmitting ? "Sending…" : "Send Code"}
+            </button>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1.5 text-sm text-ink">
+                Code sent to your WhatsApp
+                <input
+                  inputMode="numeric"
+                  value={googleOtp}
+                  onChange={(e) => setGoogleOtp(e.target.value)}
+                  className="rounded-md border border-line bg-surface px-3 py-2.5 focus:border-accent focus:outline-none"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={handleCompleteGoogleSignup}
+                disabled={isSubmitting || googleOtp.trim().length < 4}
+                className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
+              >
+                {isSubmitting ? "Creating account…" : "Create Account"}
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => {
               setGoogleSignup(null);
+              setGoogleOtp("");
+              setGoogleOtpSent(false);
               setMode("otp-phone");
             }}
             className="text-xs text-ink-soft underline"

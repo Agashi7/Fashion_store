@@ -10,7 +10,7 @@ Ref: Master Development Plan WP01-T02; Reconciled Spec §Technical Architecture.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, field_validator
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     LOGIN_MAX_ATTEMPTS_PER_WINDOW: int = 5
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
     REGISTER_MAX_PER_IP_PER_WINDOW: int = 10
+    # Longer-horizon cap on *wrong* OTP submissions per phone, on top of the
+    # per-code attempt limit: each fresh code otherwise re-arms 5 more guesses.
+    OTP_MAX_FAILED_VERIFY_PER_WINDOW: int = 10
+    OTP_VERIFY_FAIL_WINDOW_SECONDS: int = 3600
     REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
     # --- Wishlist alerts (Module 1.8) ---
@@ -141,6 +145,20 @@ class Settings(BaseSettings):
     # App-level column encryption key for store_settings.bank_account_details,
     # pending final confirmation of approach in OQ4.
     FIELD_ENCRYPTION_KEY: str = Field(..., min_length=32)
+
+    @model_validator(mode="after")
+    def _reject_unsafe_deployment_config(self) -> "Settings":
+        # The customer/staff token boundary (RBAC-4) rests entirely on the
+        # two families being signed with *different* secrets — sharing one
+        # would let a customer token verify as a staff token.
+        if self.CUSTOMER_JWT_SECRET == self.STAFF_JWT_SECRET:
+            raise ValueError("CUSTOMER_JWT_SECRET and STAFF_JWT_SECRET must be different")
+        # An empty CORS_ORIGINS silently falls back to allowing
+        # http://localhost:3000 (see main.py) — fine for local development,
+        # never something a real deployment should boot with.
+        if self.ENVIRONMENT in ("staging", "production") and not self.CORS_ORIGINS:
+            raise ValueError("CORS_ORIGINS must be set explicitly in staging/production")
+        return self
 
     @field_validator("ENABLE_DOCS")
     @classmethod

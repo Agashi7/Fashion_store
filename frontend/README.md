@@ -5549,6 +5549,87 @@ sandbox cannot show is a *successful* real refund — that needs live
 Razorpay keys — so the success path is covered by the fake-gateway tests
 only. All self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F75 — Auth/session, frontend and deployment pentest: six findings fixed)
+
+The first dedicated pass over the auth surface and the deployment posture,
+found by reading the code rather than from earlier module rounds. High —
+Google sign-up could take over someone else's phone-only account:
+`complete_google_signup` accepted any phone number, and when a guest or
+WhatsApp customer row already existed for it, attached the Google email to
+that row and marked it verified, handing the caller that customer's order
+history, saved addresses and wallet balance without ever proving they
+control the number (a brand-new row for an unproven number was nearly as
+bad — the real owner's later OTP login would land in the squatter's
+account). Completing sign-up now requires the OTP sent to that number, the
+same proof OTP login demands; the signup token is only spent once the code
+is right, so a typo doesn't force a fresh Google sign-in, and a concurrent
+double-submit of one token is refused. `_consume_otp` is now the single
+shared check behind both OTP login and this. The login page's Google step
+gained the matching "Send Code / enter code" stage. Medium — customer
+refresh tokens never rotated and could not be revoked: refresh issued a new
+pair but left the presented token valid for its full 30 days, and customers
+had no logout endpoint at all (only staff did, since F55), so a leaked
+token could not be killed early. Customer refresh now mirrors staff:
+single-use rotation, a blacklisted refresh token gets the same 401 as an
+invalid one, and new `POST /customers/logout` revokes the access token and
+the supplied refresh token; `useCustomerStore.logout` now calls it (clearing
+local tokens whether or not the call succeeds). Low — wrong-OTP guessing:
+each code allows 5 tries and a phone can request 3 codes per 10 minutes, but
+a fresh code re-armed the budget, with no ceiling over a longer horizon; a
+per-phone counter of *wrong* submissions (10 per hour, reset on a correct
+one) now blocks further attempts, even with a valid code, until it expires.
+Low — two unsafe configurations booted silently: identical customer and
+staff JWT secrets (which would let a customer token verify as a staff
+token — the RBAC-4 boundary rests entirely on the secrets differing) and an
+unset `CORS_ORIGINS` in staging/production (which quietly falls back to
+allowing `http://localhost:3000`); `Settings` now refuses both at startup.
+Medium — no security headers anywhere: the API now sends
+`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and
+`Permissions-Policy` on every response (HSTS in production only, since it
+would pin browsers to HTTPS for localhost in development), and the Next app
+sends the same set plus an *enforced* Content-Security-Policy limited to
+`frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'` — the
+admin panel can no longer be framed by another site. The full resource
+policy (`default-src` and the Razorpay, Google Sign-In, Cloudinary and Maps
+allowances) ships as `Content-Security-Policy-Report-Only` deliberately:
+Next needs inline scripts, and enforcing an untested policy risks breaking
+checkout. Watching it across the storefront's main pages logged only the
+seeded placeholder images from `picsum.photos` / `images.unsplash.com`
+(real product images are Cloudinary) and `unsafe-eval`, which only Next's
+dev mode uses; promote it to enforcing after watching the real checkout and
+Google sign-in flows.
+
+**Not done, by design — customer/staff tokens still live in
+`localStorage`.** Moving them to httpOnly cookies would remove the "any
+script injection reads the token" exposure, but it is an API-client and
+CORS/cookie-domain redesign (the storefront and API are different origins),
+not a patch, and getting it wrong breaks login. The exposure is mitigated
+rather than removed: no XSS was found (the only
+`dangerouslySetInnerHTML` is a fixed theme script), and the enforced
+`frame-ancestors`/`object-src` plus the coming full CSP narrow what a
+script injection could do. Left as a documented trade-off pending a
+decision. Also untested and left alone: whether two beat scheduler
+processes could overlap a scheduled job (no lock exists).
+
+17 new tests in `test_auth_session_pentest.py` plus updates to
+`test_customer_google_oauth.py`; the Google phone-proof and refresh
+rotation fixes were disabled in turn and confirmed to fail exactly the four
+tests that should. 830 backend tests, `tsc --noEmit` and `eslint` (zero
+warnings) pass. No migration. Verified live against the real API, Postgres
+and Redis as a real customer: a real OTP login; refreshing once worked and
+replaying the spent refresh token got 401; logout returned 204 and the same
+access and refresh tokens were then both refused; a Google completion with a
+guessed code got 400 and left an existing guest customer's email untouched,
+while the real code succeeded; the running API and Next dev server both
+served the new headers; and the login page still rendered and worked in a
+real browser with no page errors. (In that live run the per-code attempt
+limit tripped before the new per-phone ceiling, so the ceiling itself is
+covered by the unit tests; the live run confirmed its counter exists with a
+real one-hour TTL.) All self-created rows cleaned up, zero left behind. One
+slip caught on the way: an over-broad edit to the login form removed the
+ordinary phone-OTP UI, which ESLint flagged as unused handlers; the file was
+restored from git and the edit redone anchored inside the Google block only.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7454,3 +7535,13 @@ only. All self-created rows cleaned up, zero left behind.
       fixes reverted and confirmed, 813 backend tests pass, verified live
       against the real gateway class (the success path needs real Razorpay
       keys and is covered by tests only). No migration.
+- [x] **F75 — Auth/session, frontend and deployment pentest: six findings
+      fixed**: Google sign-up now requires the phone's OTP (it could take
+      over an existing phone-only customer's account); customer refresh
+      tokens rotate and a new customer logout revokes them; wrong-OTP
+      guessing has a per-phone ceiling; identical JWT secrets and unset
+      production CORS are refused at startup; the API and the Next app send
+      security headers, with a Report-Only full CSP to be promoted after
+      watching real flows. Tokens remain in `localStorage` (documented
+      trade-off). 17 new tests, 830 backend tests pass, verified live. No
+      migration.
