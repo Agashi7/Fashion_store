@@ -1,12 +1,23 @@
 """Abandoned-cart reminders — Master Plan WP21."""
 from datetime import timedelta
 
+import pytest
+
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
 from app.modules.cart.models import Cart, CartItem
 from app.modules.customers.models import Customer
 from app.modules.products import service as product_service
 from app.modules.products.schemas import CategoryCreateIn, ProductCreateIn, VariantIn
+
+
+@pytest.fixture(autouse=True)
+def _force_ist_daytime(monkeypatch):
+    """F70 — send_abandoned_cart_reminders now no-ops outside a daytime
+    IST window (see its own docstring); every test in this file exercises
+    the scan's other logic and must not become flaky depending on the
+    real wall-clock hour the test suite happens to run at."""
+    monkeypatch.setattr(cart_service, "is_ist_daytime", lambda: True)
 
 
 def _make_customer(db_session, phone="+919444400001", is_active=True, phone_verified=True) -> Customer:
@@ -172,6 +183,42 @@ def test_customer_with_unverified_phone_is_skipped(db_session, fake_whatsapp):
     sent = cart_service.send_abandoned_cart_reminders(db_session)
     assert sent == 0
     assert fake_whatsapp.sent == []
+
+
+def test_whatsapp_opted_out_customer_is_skipped(db_session, fake_whatsapp):
+    """F70 — a pentest pass found a customer who explicitly replied STOP
+    (whatsapp/service.py's own inbound opt-out webhook, F69) still got
+    these — this reminder was never gated on `marketing_consent`, so a
+    plain STOP-flips-that-off signal never reached it."""
+    from app.core.time import utcnow as _utcnow
+
+    customer = _make_customer(db_session, phone="+919444400099")
+    customer.whatsapp_opted_out_at = _utcnow()
+    db_session.commit()
+    variant = _seed_variant(db_session, slug="ac9")
+    cart = _make_cart(db_session, customer=customer, updated_at=utcnow() - timedelta(hours=10))
+    _add_item(db_session, cart, variant)
+
+    sent = cart_service.send_abandoned_cart_reminders(db_session)
+    assert sent == 0
+    assert fake_whatsapp.sent == []
+
+
+def test_reminder_scan_is_a_no_op_outside_ist_daytime_hours(db_session, fake_whatsapp, monkeypatch):
+    """F70 — a pentest pass found the beat schedule (every 2 hours, around
+    the clock) lands at IST hours like 1:30am/3:30am. Overrides this
+    file's own autouse daytime fixture to prove the off-hours branch."""
+    monkeypatch.setattr(cart_service, "is_ist_daytime", lambda: False)
+    customer = _make_customer(db_session, phone="+919444400098")
+    variant = _seed_variant(db_session, slug="ac10")
+    cart = _make_cart(db_session, customer=customer, updated_at=utcnow() - timedelta(hours=10))
+    _add_item(db_session, cart, variant)
+
+    sent = cart_service.send_abandoned_cart_reminders(db_session)
+    assert sent == 0
+    assert fake_whatsapp.sent == []
+    db_session.refresh(cart)
+    assert cart.last_reminder_sent_at is None  # still eligible for the next in-window scan
 
 
 def test_guest_cart_merge_into_account_counts_as_activity(db_session):

@@ -13,12 +13,24 @@ not something to invent an auth-bypass for here.
 """
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_db, get_optional_customer, require_any_staff
 from app.core.media import read_and_validate_image_upload, upload_image
+from app.core.rate_limit import client_ip
 from app.modules.audit.service import record_audit
 from app.modules.cart.models import Cart
 from app.modules.cart.router import get_current_cart
@@ -91,11 +103,12 @@ def _to_out(db: Session, order: Order) -> OrderOut:
 @router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
 def place_order(
     payload: PlaceOrderIn,
+    request: Request,
     cart: Cart = Depends(get_current_cart),
     customer: Customer | None = Depends(get_optional_customer),
     db: Session = Depends(get_db),
 ) -> OrderOut:
-    order = service.place_order(db, cart=cart, customer=customer, payload=payload)
+    order = service.place_order(db, cart=cart, customer=customer, payload=payload, client_ip=client_ip(request))
     return _to_out(db, order)
 
 

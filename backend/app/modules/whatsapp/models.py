@@ -69,3 +69,13 @@ class WhatsAppLog(UUIDPKMixin, TimestampMixin, Base):
     # never reached SENT (the id doesn't exist yet) or predates this
     # column.
     provider_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    # F70 — set only by marketing/service.py::execute_broadcast_send, so a
+    # resumed broadcast (a worker crashed mid-campaign; see
+    # BroadcastStatus.SENDING's own staleness-recovery comment) can tell
+    # who it already reached by querying real send records instead of
+    # trusting an in-memory counter that died with the earlier attempt.
+    # NULL for every non-broadcast send (order/OTP/wishlist/... — the vast
+    # majority of rows in this table).
+    broadcast_id: Mapped[str | None] = mapped_column(
+        String(UUID_LENGTH), ForeignKey("broadcasts.id"), nullable=True, index=True
+    )

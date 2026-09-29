@@ -46,10 +46,11 @@ def _adjust_stock_and_alert(db_session, variant_id, delta):
     products/stock.py's own comment); mirrors what
     products/router.py::adjust_variant_stock now does explicitly, after
     its own commit, so these tests keep exercising the real crossing-
-    detection + alert-sending path rather than just the stock math."""
-    variant = db_session.get(ProductVariant, variant_id)
-    stock_before = variant.stock_qty
-    variant = stock_service.adjust_stock(db_session, variant_id, delta=delta)
+    detection + alert-sending path rather than just the stock math.
+    F70 — `adjust_stock` now returns `(variant, stock_before)`, the
+    authoritative locked-read value, rather than the caller re-deriving
+    it via its own separate unlocked read."""
+    variant, stock_before = stock_service.adjust_stock(db_session, variant_id, delta=delta)
     if stock_before == 0 and variant.stock_qty > 0:
         wishlist_service.notify_restock_alerts(db_session, variant)
     return variant

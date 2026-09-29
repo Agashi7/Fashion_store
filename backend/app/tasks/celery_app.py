@@ -19,6 +19,7 @@ celery_app = Celery(
         "app.tasks.notification_tasks",
         "app.tasks.cart_tasks",
         "app.tasks.marketing_tasks",
+        "app.tasks.order_tasks",
     ],
 )
 
@@ -56,6 +57,18 @@ celery_app.conf.beat_schedule = {
     "abandoned-cart-reminder": {
         "task": "app.tasks.cart_tasks.send_abandoned_cart_reminders",
         "schedule": crontab(minute=0, hour="*/2"),
+    },
+    # F70 — paired with settings.ORDER_PAYMENT_TIMEOUT_MINUTES=30; a
+    # 5-minute scan interval keeps the worst-case delay before an eligible
+    # order's stock is actually released comfortably under an hour.
+    "expire-stale-orders": {
+        "task": "app.tasks.order_tasks.expire_stale_orders",
+        "schedule": crontab(minute="*/5"),
+    },
+    # F70 — paired with marketing/service.py's own STALE_SENDING_MINUTES=15.
+    "resume-stuck-broadcasts": {
+        "task": "app.tasks.marketing_tasks.resume_stuck_broadcasts",
+        "schedule": crontab(minute="*/5"),
     },
 }
 

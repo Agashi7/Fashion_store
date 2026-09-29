@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import is_ist_daytime, utcnow
 from app.modules.cart.models import Cart, CartItem
 from app.modules.cart.schemas import CartItemOut, CartOut
 from app.modules.coupons import service as coupons_service
@@ -351,6 +351,13 @@ def send_abandoned_cart_reminders(db: Session) -> int:
     Returns the number of reminders sent (used by the calling task's log
     line, and by tests).
 
+    A pentest pass found the beat schedule this runs on (every 2 hours,
+    around the clock) lands at IST hours like 1:30am/3:30am — fine for a
+    transactional order update, not for a promotional-adjacent nudge.
+    `is_ist_daytime()` makes an off-hours scan a clean no-op; every
+    still-eligible cart is picked up again on the next in-window scan,
+    nothing is lost, just delayed to a reasonable hour.
+
     A pentest pass found this committed only once, at the very end of the
     scan: a broker failure partway through the loop (or any other
     exception on a later cart) raised straight out of `.delay()`,
@@ -366,6 +373,8 @@ def send_abandoned_cart_reminders(db: Session) -> int:
     broker hiccup skips just that cart (to be retried on the next scan)
     instead of aborting the remaining carts in this one.
     """
+    if not is_ist_daytime():
+        return 0
     cutoff = utcnow() - timedelta(hours=ABANDONMENT_IDLE_HOURS)
     stmt = (
         select(Cart)
@@ -387,6 +396,15 @@ def send_abandoned_cart_reminders(db: Session) -> int:
         # wishlist/service.py::notify_restock_alerts already applies at
         # send time for the identical reason.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
+            continue
+        # A pentest pass found a customer who explicitly replied STOP
+        # (whatsapp/service.py's own inbound opt-out webhook, F69) still
+        # got these — this reminder was never gated on `marketing_consent`
+        # (see this function's own docstring on why), so a plain "STOP
+        # means no more broadcasts" flag never reached it. See
+        # Customer.whatsapp_opted_out_at's own comment for why it's a
+        # separate, broader signal.
+        if customer.whatsapp_opted_out_at is not None:
             continue
         try:
             send_whatsapp_template.delay(

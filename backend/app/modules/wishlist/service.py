@@ -313,6 +313,13 @@ def notify_restock_alerts(db: Session, variant: ProductVariant) -> None:
         # addresses are deleted there) and kept firing alerts afterward.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
             continue
+        # A pentest pass found a customer who explicitly replied STOP
+        # still got these — never gated on `marketing_consent` (this is
+        # shopper-triggered, not a broadcast), so a plain opt-out flag
+        # never reached it. See Customer.whatsapp_opted_out_at's own
+        # comment for why STOP means something broader than that.
+        if customer.whatsapp_opted_out_at is not None:
+            continue
         if not _claim_alert_cooldown(customer_id=customer.id, variant_id=variant.id, kind="restock"):
             continue  # already alerted this customer about this variant recently
         _send_wishlist_alert(
@@ -332,6 +339,8 @@ def notify_discount_alerts(db: Session, variant: ProductVariant, *, new_price: f
         # See notify_restock_alerts's own comment on why this is
         # rechecked at send time, not just at opt-in time.
         if customer is None or not customer.is_active or customer.phone_verified_at is None:
+            continue
+        if customer.whatsapp_opted_out_at is not None:
             continue
         if not _claim_alert_cooldown(customer_id=customer.id, variant_id=variant.id, kind="discount"):
             continue  # already alerted this customer about this variant recently

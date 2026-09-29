@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     OTP_LENGTH: int = 6
     OTP_EXPIRE_SECONDS: int = 300
     OTP_MAX_PER_PHONE_PER_WINDOW: int = 3
+    # F70 — how long an unpaid PREPAID_FULL/COD_TOKEN_ADVANCE order holds
+    # its stock deduction at PLACED before orders/tasks::expire_stale_
+    # orders auto-cancels it and releases the stock back for sale.
+    ORDER_PAYMENT_TIMEOUT_MINUTES: int = 30
     OTP_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
 
     # --- Email/password login throttling ---

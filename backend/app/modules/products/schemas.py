@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.products.models import OutOfStockBehavior
 
@@ -284,5 +284,32 @@ class ImportSummaryOut(BaseModel):
 
 
 class AdjustStockIn(BaseModel):
-    delta: int = Field(..., description="Negative for a physical-shop sale, positive for a restock/correction")
-    reason: str
+    # A pentest pass found no bound on `delta` at all: a value large
+    # enough to overflow the `stock_qty` Integer column raised a raw
+    # psycopg2 "integer out of range" 500 instead of a clean 400 — and
+    # `delta=0` (a no-op with a "reason" recorded for a change that never
+    # happened) passed through untouched. Bounded well inside a real
+    # shop's plausible stock range, and explicitly excludes 0.
+    delta: int = Field(
+        ..., ge=-100_000, le=100_000,
+        description="Negative for a physical-shop sale, positive for a restock/correction — never 0",
+    )
+    # A pentest pass found an empty or whitespace-only reason was
+    # silently accepted, defeating the whole point of this endpoint over
+    # a bare stock_qty edit: a recorded-but-blank "reason" audits nothing.
+    reason: str = Field(..., min_length=1)
+
+    @field_validator("delta")
+    @classmethod
+    def _delta_must_not_be_zero(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("delta must not be 0 — there is no stock change to record")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_must_not_be_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("reason must not be blank")
+        return stripped

@@ -714,7 +714,9 @@ def test_resolve_return_restocks_the_returned_item(db_session):
     """A pentest pass found an approved return never put the item back
     into sellable stock — every genuine return permanently shrank
     inventory, the same class of bug _restock_cancelled_order already
-    closed for cancellations."""
+    closed for cancellations. Uses CHANGED_MIND — a reason where the item
+    itself is presumed still sellable; see the F70 test right below for
+    why a DAMAGED/WRONG_ITEM/QUALITY_ISSUE/OTHER return must not restock."""
     customer = _make_customer(db_session, phone="+919777700032")
     variant = _seed_variant(db_session, slug="rtn32", price=500, stock=5)
     order = _place_order(
@@ -726,7 +728,7 @@ def test_resolve_return_restocks_the_returned_item(db_session):
 
     ret = returns_service.request_return(
         db_session, order=order, customer_id=customer.id, order_item_id=order.items[0].id,
-        reason=ReturnReason.OTHER, photo_url=None,
+        reason=ReturnReason.CHANGED_MIND, photo_url=None,
     )
     staff_id = _make_staff_id(db_session, phone="+919777799032")
     returns_service.resolve_return(
@@ -736,6 +738,47 @@ def test_resolve_return_restocks_the_returned_item(db_session):
 
     variant = db_session.get(ProductVariant, variant.id)
     assert variant.stock_qty == 5  # fully restored
+
+
+@pytest.mark.parametrize(
+    "reason,customer_phone,staff_phone",
+    [
+        (ReturnReason.DAMAGED, "+919777700381", "+919777799381"),
+        (ReturnReason.WRONG_ITEM, "+919777700382", "+919777799382"),
+        (ReturnReason.QUALITY_ISSUE, "+919777700383", "+919777799383"),
+        (ReturnReason.OTHER, "+919777700384", "+919777799384"),
+    ],
+)
+def test_resolve_return_does_not_restock_a_damaged_or_wrong_item_return(
+    db_session, reason, customer_phone, staff_phone
+):
+    """F70 — a pentest pass found _restock_returned_item ran for *every*
+    approved return regardless of reason: a DAMAGED/QUALITY_ISSUE return
+    put the defective item itself back into sellable stock for the next
+    shopper, and a WRONG_ITEM return restocked the item the customer
+    actually ordered (never shipped, so its stock was never wrong) while
+    the item genuinely shipped to them stayed a unit short uncorrected."""
+    customer = _make_customer(db_session, phone=customer_phone)
+    variant = _seed_variant(db_session, slug=f"rtn-{reason.value}", price=500, stock=5)
+    order = _place_order(
+        db_session, customer, delivery_method="cod", pincode="629037", variants_qty=[(variant, 2)]
+    )
+    db_session.refresh(variant)
+    assert variant.stock_qty == 3  # 5 - 2
+    order = _advance_to_delivered(db_session, order)
+    staff_id = _make_staff_id(db_session, phone=staff_phone)
+
+    ret = returns_service.request_return(
+        db_session, order=order, customer_id=customer.id, order_item_id=order.items[0].id,
+        reason=reason, photo_url=None,
+    )
+    returns_service.resolve_return(
+        db_session, ret.id, approve=True, refund_type=None, note=None, gateway=None, staff_id=staff_id
+    )
+    db_session.commit()
+
+    variant = db_session.get(ProductVariant, variant.id)
+    assert variant.stock_qty == 3  # unchanged — approved but not restocked
 
 
 def test_order_moves_to_returned_once_every_item_is_refunded(db_session):

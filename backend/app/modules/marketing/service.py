@@ -9,9 +9,10 @@ send to the whole customer list; splitting "draft it" from "send it"
 is a real safety property, not just an API-shape preference.
 """
 import time
+from datetime import timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -20,6 +21,7 @@ from app.modules.customers.models import Customer
 from app.modules.marketing.models import Broadcast, BroadcastStatus
 from app.modules.marketing.schemas import BroadcastCreateIn
 from app.modules.whatsapp.client import WhatsAppSender, WhatsAppSendError
+from app.modules.whatsapp.models import WhatsAppLog, WhatsAppStatus
 from app.modules.whatsapp.service import send_template
 from app.modules.whatsapp.templates import get_template_spec
 
@@ -34,11 +36,48 @@ logger = get_logger(__name__)
 BATCH_SIZE = 50
 BATCH_DELAY_SECONDS = 2
 
+# A pentest pass found a worker crash mid-campaign left a broadcast stuck
+# at SENDING forever: the old claim only ever matched SCHEDULED, so the
+# stalled broadcast could never be picked up again by anyone, and Celery's
+# own at-least-once redelivery doesn't help here either — the broker
+# transport's visibility_timeout is deliberately a full day (see
+# celery_app.py's own comment, there for a completely different reason:
+# not redelivering a far-future *scheduled* send too early), so a
+# genuinely dead worker's task wouldn't even be redelivered for up to a
+# day. `app.tasks.marketing_tasks.resume_stuck_broadcasts` (a separate
+# beat task, decoupled from broker redelivery entirely) re-queues any
+# broadcast whose own `updated_at` — bumped on every per-batch progress
+# commit below — has gone stale for longer than this, and this module's
+# own claim (see execute_broadcast_send) accepts a stale-SENDING broadcast
+# the same way it accepts a SCHEDULED one.
+STALE_SENDING_MINUTES = 15
+
+
+# execute_broadcast_send's own per-recipient params dict only ever fills
+# `customer_name` — whatsapp/templates.py's own registry comment already
+# documents this as the one param a marketing-category template may
+# declare (or none). A pentest pass found _validate_marketing_template
+# never actually checked that: a marketing template declaring any other
+# param passed draft creation fine, then failed on literally the first
+# recipient (a missing-param ValueError from whatsapp/service.py::
+# send_template) and marked the entire campaign FAILED.
+_ALLOWED_BROADCAST_PARAM_KEYS = frozenset({"customer_name"})
+
+# A pentest pass found scheduled_at had no upper bound at all — a
+# broadcast scheduled arbitrarily far out sits SCHEDULED indefinitely,
+# and (before the F69 visibility_timeout fix) risked exactly the
+# redelivery-before-eta bug that fix closed. Bounding the horizon keeps a
+# scheduled send comfortably inside the same window that fix already
+# covers, rather than relying on staff to just never schedule further out.
+MAX_SCHEDULE_AHEAD_DAYS = 7
+
 
 def _validate_marketing_template(template_name: str) -> None:
     """Raises a clean HTTPException(400) either way — for an unregistered
-    name or a registered-but-wrong-category one — so a typo'd template
-    fails at draft-creation time, not silently at send time."""
+    name, a registered-but-wrong-category one, or one declaring a param
+    this broadcast path can never actually supply — so a typo'd or
+    unsupported template fails at draft-creation time, not silently on
+    the first real recipient."""
     try:
         spec = get_template_spec(template_name)
     except ValueError as exc:
@@ -49,10 +88,29 @@ def _validate_marketing_template(template_name: str) -> None:
             f"'{template_name}' is registered as a '{spec.category}' template, not 'marketing' — "
             "only a marketing-category template may be used for a broadcast.",
         )
+    unsupported = set(spec.param_keys) - _ALLOWED_BROADCAST_PARAM_KEYS
+    if unsupported:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"'{template_name}' declares param(s) {sorted(unsupported)} a broadcast can't supply — "
+            f"only {sorted(_ALLOWED_BROADCAST_PARAM_KEYS)} is available per recipient.",
+        )
+
+
+def _validate_schedule(scheduled_at) -> None:
+    if scheduled_at is None:
+        return
+    max_scheduled_at = utcnow() + timedelta(days=MAX_SCHEDULE_AHEAD_DAYS)
+    if scheduled_at > max_scheduled_at:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"A broadcast cannot be scheduled more than {MAX_SCHEDULE_AHEAD_DAYS} days ahead.",
+        )
 
 
 def create_broadcast(db: Session, payload: BroadcastCreateIn) -> Broadcast:
     _validate_marketing_template(payload.message_template)
+    _validate_schedule(payload.scheduled_at)
 
     broadcast = Broadcast(
         message_template=payload.message_template, target_segment=payload.target_segment,
@@ -80,6 +138,15 @@ def dispatch_broadcast(db: Session, broadcast_id: str) -> Broadcast:
     (marketing/router.py) pairs this with its own audit_log row
     (RBAC-3 pattern).
 
+    A pentest pass found the DRAFT->SCHEDULED transition itself was a
+    check-then-set, not atomic — the exact same TOCTOU shape (and same
+    fix) as execute_broadcast_send's own SCHEDULED->SENDING claim,
+    already closed once for double-sending: two concurrent dispatch
+    calls (a genuine admin double-click, or two browser tabs) could both
+    read DRAFT and both pass the check. The UPDATE...WHERE claim below
+    means only the caller whose own claim actually matches a row
+    proceeds; a second, racing dispatch matches zero rows and 409s.
+
     Deliberately does NOT also queue the Celery send, unlike most of
     this codebase's "flip a status, then hand off to Celery" functions:
     a pentest pass found queuing here, before this status change is
@@ -92,14 +159,73 @@ def dispatch_broadcast(db: Session, broadcast_id: str) -> Broadcast:
     SCHEDULED for real moments later, but with nothing left to run it —
     stuck there permanently, since a redispatch attempt 409s (it's no
     longer DRAFT). See `queue_broadcast_send` below: the caller must
-    call it only after this change's own commit is durable.
+    call it only after this change's own commit is durable, and see
+    marketing/router.py::dispatch_broadcast for what happens if that
+    queuing call itself then fails.
     """
     broadcast = get_broadcast_or_404(db, broadcast_id)
     if broadcast.status != BroadcastStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This broadcast has already been {broadcast.status.value}")
 
-    broadcast.status = BroadcastStatus.SCHEDULED
+    claim = db.execute(
+        update(Broadcast)
+        .where(Broadcast.id == broadcast.id, Broadcast.status == BroadcastStatus.DRAFT)
+        .values(status=BroadcastStatus.SCHEDULED)
+    )
+    if claim.rowcount == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This broadcast has already been {broadcast.status.value}")
     db.flush()
+    db.refresh(broadcast)
+    return broadcast
+
+
+def revert_broadcast_to_draft(db: Session, broadcast_id: str) -> None:
+    """Called by the router when queue_broadcast_send's own Celery
+    `.delay()`/`.apply_async()` call fails *after* dispatch_broadcast's
+    SCHEDULED status and its audit row have already committed for real —
+    a pentest pass found that combination left the broadcast permanently
+    stuck: SCHEDULED with nothing ever queued to run it, and a redispatch
+    attempt 409ing forever since it's no longer DRAFT. Rolling back to
+    DRAFT in a fresh commit here (the original commit already happened
+    and can't itself be undone) lets the owner simply try dispatch again
+    once the broker issue clears, rather than the broadcast being
+    unrecoverable without a direct DB fix. The router records its own
+    separate audit row for this revert — see marketing/router.py."""
+    db.execute(
+        update(Broadcast)
+        .where(Broadcast.id == broadcast_id, Broadcast.status == BroadcastStatus.SCHEDULED)
+        .values(status=BroadcastStatus.DRAFT)
+    )
+    db.commit()
+
+
+def cancel_broadcast(db: Session, broadcast_id: str) -> Broadcast:
+    """A pentest pass found no way to call off a SCHEDULED broadcast
+    before it sends — a mistaken template or a schedule set far enough
+    out that the owner changes their mind had no recourse but to wait it
+    out. Atomic UPDATE...WHERE claim, same shape as dispatch_broadcast's
+    own DRAFT->SCHEDULED one, so a cancel racing the exact moment a
+    worker's own claim moves it to SENDING can't land on a broadcast
+    that's already (or about to be) sending. Does not commit — the
+    caller (marketing/router.py) pairs this with its own audit_log row.
+    """
+    broadcast = get_broadcast_or_404(db, broadcast_id)
+    if broadcast.status != BroadcastStatus.SCHEDULED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Only a scheduled broadcast can be cancelled (this one is {broadcast.status.value})",
+        )
+    claim = db.execute(
+        update(Broadcast)
+        .where(Broadcast.id == broadcast.id, Broadcast.status == BroadcastStatus.SCHEDULED)
+        .values(status=BroadcastStatus.CANCELLED)
+    )
+    if claim.rowcount == 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This broadcast started sending before the cancellation could take effect"
+        )
+    db.flush()
+    db.refresh(broadcast)
     return broadcast
 
 
@@ -125,6 +251,21 @@ def queue_broadcast_send(broadcast: Broadcast) -> None:
         send_broadcast.delay(broadcast_id=broadcast.id)
 
 
+def find_stale_sending_broadcast_ids(db: Session) -> list[str]:
+    """Called from the `resume-stuck-broadcasts` beat task
+    (app/tasks/marketing_tasks.py). Read-only — just identifies
+    candidates; execute_broadcast_send's own atomic claim (see its
+    comment) is what actually re-checks staleness and reserves one before
+    doing anything, so a candidate this misses by a few seconds one way
+    or the other is not a correctness problem, only a scheduling one."""
+    stale_cutoff = utcnow() - timedelta(minutes=STALE_SENDING_MINUTES)
+    return list(
+        db.execute(
+            select(Broadcast.id).where(Broadcast.status == BroadcastStatus.SENDING, Broadcast.updated_at < stale_cutoff)
+        ).scalars().all()
+    )
+
+
 def _target_customers(db: Session, broadcast: Broadcast) -> list[Customer]:
     # ALL_OPTED_IN is the only segment v1 implements (see models.py) —
     # this is where a future segment would add further filtering.
@@ -144,6 +285,19 @@ def _target_customers(db: Session, broadcast: Broadcast) -> list[Customer]:
     return list(db.execute(stmt).scalars().all())
 
 
+def _count_sent_for_broadcast(db: Session, broadcast_id: str) -> int:
+    """The authoritative sent-count, re-derived from real WhatsAppLog rows
+    rather than an in-memory counter — a resumed run (see
+    execute_broadcast_send below) starts this function fresh, so a local
+    `sent = 0` would silently discard whatever an earlier, crashed
+    attempt already sent instead of accumulating on top of it."""
+    return db.execute(
+        select(func.count())
+        .select_from(WhatsAppLog)
+        .where(WhatsAppLog.broadcast_id == broadcast_id, WhatsAppLog.status == WhatsAppStatus.SENT)
+    ).scalar_one()
+
+
 def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSender) -> None:
     """Runs inside the Celery task (app/tasks/marketing_tasks.py). A
     single recipient's send failure is logged (whatsapp_logs already
@@ -161,25 +315,38 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
     # read happened separately from the `status = SENDING` write, so two
     # workers could both read SCHEDULED and both send the entire
     # campaign to every recipient. The UPDATE...WHERE below claims the
-    # broadcast in one atomic statement instead: only the worker whose
-    # UPDATE actually matched a row (rowcount == 1) proceeds: a second,
-    # redelivered execution finds status already SENDING/SENT/FAILED,
-    # matches zero rows, and returns as a no-op.
+    # broadcast in one atomic statement instead: only the caller whose
+    # UPDATE actually matched a row (rowcount == 1) proceeds.
+    #
+    # A later pentest pass (F70) found a worker that crashes mid-campaign
+    # left the broadcast stuck at SENDING forever — the claim only ever
+    # matched SCHEDULED, so nothing could ever pick it back up (see
+    # STALE_SENDING_MINUTES's own comment on why Celery's own redelivery
+    # doesn't help here). The claim now also accepts a SENDING broadcast
+    # whose own `updated_at` has gone stale past that threshold —
+    # `app.tasks.marketing_tasks.resume_stuck_broadcasts` is what actually
+    # notices and re-queues one.
+    stale_cutoff = utcnow() - timedelta(minutes=STALE_SENDING_MINUTES)
     claim = db.execute(
         update(Broadcast)
-        .where(Broadcast.id == broadcast.id, Broadcast.status == BroadcastStatus.SCHEDULED)
+        .where(
+            Broadcast.id == broadcast.id,
+            or_(
+                Broadcast.status == BroadcastStatus.SCHEDULED,
+                and_(Broadcast.status == BroadcastStatus.SENDING, Broadcast.updated_at < stale_cutoff),
+            ),
+        )
         .values(status=BroadcastStatus.SENDING)
     )
     db.commit()
     if claim.rowcount == 0:
-        return  # already claimed by another worker, or not in a sendable state
+        return  # already claimed by another worker, or not in a sendable/stale-resumable state
     db.refresh(broadcast)
 
     try:
         recipients = _target_customers(db, broadcast)
         broadcast.target_count = len(recipients)
         db.commit()
-        sent = 0
         for batch_start in range(0, len(recipients), BATCH_SIZE):
             batch = recipients[batch_start : batch_start + BATCH_SIZE]
             for customer in batch:
@@ -202,19 +369,33 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
                         extra={"broadcast_id": broadcast.id, "customer_id": customer.id},
                     )
                     continue
+                # F70 — this run may be resuming a broadcast a previous,
+                # now-dead worker got partway through (see the stale-claim
+                # comment above); without this check, every recipient that
+                # earlier attempt already reached would get a second,
+                # duplicate message.
+                already_sent = db.execute(
+                    select(WhatsAppLog.id).where(
+                        WhatsAppLog.broadcast_id == broadcast.id,
+                        WhatsAppLog.customer_id == customer.id,
+                        WhatsAppLog.status == WhatsAppStatus.SENT,
+                    )
+                ).first()
+                if already_sent is not None:
+                    continue
                 try:
                     send_template(
                         db, client, to_phone=customer.phone, template_name=broadcast.message_template,
                         params={"customer_name": customer.name or "there"}, customer_id=customer.id,
+                        broadcast_id=broadcast.id,
                     )
-                    sent += 1
                 except WhatsAppSendError:
                     logger.warning(
                         "broadcast_recipient_send_failed",
                         extra={"broadcast_id": broadcast.id, "customer_id": customer.id},
                     )
                     continue
-            broadcast.sent_count = sent
+            broadcast.sent_count = _count_sent_for_broadcast(db, broadcast.id)
             db.commit()
             if batch_start + BATCH_SIZE < len(recipients):
                 time.sleep(BATCH_DELAY_SECONDS)

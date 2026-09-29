@@ -63,6 +63,15 @@ def ist_date_to_utc_bounds(d: date) -> tuple[datetime, datetime]:
     return start_utc, end_utc
 
 
+def is_ist_daytime(*, start_hour: int = 9, end_hour: int = 21) -> bool:
+    """F70 — a pentest pass found the abandoned-cart reminder's own beat
+    schedule (`crontab(minute=0, hour="*/2")`, celery_app.py) fires at UTC
+    hours that land at 1:30am and 3:30am IST — a promotional-adjacent
+    WhatsApp message in the middle of the night. `start_hour`/`end_hour`
+    are IST-local, end exclusive (default 9am-9pm)."""
+    return start_hour <= datetime.now(UTC).astimezone(_IST).hour < end_hour
+
+
 def to_naive_utc(dt: datetime) -> datetime:
     """Normalizes a datetime to naive UTC, the convention every value in
     this module follows. A pentest pass found cms/service.py comparing a

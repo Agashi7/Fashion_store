@@ -37,6 +37,7 @@ def send_template(
     customer_id: str | None = None,
     order_id: str | None = None,
     celery_task_id: str | None = None,
+    broadcast_id: str | None = None,
 ) -> WhatsAppLog | None:
     spec = get_template_spec(template_name)  # raises ValueError for an unregistered name — a caller bug, not a send failure
     missing = [key for key in spec.param_keys if key not in params]
@@ -83,7 +84,7 @@ def send_template(
 
     log = WhatsAppLog(
         customer_id=customer_id, order_id=order_id, phone=to_phone, template_name=template_name,
-        status=WhatsAppStatus.QUEUED, celery_task_id=celery_task_id,
+        status=WhatsAppStatus.QUEUED, celery_task_id=celery_task_id, broadcast_id=broadcast_id,
     )
     db.add(log)
     db.commit()
@@ -182,7 +183,18 @@ def _apply_inbound_message(db: Session, message: dict) -> None:
     structurally rather than writing an audit_log row (that table
     requires a real staff_id; no staff actor exists for a webhook
     event, the same reasoning staff/service.py's unknown-identifier
-    login failure already logs rather than audits)."""
+    login failure already logs rather than audits).
+
+    Also sets `whatsapp_opted_out_at`, deliberately separate from
+    `marketing_consent` — a pentest pass found a customer who explicitly
+    replied STOP still got abandoned-cart reminders and wishlist restock/
+    discount alerts, none of which are gated on `marketing_consent` at
+    all (see Customer.whatsapp_opted_out_at's own comment on why those
+    are built that way). A real STOP means "stop messaging me
+    altogether," strictly broader than "stop sending me broadcasts," so
+    this is set even for a customer who never had `marketing_consent`
+    set in the first place.
+    """
     from_phone = message.get("from")
     if not from_phone:
         return
@@ -193,10 +205,11 @@ def _apply_inbound_message(db: Session, message: dict) -> None:
         return
     phone = f"+{from_phone.lstrip('+')}"
     customer = db.execute(select(Customer).where(Customer.phone == phone)).scalar_one_or_none()
-    if customer is None or not customer.marketing_consent:
+    if customer is None or (not customer.marketing_consent and customer.whatsapp_opted_out_at is not None):
         return
     customer.marketing_consent = False
     customer.consent_updated_at = utcnow()
+    customer.whatsapp_opted_out_at = utcnow()
     logger.info("whatsapp_marketing_opt_out", extra={"customer_id": customer.id})
 
 

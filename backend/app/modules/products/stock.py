@@ -53,10 +53,27 @@ def maybe_alert_low_stock(db: Session, variant: ProductVariant, product: Product
             logger.exception("low_stock_alert_enqueue_failed", extra={"variant_id": variant.id})
 
 
-def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
+def adjust_stock(db: Session, variant_id: str, *, delta: int) -> tuple[ProductVariant, int]:
     """Module 9.4 — manual reconciliation: staff sold a unit in the
     physical shop and records it here (delta=-1) so online stock doesn't
     oversell, or corrects a miscount (positive delta).
+
+    A pentest pass found this read `stock_qty` with a plain, unlocked
+    `db.get` — unlike `orders/service.py::_deduct_stock_or_raise`, which
+    row-locks before reading for exactly this reason. Proven live
+    against real Postgres: a -1 staff adjustment overlapping an order's
+    own locked 3-unit deduction landed at 9 instead of 6 — the staff
+    write silently clobbered the order's, a genuine lost update that can
+    oversell. `with_for_update()` now serializes the two the same way
+    placement already does.
+
+    Returns `(variant, stock_before)` rather than just the variant: the
+    router used to re-derive `stock_before` itself via its own separate,
+    unlocked `db.get` for its audit-log snapshot and low-stock-alert
+    comparison — the exact same race, just one step removed. Handing
+    back the value actually read under this function's own lock makes
+    that a single authoritative read instead of two independent,
+    raceable ones.
 
     A pentest pass found this fired the restock/low-stock WhatsApp alerts
     itself, before the caller's own `db.commit()` (RBAC-3: this function
@@ -68,7 +85,9 @@ def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     now fire the alerts themselves, after their own commit — see
     products/router.py::adjust_variant_stock.
     """
-    variant = db.get(ProductVariant, variant_id)
+    variant = db.execute(
+        select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update()
+    ).scalar_one_or_none()
     if variant is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
     stock_before = variant.stock_qty
@@ -78,7 +97,7 @@ def adjust_stock(db: Session, variant_id: str, *, delta: int) -> ProductVariant:
     variant.stock_qty = new_stock
     db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     db.refresh(variant)
-    return variant
+    return variant, stock_before
 
 
 def get_variant_by_barcode(db: Session, barcode: str) -> ProductVariant:

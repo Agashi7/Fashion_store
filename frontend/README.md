@@ -5231,6 +5231,140 @@ from SENT to DELIVERED, a real STOP message flipping a real customer's
 `marketing_consent`, and a real stock adjustment crossing the low-stock
 threshold — all self-created rows cleaned up, zero left behind.
 
+## Architecture notes (Phase F70 — Inventory + Marketing module pentest: fifteen findings fixed)
+
+Two modules tested together at the user's request, since the same
+Celery worker and the same shopper-facing stock numbers sit under both.
+Inventory (`products/stock.py`, `csv_io.py`, `orders/service.py`,
+`returns/service.py`): High — `adjust_stock` read `stock_qty` without a
+row lock, then wrote back a computed value, a textbook lost update
+under concurrent writers (proven with a real threading probe against
+Postgres: two concurrent `-3`/`-1` deltas against a stock of 10 landed
+at 9 instead of 6 without the fix); fixed by row-locking the variant
+with `with_for_update()` before reading, mirroring the pattern
+`orders/service.py::_deduct_stock_or_raise` already used. CSV import
+accepted any string as `price`/`stock_qty` — a blank, negative, or
+non-numeric value silently became `0` or crashed elsewhere; now
+validated per-row (rejected rows are reported as row errors, not
+applied) via new `_parse_positive_price`/`_parse_nonneg_stock`
+helpers. Every CSV re-import also silently overwrote `stock_qty` on
+existing variants with whatever the sheet said — reimporting a
+month-old export would reset live, actively-selling stock back to a
+stale number (confirmed live: a variant sitting at 7 after real sales
+got reset to the CSV's stale 999 without the fix); `stock_qty` is now
+only ever set when the row *creates* a new variant, extending F68's
+earlier removal of `stock_qty` from the admin update schema for the
+identical reason. A placed prepaid/COD-token-advance order held its
+full stock indefinitely if the customer simply abandoned the payment
+step, with nothing rate-limiting how many such orders one phone number
+could stack; fixed with a new Celery beat task
+(`expire_stale_placed_orders`, every 5 minutes) that row-locks the
+pending Payment (to avoid racing a genuine late webhook confirmation),
+cancels the order past a configurable `ORDER_PAYMENT_TIMEOUT_MINUTES`
+(default 30), and restocks through the existing cancellation path; and
+a new Redis-backed rate limit (reusing the same `bump_and_check` helper
+CMS/OTP already use) on order placement, keyed on both the normalized
+phone and the client IP. Medium — `adjust_stock`'s own admin endpoint
+took any integer `delta` and any string `reason`, including `0` (a
+no-op audit entry) and a blank reason (an unexplained stock change with
+no accountability); now bounded (`-100_000..100_000`), rejects
+`delta == 0`, and requires a non-blank `reason`. CSV price changes on
+existing variants went untracked in the audit trail — only the fact
+that an import ran was recorded, not what actually changed; now every
+genuine price change is appended to the `catalog.import` audit row's
+`after` payload (capped at 100 tracked changes per import, to avoid an
+unbounded audit blob on a huge sheet). Returns restocked *every*
+resolved return regardless of reason, including `DAMAGED`,
+`WRONG_ITEM`, and `QUALITY_ISSUE` — items that are not actually
+resellable were added straight back into sellable stock; now gated to
+only the two reasons where the item is presumably still sellable
+(`SIZE_FIT`, `CHANGED_MIND`).
+
+Marketing (`marketing/service.py`, `marketing/router.py`,
+`cart/service.py`, `wishlist/service.py`, `whatsapp/service.py`): High
+— `dispatch_broadcast`'s DRAFT -> SCHEDULED transition was the same
+check-then-set race class F69 already fixed once for SCHEDULED ->
+SENDING, so a double-click or a retried request could queue the same
+broadcast's Celery task twice; fixed with the identical atomic
+`UPDATE ... WHERE status = 'draft'` claim pattern. Queuing the Celery
+send could itself fail (a broker outage) after the DB row was already
+flipped to SCHEDULED, permanently stranding the broadcast in a state
+nothing could ever pick up or retry — the dispatch endpoint now reverts
+the broadcast back to DRAFT and records a
+`broadcast.dispatch_failed_reverted` audit row on that failure, so the
+operator can just retry the send. There was no way to cancel a
+scheduled broadcast at all once queued, not even to catch a mistake
+before it went out — new `POST /broadcasts/{id}/cancel` endpoint, using
+the same atomic SCHEDULED -> CANCELLED claim so it can't race a worker
+that just started sending it (confirmed live: cancelling a broadcast
+already past SCHEDULED into SENDING correctly 409s instead of silently
+no-op-ing). A worker crash mid-send left a broadcast stuck in SENDING
+forever, with no automatic recovery and no way to resume without
+resending to customers who'd already received it; `execute_broadcast_send`'s
+claim now also accepts a SENDING broadcast whose `updated_at` is older
+than 15 minutes (a new beat task, `resume_stuck_broadcasts`, actively
+re-queues these every 5 minutes), and a new `WhatsAppLog.broadcast_id`
+column lets the resumed run recompute who's actually been sent to from
+real send records instead of trusting an in-memory counter that died
+with the crashed worker. Abandoned-cart reminders and wishlist
+restock/discount alerts never checked WhatsApp opt-out at all — a
+customer who'd explicitly replied STOP kept getting them, since those
+alerts were never gated on `marketing_consent` by original design
+(they're shopper-triggered, not broadcast-triggered) and nothing else
+was checked in STOP's place; new `Customer.whatsapp_opted_out_at`
+column (set only by the inbound STOP webhook handler, deliberately
+distinct from `marketing_consent`) now gates all three. Medium — the
+abandoned-cart beat schedule (`crontab(minute=0, hour="*/2")`) fired at
+1:30am and 3:30am IST along with every other slot, waking customers at
+bad hours; new `app.core.time.is_ist_daytime()` helper makes the scan a
+no-op outside 9am-9pm IST. A broadcast could be scheduled arbitrarily
+far in the future with no bound, and a broadcast template's declared
+params were never checked against an allowlist, so a marketing template
+requiring a customer-specific param it doesn't have (e.g. one built for
+per-customer targeting) could be misused for a mass broadcast; both
+validated in `create_broadcast`/`_validate_marketing_template` now — a
+7-day scheduling horizon and a `customer_name`-only param allowlist.
+One column-width fix applied proactively rather than reactively this
+time: `broadcasts.status`, like F69's `whatsapp_logs.status`, is a
+`native_enum=False` column storing the enum member's *name*, sized by
+autogenerate to fit only the members that existed at migration time —
+widened from an autogenerated `VARCHAR(9)` to a pinned `VARCHAR(32)`
+alongside adding `CANCELLED`, so a future longer status name can't
+reopen the same gap. 30 new regression tests in a new
+`test_inventory_marketing_pentest.py`, plus targeted updates to
+`test_catalog_ops.py`, `test_wishlist.py`, `test_returns.py`,
+`test_cart_abandonment.py`, and `test_whatsapp_pentest.py` (all of
+which called `adjust_stock` directly and needed updating for its new
+`(variant, stock_before)` return, or needed the new opt-out/IST-daytime
+gates accounted for). The CSV reimport-resets-stock bug, the
+order-placement rate limit, and the returns restock-reason gate were
+each individually reverted and confirmed to reproduce their exact
+symptom before being restored; the `adjust_stock` lost-update race
+itself was proven with a genuine concurrent threading probe against
+real Postgres rather than an automated SQLite test, since true
+concurrent transactions aren't reproducible against SQLite's coarser
+locking — the same honest scoping call F69 made for its own broadcast
+double-send fix. One migration: `whatsapp_logs.broadcast_id` (nullable
+FK to `broadcasts`), `customers.whatsapp_opted_out_at`, and the
+`broadcasts.status` width fix — applied and rolled back cleanly against
+real Postgres, with column widths verified directly. 765 backend tests
+all pass. No frontend changes this round. Verified live end-to-end
+against the real running API, a real Celery worker, and real
+Postgres/Redis: a real concurrent-safe stock adjustment, real 422s on
+`delta=0` and a blank reason, a real CSV re-import that updated price
+but left live stock untouched instead of resetting it to the sheet's
+stale value, a real CSV row with a negative price rejected as a row
+error, a real 6th same-phone order within an hour hit the rate limit,
+a real unpaid prepaid order holding stock until the expiry job
+cancelled it and released the units back to stock, a real broadcast
+draft rejected for a disallowed template param, a real broadcast
+rejected for being scheduled 30 days out, a real broadcast dispatched
+and processed to SENT by the real worker, and a real cancel-after-
+dispatch attempt correctly 409-ing — all self-created rows (including
+ones with cascading dependents in `cod_remittances`, `whatsapp_logs`,
+`cart_items`, and `addresses` that needed deleting in the right order)
+cleaned up, zero left behind.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7069,6 +7203,33 @@ threshold — all self-created rows cleaned up, zero left behind.
       SQLite test suite) widening `whatsapp_logs.status` from an
       autogenerated `VARCHAR(6)` that a new `DELIVERED` value overflowed.
       729 backend tests all pass. No frontend changes this round.
+      Verified live end-to-end against the real running API, a real
+      Celery worker, and real Postgres/Redis — all self-created rows
+      cleaned up, zero left behind.
+- [x] **F70 — Inventory + Marketing module pentest: fifteen findings
+      fixed**: two modules tested together as requested. Inventory —
+      `adjust_stock`'s lost-update race under concurrent writers (fixed
+      with a row lock, proven against real Postgres with a threading
+      probe); no validation on `adjust_stock`'s delta/reason; CSV import
+      accepting negative/non-numeric prices and stock; CSV reimport
+      silently resetting live stock to a stale sheet value; no audit
+      trail for CSV price changes; unpaid prepaid orders hoarding stock
+      forever with no rate limit on order placement (new auto-expiry
+      beat task + Redis rate limit); returns restocking regardless of
+      reason, including damaged/wrong items. Marketing — the same
+      check-then-set DRAFT -> SCHEDULED race F69 fixed once already for
+      SENDING (same atomic-claim fix); a failed dispatch permanently
+      stranding a broadcast with no revert; no way to cancel a scheduled
+      broadcast; a worker crash leaving a broadcast stuck SENDING
+      forever with no resume (new stale-claim recovery + beat task);
+      abandoned-cart/wishlist alerts ignoring WhatsApp STOP opt-out; the
+      abandoned-cart schedule firing at bad IST hours; no bound on how
+      far ahead a broadcast could be scheduled or on a template's
+      allowed params. 30 new regression tests, several fixes individually
+      reverted and confirmed to reproduce their exact symptom. One
+      migration (`whatsapp_logs.broadcast_id`,
+      `customers.whatsapp_opted_out_at`, `broadcasts.status` widened).
+      765 backend tests all pass. No frontend changes this round.
       Verified live end-to-end against the real running API, a real
       Celery worker, and real Postgres/Redis — all self-created rows
       cleaned up, zero left behind.

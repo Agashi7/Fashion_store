@@ -4,12 +4,17 @@ Ref: Master Plan WP06-T30/T31/T35 — IDM-1 (atomic placement), COD-1/COD-2
 (eligibility gate), ORD-1 (illegal transition -> 409), ORD-4 (every change
 logged).
 """
+from datetime import timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.core.rate_limit import bump_and_check
+from app.core.time import utcnow
 from app.modules.cart.checkout_schemas import InlineAddressIn
 from app.modules.cart.models import Cart
 from app.modules.cart.service import get_cart_detail
@@ -28,6 +33,8 @@ from app.modules.settings.tax import compute_tax
 from app.modules.wallet.models import WalletTransactionType
 from app.modules.wallet.service import post_wallet_entry
 from app.modules.wishlist.service import notify_restock_alerts
+
+logger = get_logger(__name__)
 
 # ORD-1 — the allowed-transition graph. Anything not listed here for a
 # given "from" status is illegal and returns 409, including staying put or
@@ -249,7 +256,43 @@ def _deduct_stock_or_raise(db: Session, variant_id: str, quantity: int) -> Produ
     return variant
 
 
-def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: PlaceOrderIn) -> Order:
+# A pentest pass found placing an order had no rate limit at all — unlike
+# OTP request or the contact form, both of which have one for the same
+# reason: this endpoint needs only a phone number, no auth, and stock is
+# deducted at placement (see _deduct_stock_or_raise above). Combined with
+# an unpaid prepaid order never releasing its hold on stock until
+# expire_stale_placed_orders below runs, an attacker could otherwise place
+# unlimited hoarding orders in a tight loop faster than the expiry job
+# could ever catch up. Same phone+IP pairing cms/service.py's own contact-
+# form rate limit already uses, for the identical "the phone is entirely
+# caller-supplied" reasoning — bump_and_check is the same already-fixed
+# atomic primitive.
+_ORDER_PLACEMENT_RATE_PREFIX = "order_place_rate:"
+_ORDER_PLACEMENT_IP_RATE_PREFIX = "order_place_rate_ip:"
+_ORDER_PLACEMENT_MAX_PER_PHONE_PER_WINDOW = 5
+_ORDER_PLACEMENT_MAX_PER_IP_PER_WINDOW = 15
+_ORDER_PLACEMENT_RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
+
+
+def _check_and_bump_order_placement_rate_limit(phone: str, ip: str | None) -> None:
+    count = bump_and_check(
+        _ORDER_PLACEMENT_RATE_PREFIX, phone, window_seconds=_ORDER_PLACEMENT_RATE_LIMIT_WINDOW_SECONDS
+    )
+    if count > _ORDER_PLACEMENT_MAX_PER_PHONE_PER_WINDOW:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many orders placed. Please try again later.")
+    if ip:
+        ip_count = bump_and_check(
+            _ORDER_PLACEMENT_IP_RATE_PREFIX, ip, window_seconds=_ORDER_PLACEMENT_RATE_LIMIT_WINDOW_SECONDS
+        )
+        if ip_count > _ORDER_PLACEMENT_MAX_PER_IP_PER_WINDOW:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "Too many orders placed from this network. Please try again later."
+            )
+
+
+def place_order(
+    db: Session, *, cart: Cart, customer: Customer | None, payload: PlaceOrderIn, client_ip: str | None = None
+) -> Order:
     """IDM-1 — stock, coupon, and the order itself commit atomically:
     every write below happens on `db` without an intermediate commit, so a
     single `db.commit()` at the end (or the exception path's implicit
@@ -259,6 +302,12 @@ def place_order(db: Session, *, cart: Cart, customer: Customer | None, payload: 
         if not payload.guest_phone:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "guest_phone is required for guest checkout")
         customer = get_or_create_guest_customer(db, phone=payload.guest_phone)
+    # Rate-limited on `customer.phone`, not the caller's raw
+    # `payload.guest_phone` — get_or_create_guest_customer above already
+    # normalized it (same E.164 canonicalization OTP request uses), so a
+    # stray-space/no-country-code variant can't mint itself a fresh
+    # rate-limit budget the way the pre-F69 OTP bug once let it.
+    _check_and_bump_order_placement_rate_limit(customer.phone, client_ip)
 
     address = _resolve_or_create_address(
         db, customer_id=customer.id, address_id=payload.address_id, address=payload.address
@@ -659,3 +708,72 @@ def self_service_cancel(db: Session, order: Order, *, customer_id: str) -> Order
         if variant is not None:
             notify_restock_alerts(db, variant)
     return order
+
+
+def expire_stale_placed_orders(db: Session) -> int:
+    """Called from a Celery beat task (app/tasks/order_tasks.py). A
+    pentest pass found stock deducted at placement (_deduct_stock_or_raise
+    above) was never released for an order that stays PLACED forever — a
+    plain COD order transitions straight to CONFIRMED with nothing left
+    to collect upfront (see place_order's own fully_covered_by_wallet/
+    payment_type branch), but a PREPAID_FULL or COD_TOKEN_ADVANCE order
+    sits at PLACED until a real payment actually lands, and nothing ever
+    expired one that never did. Proven live: a single guest's unpaid
+    prepaid order for a variant's entire stock left it permanently
+    unavailable to every other shopper, with no way for staff to even
+    notice besides manually scanning the order list.
+
+    Cancelling reuses transition_order_status's own CANCELLED path, which
+    already restocks. Row-locks each Payment before re-checking its
+    status: the scan above runs on a stale, unlocked snapshot, and a real
+    payment webhook could confirm the exact same order in the gap between
+    that scan and this function actually processing it.
+
+    Committed one order at a time — mirroring csv_io.py's own "one bad
+    row must not sink the batch" reasoning: a problem restocking or
+    notifying for one stale order must not leave every other stale order
+    sitting unexpired for another whole scan interval.
+    """
+    settings = get_settings()
+    cutoff = utcnow() - timedelta(minutes=settings.ORDER_PAYMENT_TIMEOUT_MINUTES)
+    stale_order_ids = list(
+        db.execute(
+            select(Order.id)
+            .join(Payment, Payment.order_id == Order.id)
+            .where(
+                Order.status == OrderStatus.PLACED,
+                Order.created_at < cutoff,
+                Payment.status == PaymentStatus.PENDING,
+                Payment.payment_type.in_((PaymentType.PREPAID_FULL, PaymentType.COD_TOKEN_ADVANCE)),
+            )
+        ).scalars().all()
+    )
+    expired_count = 0
+    for order_id in stale_order_ids:
+        try:
+            order = db.get(Order, order_id)
+            if order is None or order.status != OrderStatus.PLACED:
+                continue  # already resolved since the scan above
+            payment = db.execute(
+                select(Payment).where(Payment.order_id == order.id).with_for_update()
+            ).scalar_one_or_none()
+            if payment is None or payment.status != PaymentStatus.PENDING:
+                continue  # paid (or otherwise resolved) between the scan and this lock
+            transition_order_status(
+                db, order, OrderStatus.CANCELLED, staff_id=None,
+                note=f"Auto-cancelled: no payment received within {settings.ORDER_PAYMENT_TIMEOUT_MINUTES} minutes",
+            )
+            restocked_variant_ids = getattr(order, "_pending_restock_variant_ids", None) or []
+            payment.status = PaymentStatus.FAILED
+            db.commit()
+            db.refresh(order)
+            notify_order_status(db, order)
+            for variant_id in restocked_variant_ids:
+                variant = db.get(ProductVariant, variant_id)
+                if variant is not None:
+                    notify_restock_alerts(db, variant)
+            expired_count += 1
+        except Exception:
+            db.rollback()
+            logger.exception("order_auto_expire_failed", extra={"order_id": order_id})
+    return expired_count

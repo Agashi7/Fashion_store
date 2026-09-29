@@ -9,6 +9,7 @@ exactly, so "export, edit in a spreadsheet, re-import" just works).
 """
 import csv
 import io
+import math
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -24,6 +25,9 @@ COLUMNS = [
 ]
 
 
+_MAX_TRACKED_PRICE_CHANGES = 100
+
+
 @dataclass
 class ImportSummary:
     products_created: int = 0
@@ -31,6 +35,13 @@ class ImportSummary:
     variants_created: int = 0
     variants_updated: int = 0
     errors: list[str] = field(default_factory=list)
+    # A pentest pass found the audit row this feeds (products/router.py's
+    # `catalog.import`) only ever recorded aggregate counts — no
+    # before/after for what actually changed, unlike every other
+    # RBAC-3-compliant mutation in this app. Capped rather than
+    # unbounded: a legitimate full-catalog re-price could otherwise blow
+    # up the audit_log row's own JSON payload.
+    price_changes: list[dict] = field(default_factory=list)
 
 
 def export_catalog_csv(db: Session) -> str:
@@ -64,10 +75,40 @@ def _parse_bool(value: str, default: bool) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "y")
 
 
+def _parse_positive_price(raw: str, *, field_name: str) -> float:
+    """Same bound `VariantIn.price`/`ProductCreateIn.base_price` already
+    enforce for the admin UI (`gt=0`) — a pentest pass found this CSV
+    path had no such check at all: `price=0`, `price=-100`, and
+    `price=nan` all imported cleanly with zero reported errors, and a
+    negative-priced line dragged a real order's total down when checked
+    out alongside a normal item."""
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{field_name} '{raw}' is not a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{field_name} must be a positive number, got '{raw}'")
+    return value
+
+
+def _parse_nonneg_stock(raw: str) -> int:
+    """Same bound `VariantIn.stock_qty` already enforces (`ge=0`)."""
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"stock_qty '{raw}' is not a whole number") from None
+    if value < 0:
+        raise ValueError(f"stock_qty must not be negative, got {value}")
+    return value
+
+
 @dataclass
 class _RowResult:
     product_created: bool
     variant_created: bool
+    sku: str
+    price_before: float | None
+    price_after: float
 
 
 def _import_row(db: Session, row: dict) -> _RowResult:
@@ -85,7 +126,7 @@ def _import_row(db: Session, row: dict) -> _RowResult:
         "name": row["product_name"].strip(),
         "name_ta": row.get("product_name_ta", "").strip() or None,
         "category_id": category.id,
-        "base_price": float(row["base_price"]),
+        "base_price": _parse_positive_price(row["base_price"], field_name="base_price"),
         "fabric": row.get("fabric", "").strip() or None,
         "tags": row.get("tags", "").strip() or None,
         "low_stock_threshold": int(row["low_stock_threshold"]) if row.get("low_stock_threshold") else 5,
@@ -101,24 +142,41 @@ def _import_row(db: Session, row: dict) -> _RowResult:
             setattr(product, field_name, value)
 
     variant = db.execute(select(ProductVariant).where(ProductVariant.sku == sku)).scalar_one_or_none()
+    variant_created = variant is None
+    price_before = None if variant_created else float(variant.price)
+    price_after = _parse_positive_price(row["price"], field_name="price")
     variant_fields = {
         "product_id": product.id,
         "size": row["size"].strip(),
         "color": row["color"].strip(),
         "barcode": row.get("barcode", "").strip() or None,
-        "price": float(row["price"]),
-        "stock_qty": int(row["stock_qty"]),
+        "price": price_after,
         "is_active": _parse_bool(row.get("variant_is_active", ""), True),
     }
-    variant_created = variant is None
-    if variant is None:
+    if variant_created:
+        # Initial stock for a brand-new variant only. A pentest pass
+        # found this silently reset an *existing* variant's stock_qty
+        # from whatever the CSV happened to say on every re-import:
+        # export the catalog (snapshotting current stock), sell units
+        # for real, then re-upload that same, unedited export — the
+        # sales get silently undone, resurrecting sold-out inventory as
+        # available. Once a variant exists, stock_qty has exactly one
+        # legitimate mutation path — the audited, reason-requiring
+        # `POST /variants/{id}/adjust-stock` endpoint (see
+        # products/stock.py's own docstring) — matching the same
+        # "stock changes only through adjust-stock" convention F68
+        # already applied by removing `stock_qty` from `VariantUpdateIn`.
+        variant_fields["stock_qty"] = _parse_nonneg_stock(row["stock_qty"])
         variant = ProductVariant(sku=sku, **variant_fields)
         db.add(variant)
     else:
         for field_name, value in variant_fields.items():
             setattr(variant, field_name, value)
     db.flush()
-    return _RowResult(product_created=product_created, variant_created=variant_created)
+    return _RowResult(
+        product_created=product_created, variant_created=variant_created,
+        sku=sku, price_before=price_before, price_after=price_after,
+    )
 
 
 def import_catalog_csv(db: Session, csv_text: str) -> ImportSummary:
@@ -152,6 +210,14 @@ def import_catalog_csv(db: Session, csv_text: str) -> ImportSummary:
             summary.variants_created += 1
         else:
             summary.variants_updated += 1
+        if (
+            result.price_before is not None
+            and result.price_before != result.price_after
+            and len(summary.price_changes) < _MAX_TRACKED_PRICE_CHANGES
+        ):
+            summary.price_changes.append(
+                {"sku": result.sku, "price_before": result.price_before, "price_after": result.price_after}
+            )
 
     db.flush()  # RBAC-3: caller (router) commits this together with its audit row
     return summary

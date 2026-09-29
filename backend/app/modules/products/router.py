@@ -283,6 +283,12 @@ async def import_catalog(
             "products_created": summary.products_created, "products_updated": summary.products_updated,
             "variants_created": summary.variants_created, "variants_updated": summary.variants_updated,
             "error_count": len(summary.errors),
+            # A pentest pass found this recorded only aggregate counts —
+            # no trace of what actually changed, unlike every other
+            # RBAC-3-compliant mutation in this app. csv_io.py's own
+            # ImportSummary caps this list, so no further truncation
+            # needed here.
+            "price_changes": summary.price_changes,
         },
     )
     db.commit()
@@ -313,9 +319,7 @@ def adjust_variant_stock(
 ) -> VariantOut:
     """Module 9.4 — records a physical-shop sale (delta<0) or a stock
     correction (delta>0) against the online count."""
-    existing = db.get(ProductVariant, variant_id)
-    stock_before = existing.stock_qty if existing else None
-    variant = stock.adjust_stock(db, variant_id, delta=payload.delta)
+    variant, stock_before = stock.adjust_stock(db, variant_id, delta=payload.delta)
     record_audit(
         db, staff=acting_staff, action="variant.adjust_stock", entity_type="product_variant", entity_id=variant.id,
         before={"stock_qty": stock_before}, after={"stock_qty": variant.stock_qty, "delta": payload.delta, "reason": payload.reason},
@@ -325,13 +329,10 @@ def adjust_variant_stock(
     product = service.get_product_or_404(db, variant.product_id)
     # Fired only now, after the stock change and its audit row are both
     # durable — see stock.py::adjust_stock's own comment on why these
-    # used to fire too early. `stock_before` can't actually be None here:
-    # `stock.adjust_stock` above would have already 404'd if `existing`
-    # (fetched from the same row) didn't exist.
-    if stock_before is not None:
-        stock.maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
-        if stock_before == 0 and variant.stock_qty > 0:
-            notify_restock_alerts(db, variant)
+    # used to fire too early.
+    stock.maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
+    if stock_before == 0 and variant.stock_qty > 0:
+        notify_restock_alerts(db, variant)
     return service.variant_out(variant, product.low_stock_threshold)
 
 

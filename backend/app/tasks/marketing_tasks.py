@@ -8,6 +8,7 @@ send at a single point in time.
 """
 from app.core.logging import get_logger
 from app.db import session as db_session_module
+from app.modules.marketing import service as marketing_service
 from app.modules.marketing.service import execute_broadcast_send
 from app.modules.whatsapp import client as whatsapp_client
 from app.tasks.celery_app import celery_app
@@ -33,5 +34,27 @@ def send_broadcast(*, broadcast_id: str) -> None:
     except Exception:
         logger.exception("broadcast_send_failed", extra={"broadcast_id": broadcast_id})
         raise
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.tasks.marketing_tasks.resume_stuck_broadcasts")
+def resume_stuck_broadcasts() -> None:
+    """Celery beat task (F70) — a worker crash mid-campaign otherwise left
+    a broadcast stuck at SENDING forever, with nothing ever picking it
+    back up (see BroadcastStatus.SENDING's own staleness-recovery comment
+    in marketing/models.py, and STALE_SENDING_MINUTES in
+    marketing/service.py for why Celery's own broker redelivery doesn't
+    help here). Deliberately decoupled from that redelivery entirely:
+    this just re-queues a fresh `send_broadcast` for anything stale, and
+    that task's own execute_broadcast_send re-derives who's already been
+    sent to before sending another message to anyone.
+    """
+    db = db_session_module.SessionLocal()
+    try:
+        stale_ids = marketing_service.find_stale_sending_broadcast_ids(db)
+        for broadcast_id in stale_ids:
+            logger.info("resuming_stale_broadcast", extra={"broadcast_id": broadcast_id})
+            send_broadcast.delay(broadcast_id=broadcast_id)
     finally:
         db.close()

@@ -45,6 +45,20 @@ class Customer(UUIDPKMixin, TimestampMixin, Base):
     preferred_language: Mapped[str] = mapped_column(String(2), default="en", nullable=False)
     marketing_consent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     consent_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    # F70 — set only by whatsapp/service.py's inbound STOP/opt-out webhook
+    # handler, deliberately distinct from `marketing_consent`: a pentest
+    # pass found a customer who explicitly replied STOP still got
+    # abandoned-cart reminders and wishlist restock/discount alerts,
+    # because those were built (correctly, at the time) to key off the
+    # shopper's own actions rather than `marketing_consent` — see
+    # cart/service.py::send_abandoned_cart_reminders' own comment on why
+    # it's "deliberately not gated on marketing_consent". A real STOP
+    # reply means "stop messaging me on WhatsApp altogether", a strictly
+    # broader ask than "stop sending me broadcasts" — this column is the
+    # gate for that broader meaning, checked by every non-essential send
+    # (the shopper-triggered ones above), never by order/refund status
+    # updates the shopper still needs regardless of a marketing opt-out.
+    whatsapp_opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
 
     # Denormalised for fast reads; wallet_ledger (WP13) is the source of
     # truth and this column is kept in sync by that module's service layer.

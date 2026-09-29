@@ -39,6 +39,20 @@ from app.tasks.notification_tasks import send_email_template, send_whatsapp_temp
 # used by REV-2's duplicate-request guard.
 _ACTIVE_RETURN_STATUSES = (ReturnStatus.REQUESTED, ReturnStatus.APPROVED, ReturnStatus.REFUNDED)
 
+# A pentest pass found _restock_returned_item ran unconditionally for
+# every approved return, regardless of `reason` — a DAMAGED or
+# QUALITY_ISSUE return put the defective item itself back into sellable
+# stock for the next shopper to receive, and a WRONG_ITEM return restocked
+# the item the customer actually *ordered* (which never left the shop, so
+# its stock was never wrong in the first place) while the item genuinely
+# shipped to them stayed a unit short with no correction at all. Only a
+# reason where the item itself is presumed still sellable — the customer
+# simply didn't want it — restocks; anything implying the item may be
+# faulty, wrong, or otherwise unfit for resale does not, and staff must
+# inspect it and use the ordinary adjust-stock endpoint to add it back
+# once they've actually confirmed it's fine.
+_RESTOCKABLE_RETURN_REASONS = (ReturnReason.SIZE_FIT, ReturnReason.CHANGED_MIND)
+
 logger = get_logger(__name__)
 
 
@@ -408,8 +422,11 @@ def resolve_return(
 
     # Not a real column — see _restock_returned_item's own comment on why
     # this is stashed on `ret` for the caller to notify about only after
-    # its own commit, rather than fired from in here.
-    ret._pending_restock_variant_id = _restock_returned_item(db, order_item)
+    # its own commit, rather than fired from in here. See
+    # _RESTOCKABLE_RETURN_REASONS's own comment on why this only runs for
+    # a subset of reasons.
+    if ret.reason in _RESTOCKABLE_RETURN_REASONS:
+        ret._pending_restock_variant_id = _restock_returned_item(db, order_item)
 
     # A pentest pass found a fully-returned order stayed DELIVERED
     # forever — nothing ever moved it to the terminal RETURNED status

@@ -39,6 +39,12 @@ class BroadcastStatus(str, enum.Enum):
     SENDING = "sending"  # the batch task is actively iterating recipients
     SENT = "sent"
     FAILED = "failed"
+    # F70 — a pentest pass found no way to call off a SCHEDULED broadcast
+    # before it actually sends; POST /marketing/broadcasts/{id}/cancel is
+    # SCHEDULED-only (once SENDING has genuinely started, some recipients
+    # may already have it — cancelling mid-send would just abandon the
+    # rest inconsistently, not "call it off").
+    CANCELLED = "cancelled"
 
 
 class Broadcast(UUIDPKMixin, TimestampMixin, UpdatedAtMixin, Base):
@@ -62,6 +68,13 @@ class Broadcast(UUIDPKMixin, TimestampMixin, UpdatedAtMixin, Base):
     # once sending actually starts). Null for a broadcast never sent —
     # a real "not yet known" rather than a fabricated 0.
     target_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # `length=32`, explicit rather than left to `Enum`'s own auto-sizing:
+    # F69 already found the identical bug on whatsapp_logs.status — a
+    # migration-generated width sized to fit only the enum members that
+    # existed at the time, silently overflowing (a real Postgres
+    # `StringDataRightTruncation`, invisible to the SQLite test suite)
+    # the moment a new, longer member gets added later. Pinning this now
+    # means CANCELLED (and any future value) can't reopen that gap.
     status: Mapped[BroadcastStatus] = mapped_column(
-        Enum(BroadcastStatus, native_enum=False), default=BroadcastStatus.DRAFT, nullable=False
+        Enum(BroadcastStatus, native_enum=False, length=32), default=BroadcastStatus.DRAFT, nullable=False
     )
