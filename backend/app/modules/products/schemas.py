@@ -44,10 +44,12 @@ class CategoryOut(BaseModel):
 
     id: str
     name: str
+    name_ta: str | None = None
     slug: str
     parent_id: str | None
     banner_image_url: str | None
     description: str | None
+    description_ta: str | None = None
     meta_title: str | None
     meta_description: str | None
     sort_order: int

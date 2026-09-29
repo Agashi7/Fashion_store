@@ -355,7 +355,7 @@ npm run generate:api-types
   Verified with two real accounts: an owner sees and successfully uses
   the form; a staff account sees the statement but no form at all,
   never a 403 after the fact.
-- **No admin image *delete* endpoint exists** — only upload, with
+- **No admin image *delete* endpoint exists** (closed in F72) — only upload, with
   `is_primary` set at upload time. Noted in `lib/api/admin-catalog.ts`
   and left as a known gap rather than a new endpoint invented for it: a
   mis-uploaded image is rare, and staff can still add a correct one.
@@ -2525,7 +2525,7 @@ version above:
   off the paginated endpoint's own `total` — the same cheap-count trick
   F24's Catalog KPI row uses, and exact regardless of catalog size,
   unlike counting a single fetched page client-side.
-- **The Tamil columns are deliberately not surfaced**, confirmed with
+- **The Tamil columns are deliberately not surfaced** (closed in F72), confirmed with
   the user: `CategoryCreateIn`/`CategoryUpdateIn` accept `name_ta`/
   `description_ta` and the DB stores them, but `CategoryOut` never
   returns them and nothing on the storefront reads them (only *product*
@@ -5405,6 +5405,44 @@ product-image delete endpoint, write-only category Tamil fields, the
 admin top-nav overflow below desktop width, and the accepted
 deleted-phone coupon-reset trade-off (F59).
 
+## Architecture notes (Phase F72 — Closing the remaining catalog/admin gaps)
+
+The last product-shaped items F71 listed as needing a call, built rather
+than left as notes. Admin product images can now be removed: `DELETE
+/products/admin/{product_id}/images/{image_id}` (any staff, audited as
+`product_image.delete` with the removed url/primary flag as `before`)
+drops the row, 404s an image that belongs to a different product, bumps
+the product cache version, and promotes the lowest-`sort_order`
+remaining image to primary when the primary is the one removed, so a
+product with photos is never left with none marked primary; the hosted
+Cloudinary file itself is left in place — only the reference is
+dropped. The product page's Images section gets a Remove button
+(confirm, then reload). Category Tamil fields are no longer write-only:
+`CategoryOut` now returns `name_ta`/`description_ta`, the admin category
+create/edit forms edit them, and the public `GET /categories/tree` takes
+`lang` (same `Language`/`localized()` fallback as the PDP — a blank
+Tamil value falls back to English, never blank); the storefront never
+sends `lang` for categories yet, so this is the API side only. The
+admin top-nav overflow F20 flagged turned out to be already gone — the
+sidebar layout (F20b/F21) replaced that nav — confirmed by measuring
+`scrollWidth`/`clientWidth` at a 390px viewport on `/admin`,
+`/admin/content`, `/admin/catalog/categories`, `/admin/marketing` and
+`/admin/orders` (all 390/390). 5 new tests in `test_catalog_gaps.py`; the
+primary-promotion logic was reverted and confirmed to reproduce its
+exact symptom (the remaining image staying non-primary) before being
+restored. One bug caught by the first test run rather than by review:
+reading the deleted row's attributes for the audit `before` after the
+service's own `db.refresh(product)` raised `ObjectDeletedError`, now
+snapshotted before the delete. 780 backend tests, `tsc --noEmit` and
+`eslint` pass. No migration. Verified live in a real browser against
+the real API and Postgres: signed in as a real Owner, removed one of
+two product images through the Remove button and saw the other become
+primary, with zero page errors; seeded rows cleaned up, zero left
+behind. Still deliberately not changed: reusing a deleted customer's
+phone resets that number's per-customer coupon limits (F59's accepted
+DPDP trade-off), and the storefront does not yet request Tamil category
+names.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7281,3 +7319,11 @@ deleted-phone coupon-reset trade-off (F59).
       removed; and the Marketing page taught the `cancelled` status and
       the cancel endpoint F70 added on the backend only. 10 new tests,
       775 backend tests pass, verified live. No migration.
+- [x] **F72 — Closed the remaining catalog/admin gaps**: admin product
+      image delete (audited, promotes a new primary when needed) with a
+      Remove button on the product page; category `name_ta`/
+      `description_ta` returned by the API, editable in the admin forms,
+      and served via `lang` on the public tree with English fallback; the
+      admin top-nav overflow confirmed already gone at 390px. 5 new
+      tests, 780 backend tests pass, verified live in a real browser. No
+      migration.

@@ -908,6 +908,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/admin/{product_id}/images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Product Image */
+        delete: operations["delete_product_image_api_v1_products_admin__product_id__images__image_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cart": {
         parameters: {
             query?: never;
@@ -2624,6 +2641,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Name Ta */
+            name_ta?: string | null;
             /** Slug */
             slug: string;
             /** Parent Id */
@@ -2632,6 +2651,8 @@ export interface components {
             banner_image_url: string | null;
             /** Description */
             description: string | null;
+            /** Description Ta */
+            description_ta?: string | null;
             /** Meta Title */
             meta_title: string | null;
             /** Meta Description */
@@ -2658,6 +2679,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Name Ta */
+            name_ta?: string | null;
             /** Slug */
             slug: string;
             /** Parent Id */
@@ -2666,6 +2689,8 @@ export interface components {
             banner_image_url: string | null;
             /** Description */
             description: string | null;
+            /** Description Ta */
+            description_ta?: string | null;
             /** Meta Title */
             meta_title: string | null;
             /** Meta Description */
@@ -5655,7 +5680,9 @@ export interface operations {
     };
     category_tree_api_v1_categories_tree_get: {
         parameters: {
-            query?: never;
+            query?: {
+                lang?: "en" | "ta";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5669,6 +5696,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CategoryTreeNode"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6285,6 +6321,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ImageOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_product_image_api_v1_products_admin__product_id__images__image_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

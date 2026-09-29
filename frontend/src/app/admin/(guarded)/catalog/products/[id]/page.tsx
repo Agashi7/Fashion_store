@@ -9,6 +9,7 @@ import {
   getCategoryTree,
   updateProduct,
   updateVariant,
+  deleteProductImage,
   uploadProductImage,
 } from "@/lib/api/admin-catalog";
 import type { CategoryTree, ProductAdmin, ProductUpdateInput, Variant, VariantCreateInput } from "@/lib/api/admin-catalog";
@@ -320,6 +321,7 @@ function VariantRow({ variant, onSaved }: { variant: Variant; onSaved: () => Pro
 function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: () => Promise<ProductAdmin> }) {
   const [isPrimary, setIsPrimary] = useState(product.images.length === 0);
   const [isUploading, setIsUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function handleUpload(file: File) {
@@ -332,6 +334,20 @@ function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: (
       setError(errorMessage(err, "Could not upload this image."));
     } finally {
       setIsUploading(false);
+    }
+  }
+
+  async function handleDelete(imageId: string) {
+    if (!window.confirm("Remove this image from the product?")) return;
+    setDeletingId(imageId);
+    setError(null);
+    try {
+      await deleteProductImage(product.id, imageId);
+      await onSaved();
+    } catch (err) {
+      setError(errorMessage(err, "Could not remove this image."));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -350,6 +366,15 @@ function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: (
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={img.url} alt="" className="h-24 w-24 rounded-md border border-line object-cover" />
               {img.is_primary && <span className="absolute left-1 top-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">Primary</span>}
+              <button
+                type="button"
+                onClick={() => handleDelete(img.id)}
+                disabled={deletingId !== null}
+                aria-label="Remove image"
+                className="absolute right-1 top-1 rounded bg-surface/90 px-1.5 py-0.5 text-[10px] font-semibold text-danger disabled:opacity-50"
+              >
+                {deletingId === img.id ? "…" : "Remove"}
+              </button>
             </div>
           ))}
         </div>
@@ -365,8 +390,6 @@ function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: (
         disabled={isUploading}
         className="text-xs text-ink-soft"
       />
-      {/* No admin image-delete endpoint exists on the backend — see
-          lib/api/admin-catalog.ts's note on uploadProductImage. */}
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );

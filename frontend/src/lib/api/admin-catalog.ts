@@ -128,10 +128,6 @@ export async function getVariantByBarcode(barcode: string): Promise<Variant> {
   return data;
 }
 
-// No admin image *delete* endpoint exists on the backend (only
-// upload + is_primary at upload time) — a real, if minor, gap; noted
-// here rather than routed around with a new endpoint, since a
-// mis-uploaded image is rare and staff can still add a correct one.
 export async function uploadProductImage(productId: string, file: File, isPrimary: boolean): Promise<ApiComponents["schemas"]["ImageOut"]> {
   const form = new FormData();
   form.set("file", file);
@@ -140,6 +136,10 @@ export async function uploadProductImage(productId: string, file: File, isPrimar
     headers: { "Content-Type": "multipart/form-data" },
   });
   return data;
+}
+
+export async function deleteProductImage(productId: string, imageId: string): Promise<void> {
+  await staffApi.delete(`/products/admin/${productId}/images/${imageId}`);
 }
 
 export async function importCatalogCsv(file: File): Promise<ImportSummary> {

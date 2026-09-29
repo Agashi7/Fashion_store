@@ -1654,17 +1654,43 @@
                 ],
                 "summary": "Category Tree",
                 "operationId": "category_tree_api_v1_categories_tree_get",
+                "parameters": [
+                    {
+                        "name": "lang",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "enum": [
+                                "en",
+                                "ta"
+                            ],
+                            "type": "string",
+                            "default": "en",
+                            "title": "Lang"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "Successful Response",
                         "content": {
                             "application/json": {
                                 "schema": {
+                                    "type": "array",
                                     "items": {
                                         "$ref": "#/components/schemas/CategoryTreeNode"
                                     },
-                                    "type": "array",
                                     "title": "Response Category Tree Api V1 Categories Tree Get"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
                                 }
                             }
                         }
@@ -2897,6 +2923,55 @@
                                 }
                             }
                         }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/products/admin/{product_id}/images/{image_id}": {
+            "delete": {
+                "tags": [
+                    "catalog"
+                ],
+                "summary": "Delete Product Image",
+                "operationId": "delete_product_image_api_v1_products_admin__product_id__images__image_id__delete",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "product_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Product Id"
+                        }
+                    },
+                    {
+                        "name": "image_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Image Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
                     },
                     "422": {
                         "description": "Validation Error",
@@ -8539,6 +8614,17 @@
                         "type": "string",
                         "title": "Name"
                     },
+                    "name_ta": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name Ta"
+                    },
                     "slug": {
                         "type": "string",
                         "title": "Slug"
@@ -8575,6 +8661,17 @@
                             }
                         ],
                         "title": "Description"
+                    },
+                    "description_ta": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Description Ta"
                     },
                     "meta_title": {
                         "anyOf": [
@@ -8660,6 +8757,17 @@
                         "type": "string",
                         "title": "Name"
                     },
+                    "name_ta": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name Ta"
+                    },
                     "slug": {
                         "type": "string",
                         "title": "Slug"
@@ -8696,6 +8804,17 @@
                             }
                         ],
                         "title": "Description"
+                    },
+                    "description_ta": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Description Ta"
                     },
                     "meta_title": {
                         "anyOf": [

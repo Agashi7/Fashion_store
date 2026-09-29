@@ -259,6 +259,28 @@ def add_image(db: Session, product_id: str, *, url: str, is_primary: bool = Fals
     return image
 
 
+def delete_image(db: Session, product_id: str, image_id: str) -> dict:
+    """Removes one product image row (the hosted file itself is left in
+    Cloudinary — only the reference is dropped). If the deleted image was
+    the primary, the next image by sort order is promoted so a product
+    with photos never ends up with none marked primary."""
+    product = get_product_or_404(db, product_id)
+    image = next((img for img in product.images if img.id == image_id), None)
+    if image is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Image not found")
+    snapshot = {"url": image.url, "is_primary": image.is_primary}
+    was_primary = image.is_primary
+    db.delete(image)
+    db.flush()
+    db.refresh(product)
+    if was_primary and product.images:
+        promoted = min(product.images, key=lambda img: img.sort_order)
+        promoted.is_primary = True
+        db.flush()
+    bump_products_cache_version()
+    return snapshot
+
+
 # --- Variant/product presentation helpers -------------------------------
 
 

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_any_staff
-from app.core.i18n import Language
+from app.core.i18n import Language, localized
 from app.core.media import upload_image
 from app.modules.audit.service import record_audit
 from app.modules.products import csv_io, service, stock
@@ -47,10 +47,15 @@ from app.modules.wishlist.service import notify_discount_alerts, notify_restock_
 router = APIRouter(tags=["catalog"])
 
 
-def _build_tree_node(category: Category, *, include_inactive: bool = False) -> CategoryTreeNode:
+def _build_tree_node(
+    category: Category, *, include_inactive: bool = False, lang: Language = "en"
+) -> CategoryTreeNode:
     node = CategoryTreeNode.model_validate(category)
+    if lang != "en":
+        node.name = localized(category, "name", lang) or node.name
+        node.description = localized(category, "description", lang)
     node.children = [
-        _build_tree_node(c, include_inactive=include_inactive)
+        _build_tree_node(c, include_inactive=include_inactive, lang=lang)
         for c in category.children
         if include_inactive or c.is_active
     ]
@@ -61,8 +66,8 @@ def _build_tree_node(category: Category, *, include_inactive: bool = False) -> C
 
 
 @router.get("/categories/tree", response_model=list[CategoryTreeNode])
-def category_tree(db: Session = Depends(get_db)) -> list[CategoryTreeNode]:
-    return [_build_tree_node(c) for c in service.get_category_tree(db)]
+def category_tree(lang: Language = "en", db: Session = Depends(get_db)) -> list[CategoryTreeNode]:
+    return [_build_tree_node(c, lang=lang) for c in service.get_category_tree(db)]
 
 
 # Registered as its own literal path rather than a flag on the public
@@ -430,3 +435,18 @@ async def upload_product_image(
     )
     db.commit()
     return image
+
+
+@router.delete("/products/admin/{product_id}/images/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_product_image(
+    product_id: str,
+    image_id: str,
+    db: Session = Depends(get_db),
+    acting_staff: Staff = Depends(require_any_staff),
+) -> None:
+    before = service.delete_image(db, product_id, image_id)
+    record_audit(
+        db, staff=acting_staff, action="product_image.delete", entity_type="product_image",
+        entity_id=image_id, before=before,
+    )
+    db.commit()

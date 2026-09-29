@@ -35,13 +35,9 @@ import { errorMessage } from "@/lib/api/error-message";
 //      server-side now, and the parent picker below also refuses to
 //      offer a category's own subtree.
 //
-// The Tamil columns (`name_ta`, `description_ta`) are deliberately not
-// surfaced: `CategoryCreateIn`/`CategoryUpdateIn` accept them and the
-// DB stores them, but `CategoryOut` never returns them and nothing on
-// the storefront reads them (only *product* name/description are
-// localized, via `localize_product_detail`). Editing a field that can
-// never be read back or displayed would be worse than leaving the real
-// asymmetry visible — noted in the README as a known gap.
+// The Tamil fields (`name_ta`, `description_ta`) are edited here and
+// read back through `CategoryOut`; the public `/categories/tree` also
+// takes `lang=ta` and falls back to English where a Tamil value is blank.
 
 const PAGE_SIZE = 12;
 const EMPTY_CREATE: CategoryCreateInput = { name: "", slug: "", parent_id: null, sort_order: 0, is_active: true };
@@ -192,6 +188,9 @@ export default function CategoriesPage() {
             <Field label="Name">
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} />
             </Field>
+            <Field label="Name (Tamil)">
+              <input value={form.name_ta ?? ""} onChange={(e) => setForm({ ...form, name_ta: e.target.value || null })} className={inputClass} />
+            </Field>
             <Field label="Slug">
               <input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className={inputClass} />
             </Field>
@@ -269,10 +268,12 @@ function CategoryRow({
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: node.name,
+    name_ta: node.name_ta ?? "",
     slug: node.slug,
     parent_id: node.parent_id ?? "",
     sort_order: node.sort_order,
     description: node.description ?? "",
+    description_ta: node.description_ta ?? "",
     banner_image_url: node.banner_image_url ?? "",
     meta_title: node.meta_title ?? "",
     meta_description: node.meta_description ?? "",
@@ -285,10 +286,12 @@ function CategoryRow({
   function startEdit() {
     setForm({
       name: node.name,
+      name_ta: node.name_ta ?? "",
       slug: node.slug,
       parent_id: node.parent_id ?? "",
       sort_order: node.sort_order,
       description: node.description ?? "",
+      description_ta: node.description_ta ?? "",
       banner_image_url: node.banner_image_url ?? "",
       meta_title: node.meta_title ?? "",
       meta_description: node.meta_description ?? "",
@@ -314,10 +317,12 @@ function CategoryRow({
     await patch(
       {
         name: form.name,
+        name_ta: form.name_ta || null,
         slug: form.slug,
         parent_id: form.parent_id || null,
         sort_order: form.sort_order,
         description: form.description || null,
+        description_ta: form.description_ta || null,
         banner_image_url: form.banner_image_url || null,
         meta_title: form.meta_title || null,
         meta_description: form.meta_description || null,
@@ -378,9 +383,19 @@ function CategoryRow({
             <Field label="Sort order">
               <input type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: Number(e.target.value) })} className={inputClass} />
             </Field>
+            <div className="sm:col-span-2">
+              <Field label="Name (Tamil)">
+                <input value={form.name_ta} onChange={(e) => setForm({ ...form, name_ta: e.target.value })} className={inputClass} />
+              </Field>
+            </div>
             <div className="sm:col-span-2 lg:col-span-4">
               <Field label="Description">
                 <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputClass} />
+              </Field>
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <Field label="Description (Tamil)">
+                <input value={form.description_ta} onChange={(e) => setForm({ ...form, description_ta: e.target.value })} className={inputClass} />
               </Field>
             </div>
             <div className="sm:col-span-2">
