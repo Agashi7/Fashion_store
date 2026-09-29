@@ -7,6 +7,8 @@ instead of carrying its own copy — this exact duplication is what let
 the contact form (cms/service.py) keep the plain INCR-then-EXPIRE race
 analytics had already fixed for itself.
 """
+from typing import cast
+
 from fastapi import Request
 
 from app.core.redis import get_redis
@@ -23,7 +25,7 @@ def bump_and_check(prefix: str, key: str, *, window_seconds: int) -> int:
     r = get_redis()
     redis_key = f"{prefix}{key}"
     r.set(redis_key, 0, nx=True, ex=window_seconds)
-    return r.incr(redis_key)
+    return cast(int, r.incr(redis_key))
 
 
 def client_ip(request: Request) -> str | None:

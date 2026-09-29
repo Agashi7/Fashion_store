@@ -1,0 +1,23 @@
+[Unit]
+Description=Fashion Store API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=fashion
+Group=fashion
+WorkingDirectory=/srv/fashion/current/backend
+EnvironmentFile=/etc/fashion/backend.env
+ExecStart=/srv/fashion/current/backend/.venv/bin/gunicorn app.main:app -k uvicorn.workers.UvicornWorker --bind 127.0.0.1:8000 --workers 3 --timeout 60 --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

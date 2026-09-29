@@ -246,6 +246,8 @@ def get_cart_detail(
         if variant is None:
             continue
         product = db.get(Product, variant.product_id)
+        if product is None:
+            continue
         items_out.append(_item_out(item, variant, product))
         scoped_lines.append(
             ScopedCartLine(

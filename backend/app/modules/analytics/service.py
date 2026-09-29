@@ -94,7 +94,7 @@ def record_order_placed(db: Session, *, visitor_id: str, order_id: str, client_i
             db.add(event)
             db.flush()
     except IntegrityError:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This order's conversion has already been recorded")
+        raise HTTPException(status.HTTP_409_CONFLICT, "This order's conversion has already been recorded") from None
     db.commit()
 
 

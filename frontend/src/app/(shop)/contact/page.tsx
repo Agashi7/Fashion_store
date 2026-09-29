@@ -1,5 +1,6 @@
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ContactForm } from "@/components/shop/ContactForm";
 import { StoreMapEmbed } from "@/components/shop/StoreMapEmbed";
 import { listActiveBanners } from "@/lib/api/banners";
@@ -14,6 +15,9 @@ import { getPublicStoreContact } from "@/lib/api/settings";
 // banner data the home page hero shows — rather than the reference
 // design's generic "gadget technology" stock copy.
 export default async function ContactPage() {
+  // CMS content belongs to request time; building a release must not need
+  // a live production API or bake a temporary backend outage into the page.
+  await connection();
   const [page, contact, banners] = await Promise.all([
     getPublicPage("contact-us"),
     getPublicStoreContact(),

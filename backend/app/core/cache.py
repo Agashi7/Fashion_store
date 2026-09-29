@@ -8,7 +8,7 @@ product mutation makes every previously-cached PLP page miss on its next
 read, without deleting anything.
 """
 import json
-from typing import Any
+from typing import Any, cast
 
 from redis.exceptions import RedisError
 
@@ -23,7 +23,7 @@ LISTING_CACHE_TTL_SECONDS = 60
 
 def get_products_cache_version() -> int:
     try:
-        value = get_redis().get(_VERSION_KEY)
+        value = cast(str | None, get_redis().get(_VERSION_KEY))
     except RedisError:
         return 0
     return int(value) if value is not None else 0
@@ -38,7 +38,7 @@ def bump_products_cache_version() -> None:
 
 def cache_get_json(key: str) -> Any | None:
     try:
-        raw = get_redis().get(key)
+        raw = cast(str | None, get_redis().get(key))
     except RedisError:
         return None
     return json.loads(raw) if raw is not None else None

@@ -8,6 +8,8 @@ states. The allowed-transition graph itself lives in orders/service.py
 """
 import enum
 from datetime import datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -36,6 +38,11 @@ class OrderSource(str, enum.Enum):
 class Order(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "orders"
 
+    if TYPE_CHECKING:
+        # Transaction hand-off metadata, deliberately not database columns.
+        _gateway_refund: tuple[Decimal, str]
+        _pending_restock_variant_ids: list[str]
+
     customer_id: Mapped[str | None] = mapped_column(
         String(UUID_LENGTH), ForeignKey("customers.id"), nullable=True, index=True
     )
@@ -46,13 +53,13 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
         Enum(OrderStatus, native_enum=False), default=OrderStatus.PLACED, nullable=False, index=True
     )
 
-    subtotal: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
-    discount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
-    cgst_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
-    sgst_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
-    igst_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    subtotal: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), nullable=False)
+    discount: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    cgst_amount: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    sgst_amount: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    igst_amount: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
     tax_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    total: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    total: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), nullable=False)
 
     coupon_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # F57 — wallet balance redeemed at checkout, debited from
@@ -64,7 +71,7 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     # order value so tax/reporting math elsewhere is unaffected; this
     # column is what to subtract from it to get what's actually payable
     # via gateway/COD (see logistics/service.py::expected_collection_amount).
-    wallet_amount_used: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    wallet_amount_used: Mapped[float] = mapped_column(Numeric(10, 2), default=0, server_default="0", nullable=False)
 
     courier_partner: Mapped[str | None] = mapped_column(String(100), nullable=True)
     tracking_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -101,7 +108,7 @@ class OrderItem(UUIDPKMixin, Base):
     # eligibility against product/category data that may have since
     # changed. A pentest pass found returns/service.py::resolve_return
     # ignoring the discount entirely, refunding more than was ever paid.
-    discount_amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    discount_amount: Mapped[Decimal | float] = mapped_column(Numeric(10, 2), default=0, server_default="0", nullable=False)
 
     order: Mapped[Order] = relationship("Order", back_populates="items")
 

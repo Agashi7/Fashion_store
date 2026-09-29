@@ -41,12 +41,12 @@ router = APIRouter(tags=["cms"])
 
 @router.get("/banners", response_model=list[BannerOut])
 def list_active_banners(db: Session = Depends(get_db)) -> list[BannerOut]:
-    return service.list_active_banners(db)
+    return [BannerOut.model_validate(row) for row in service.list_active_banners(db)]
 
 
 @router.get("/banners/admin", response_model=list[BannerOut], dependencies=[Depends(require_any_staff)])
 def admin_list_banners(db: Session = Depends(get_db)) -> list[BannerOut]:
-    return service.list_banners_admin(db)
+    return [BannerOut.model_validate(row) for row in service.list_banners_admin(db)]
 
 
 @router.post("/banners/admin", response_model=BannerOut, status_code=status.HTTP_201_CREATED)
@@ -59,7 +59,7 @@ def admin_create_banner(
         after=payload.model_dump(mode="json"),
     )
     db.commit()
-    return banner
+    return BannerOut.model_validate(banner)
 
 
 @router.patch("/banners/admin/{banner_id}", response_model=BannerOut)
@@ -85,7 +85,7 @@ def admin_update_banner(
         before=before_snapshot, after=payload.model_dump(exclude_unset=True, mode="json"),
     )
     db.commit()
-    return banner
+    return BannerOut.model_validate(banner)
 
 
 @router.delete("/banners/admin/{banner_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -114,7 +114,7 @@ def admin_delete_banner(
 
 @router.get("/pages/admin", response_model=list[CmsPageAdminOut], dependencies=[Depends(require_any_staff)])
 def admin_list_pages(db: Session = Depends(get_db)) -> list[CmsPageAdminOut]:
-    return service.list_pages_admin(db)
+    return [CmsPageAdminOut.model_validate(row) for row in service.list_pages_admin(db)]
 
 
 @router.post("/pages/admin", response_model=CmsPageAdminOut, status_code=status.HTTP_201_CREATED)
@@ -127,7 +127,7 @@ def admin_create_page(
         after={"slug": page.slug},
     )
     db.commit()
-    return page
+    return CmsPageAdminOut.model_validate(page)
 
 
 @router.patch("/pages/admin/{slug}", response_model=CmsPageAdminOut)
@@ -156,7 +156,7 @@ def admin_update_page(
         before=before_snapshot, after=payload.model_dump(exclude_unset=True),
     )
     db.commit()
-    return page
+    return CmsPageAdminOut.model_validate(page)
 
 
 @router.get("/pages/{slug}", response_model=CmsPagePublicOut)
@@ -169,7 +169,7 @@ def get_page(slug: str, db: Session = Depends(get_db), lang: Language = Query(de
 
 @router.post("/contact", response_model=ContactMessageOut, status_code=status.HTTP_201_CREATED)
 def submit_contact_message(payload: ContactMessageIn, request: Request, db: Session = Depends(get_db)) -> ContactMessageOut:
-    return service.submit_contact_message(db, payload, client_ip=client_ip(request))
+    return ContactMessageOut.model_validate(service.submit_contact_message(db, payload, client_ip=client_ip(request)))
 
 
 @router.get("/contact/admin", response_model=list[ContactMessageOut], dependencies=[Depends(require_any_staff)])
@@ -178,7 +178,7 @@ def admin_list_contact_messages(
     limit: int = Query(default=100, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[ContactMessageOut]:
-    return service.list_contact_messages_admin(db, limit=limit, offset=offset)
+    return [ContactMessageOut.model_validate(row) for row in service.list_contact_messages_admin(db, limit=limit, offset=offset)]
 
 
 @router.get("/contact/admin/unread-count", dependencies=[Depends(require_any_staff)])
@@ -199,7 +199,7 @@ def admin_update_contact_message(
         entity_id=contact_message.id, after={"is_read": contact_message.is_read},
     )
     db.commit()
-    return contact_message
+    return ContactMessageOut.model_validate(contact_message)
 
 
 @router.delete("/contact/admin/{message_id}", status_code=status.HTTP_204_NO_CONTENT)

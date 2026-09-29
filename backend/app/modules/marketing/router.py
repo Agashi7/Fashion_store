@@ -32,17 +32,17 @@ def create_broadcast(
     )
     db.commit()
     db.refresh(broadcast)
-    return broadcast
+    return BroadcastOut.model_validate(broadcast)
 
 
 @router.get("", response_model=list[BroadcastOut])
 def list_broadcasts(db: Session = Depends(get_db)) -> list[BroadcastOut]:
-    return service.list_broadcasts(db)
+    return [BroadcastOut.model_validate(row) for row in service.list_broadcasts(db)]
 
 
 @router.get("/{broadcast_id}", response_model=BroadcastOut)
 def get_broadcast(broadcast_id: str, db: Session = Depends(get_db)) -> BroadcastOut:
-    return service.get_broadcast_or_404(db, broadcast_id)
+    return BroadcastOut.model_validate(service.get_broadcast_or_404(db, broadcast_id))
 
 
 @router.post("/{broadcast_id}/send", response_model=BroadcastOut)
@@ -92,7 +92,7 @@ def dispatch_broadcast(
     # production (a real async worker) this still just shows SCHEDULED,
     # correctly, since the worker genuinely hasn't run yet.
     db.refresh(broadcast)
-    return broadcast
+    return BroadcastOut.model_validate(broadcast)
 
 
 @router.post("/{broadcast_id}/cancel", response_model=BroadcastOut)
@@ -109,4 +109,4 @@ def cancel_broadcast(
     )
     db.commit()
     db.refresh(broadcast)
-    return broadcast
+    return BroadcastOut.model_validate(broadcast)

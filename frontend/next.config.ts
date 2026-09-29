@@ -3,6 +3,16 @@ import type { NextConfig } from "next";
 const isProd = process.env.NODE_ENV === "production";
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
+if (isProd) {
+  const configured = process.env.NEXT_PUBLIC_API_BASE_URL;
+  if (!configured) throw new Error("NEXT_PUBLIC_API_BASE_URL is required for production builds");
+  const url = new URL(configured);
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("NEXT_PUBLIC_API_BASE_URL must be an HTTPS origin without a path or credentials");
+  }
+  if (configured.endsWith("/")) throw new Error("NEXT_PUBLIC_API_BASE_URL must not have a trailing slash");
+}
+
 // Enforced now: only directives that cannot break a page that works today —
 // no framing (the admin panel must never be embeddable elsewhere), no
 // injected <base>, no plugins.
@@ -39,6 +49,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   images: {
     loader: "custom",
     loaderFile: "./src/lib/media/cloudinary-loader.ts",

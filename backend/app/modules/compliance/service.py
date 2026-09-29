@@ -517,6 +517,11 @@ def anonymize_customer(db: Session, customer: Customer) -> None:
     customer.marketing_consent = False
     customer.consent_updated_at = utcnow()
 
+    # The database audit-redaction guard verifies this inactive state in the
+    # same transaction. SessionLocal disables autoflush, so make it visible
+    # before any audit row is redacted; this does not commit the deletion.
+    db.flush([customer])
+
     db.execute(
         update(EmailLog).where(EmailLog.customer_id == customer.id).values(to_email=f"{redacted}@redacted.invalid")
     )

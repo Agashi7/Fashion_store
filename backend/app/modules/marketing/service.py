@@ -35,6 +35,7 @@ logger = get_logger(__name__)
 # opted-in list would be solving a problem this scale doesn't have.
 BATCH_SIZE = 50
 BATCH_DELAY_SECONDS = 2
+_ACCEPTED_STATUSES = (WhatsAppStatus.SENT, WhatsAppStatus.DELIVERED, WhatsAppStatus.READ)
 
 # A pentest pass found a worker crash mid-campaign left a broadcast stuck
 # at SENDING forever: the old claim only ever matched SCHEDULED, so the
@@ -261,7 +262,14 @@ def find_stale_sending_broadcast_ids(db: Session) -> list[str]:
     stale_cutoff = utcnow() - timedelta(minutes=STALE_SENDING_MINUTES)
     return list(
         db.execute(
-            select(Broadcast.id).where(Broadcast.status == BroadcastStatus.SENDING, Broadcast.updated_at < stale_cutoff)
+            select(Broadcast.id).where(or_(
+                and_(Broadcast.status == BroadcastStatus.SENDING, Broadcast.updated_at < stale_cutoff),
+                # Repair a process crash after the dispatch transaction committed
+                # but before the broker accepted the task. The atomic claim below
+                # makes concurrent queued copies harmless.
+                and_(Broadcast.status == BroadcastStatus.SCHEDULED,
+                     or_(Broadcast.scheduled_at.is_(None), Broadcast.scheduled_at <= utcnow())),
+            ))
         ).scalars().all()
     )
 
@@ -294,7 +302,7 @@ def _count_sent_for_broadcast(db: Session, broadcast_id: str) -> int:
     return db.execute(
         select(func.count())
         .select_from(WhatsAppLog)
-        .where(WhatsAppLog.broadcast_id == broadcast_id, WhatsAppLog.status == WhatsAppStatus.SENT)
+        .where(WhatsAppLog.broadcast_id == broadcast_id, WhatsAppLog.status.in_(_ACCEPTED_STATUSES))
     ).scalar_one()
 
 
@@ -332,7 +340,8 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
         .where(
             Broadcast.id == broadcast.id,
             or_(
-                Broadcast.status == BroadcastStatus.SCHEDULED,
+                and_(Broadcast.status == BroadcastStatus.SCHEDULED,
+                     or_(Broadcast.scheduled_at.is_(None), Broadcast.scheduled_at <= utcnow())),
                 and_(Broadcast.status == BroadcastStatus.SENDING, Broadcast.updated_at < stale_cutoff),
             ),
         )
@@ -363,7 +372,7 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
                 # behavior between batches as an implicit, unaudited
                 # consent check.
                 db.refresh(customer)
-                if not customer.marketing_consent or not customer.is_active:
+                if not customer.marketing_consent or not customer.is_active or customer.whatsapp_opted_out_at or not customer.phone_verified_at:
                     logger.info(
                         "broadcast_recipient_skipped_consent_withdrawn",
                         extra={"broadcast_id": broadcast.id, "customer_id": customer.id},
@@ -378,7 +387,7 @@ def execute_broadcast_send(db: Session, broadcast_id: str, *, client: WhatsAppSe
                     select(WhatsAppLog.id).where(
                         WhatsAppLog.broadcast_id == broadcast.id,
                         WhatsAppLog.customer_id == customer.id,
-                        WhatsAppLog.status == WhatsAppStatus.SENT,
+                        WhatsAppLog.status.in_(_ACCEPTED_STATUSES),
                     )
                 ).first()
                 if already_sent is not None:

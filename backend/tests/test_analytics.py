@@ -131,6 +131,7 @@ def test_order_placed_requires_a_real_order(db_session):
 def test_order_placed_rejects_a_cancelled_order(db_session):
     import pytest
     from fastapi import HTTPException
+
     from app.modules.orders import service as order_service
     from app.modules.orders.models import OrderStatus
 

@@ -32,14 +32,14 @@ def list_my_returns(
 ) -> list[ReturnOut]:
     if customer is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    return service.list_customer_returns(db, customer.id)
+    return [ReturnOut.model_validate(row) for row in service.list_customer_returns(db, customer.id)]
 
 
 @router.get("/admin", response_model=list[ReturnOut], dependencies=[Depends(require_any_staff)])
 def admin_list_returns(
     db: Session = Depends(get_db), return_status: ReturnStatus | None = Query(default=None, alias="status")
 ) -> list[ReturnOut]:
-    return service.list_returns_admin(db, status_filter=return_status)
+    return [ReturnOut.model_validate(row) for row in service.list_returns_admin(db, status_filter=return_status)]
 
 
 @router.patch("/admin/{return_id}/resolve", response_model=ReturnOut)
@@ -74,4 +74,4 @@ def admin_resolve_return(
         variant = db.get(ProductVariant, restocked_variant_id)
         if variant is not None:
             notify_restock_alerts(db, variant)
-    return ret
+    return ReturnOut.model_validate(ret)

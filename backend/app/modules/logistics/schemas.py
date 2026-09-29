@@ -4,7 +4,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.logistics.models import CODRemittanceStatus
 
-
 # A pentest pass found these had no upper bound — the backing columns
 # are `Numeric(10, 2)` (logistics/models.py), which can only hold values
 # that round to strictly less than 10**8; anything at or above that

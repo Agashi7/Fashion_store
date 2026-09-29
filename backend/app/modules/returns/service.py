@@ -287,6 +287,8 @@ def resolve_return(
 
     order = db.get(Order, ret.order_id)
     order_item = db.get(OrderItem, ret.order_item_id)
+    if order is None or order_item is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Return references a missing order or item")
     payment = db.execute(select(Payment).where(Payment.order_id == ret.order_id)).scalar_one_or_none()
 
     # REV-3 default, overridable by staff (e.g. a COD order the owner
@@ -328,6 +330,7 @@ def resolve_return(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "This order has no captured gateway payment to refund")
 
         if gateway_captured:
+            assert payment is not None
             # A pentest pass found this only ever accepted a fresh PAID
             # payment — the *first* return on a multi-item prepaid order
             # refunded fine, but every *subsequent* item's return then
@@ -368,6 +371,7 @@ def resolve_return(
 
         wallet_portion = refund_amount - gateway_portion
         if gateway_portion > 0:
+            assert payment is not None and payment.razorpay_payment_id is not None
             result = gateway.refund_payment(payment_id=payment.razorpay_payment_id, amount_rupees=float(gateway_portion))
             gateway_refund_id = result.gateway_refund_id
         if wallet_portion > 0 and order.customer_id:

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.core.security import TokenAudience, TokenType, create_token, hash_password
 from app.modules.products import csv_io
 from app.modules.products import service as product_service
-from app.modules.products.models import Product, ProductVariant
+from app.modules.products.models import Product
 from app.modules.products.schemas import (
     CategoryCreateIn,
     ProductCreateIn,

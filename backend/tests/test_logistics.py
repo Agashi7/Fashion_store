@@ -338,10 +338,9 @@ def test_manual_order_token_advance_capped_at_order_total(db_session):
     payments/service.py::create_payment_order then permanently refused
     to quote (it never lets a gateway payment exceed the payable total),
     leaving the order stuck with no way to actually pay the advance."""
-    from app.modules.orders.models import OrderSource
+    from app.core.security import hash_password
     from app.modules.orders.schemas import ManualOrderCreateIn, ManualOrderItemIn
     from app.modules.staff.models import Staff, StaffRole
-    from app.core.security import hash_password
 
     settings_service.update_settings(
         db_session, StoreSettingsUpdateIn(cod_token_advance_enabled=True, cod_token_advance_amount=50)

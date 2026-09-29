@@ -56,7 +56,7 @@ def ist_date_to_utc_bounds(d: date) -> tuple[datetime, datetime]:
     the bound a real, usable value.
     """
     start_ist = datetime.combine(d, datetime.min.time(), tzinfo=_IST)
-    start_utc = start_ist.astimezone(UTC).replace(tzinfo=None)
+    start_utc = datetime.min if d == date.min else start_ist.astimezone(UTC).replace(tzinfo=None)
     if d >= date.max:
         return start_utc, datetime.max
     end_utc = (start_ist + timedelta(days=1)).astimezone(UTC).replace(tzinfo=None)

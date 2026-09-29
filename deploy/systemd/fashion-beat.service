@@ -1,0 +1,23 @@
+[Unit]
+Description=Fashion Store Celery scheduler (exactly one instance)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+User=fashion
+Group=fashion
+WorkingDirectory=/srv/fashion/current/backend
+EnvironmentFile=/etc/fashion/backend.env
+StateDirectory=fashion-beat
+ExecStart=/srv/fashion/current/backend/.venv/bin/celery -A app.tasks.celery_app beat --loglevel=info --schedule=/var/lib/fashion-beat/schedule --pidfile=/var/lib/fashion-beat/beat.pid
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

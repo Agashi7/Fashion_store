@@ -482,9 +482,14 @@ def place_order(
     order_items: list[OrderItem] = []
     stock_before_by_variant: dict[str, int] = {}
     for item in cart.items:
-        stock_before_by_variant[item.variant_id] = db.get(ProductVariant, item.variant_id).stock_qty
+        existing_variant = db.get(ProductVariant, item.variant_id)
+        if existing_variant is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cart variant is no longer available")
+        stock_before_by_variant[item.variant_id] = existing_variant.stock_qty
         variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
         product = db.get(Product, variant.product_id)
+        if product is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cart product is no longer available")
         order_items.append(
             OrderItem(
                 order_id=order.id,
@@ -593,9 +598,11 @@ def place_order(
     if order.status == OrderStatus.CONFIRMED:
         notify_order_status(db, order)  # only after commit — see notifications.py
     for variant_id, stock_before in stock_before_by_variant.items():
-        variant = db.get(ProductVariant, variant_id)
-        product = db.get(Product, variant.product_id)
-        maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
+        current_variant = db.get(ProductVariant, variant_id)
+        if current_variant is not None:
+            current_product = db.get(Product, current_variant.product_id)
+            if current_product is not None:
+                maybe_alert_low_stock(db, current_variant, current_product, stock_before=stock_before)
     return order
 
 
@@ -643,7 +650,10 @@ def create_manual_order(
     subtotal = Decimal("0")
     stock_before_by_variant: dict[str, int] = {}
     for item in payload.items:
-        stock_before_by_variant[item.variant_id] = db.get(ProductVariant, item.variant_id).stock_qty
+        existing_variant = db.get(ProductVariant, item.variant_id)
+        if existing_variant is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Variant not found")
+        stock_before_by_variant[item.variant_id] = existing_variant.stock_qty
         variant = _deduct_stock_or_raise(db, item.variant_id, item.quantity)
         subtotal += Decimal(str(variant.price)) * item.quantity
         db.add(
@@ -715,7 +725,11 @@ def finalize_manual_order(db: Session, order: Order, stock_before_by_variant: di
         notify_order_status(db, order)
     for variant_id, stock_before in stock_before_by_variant.items():
         variant = db.get(ProductVariant, variant_id)
+        if variant is None:
+            continue
         product = db.get(Product, variant.product_id)
+        if product is None:
+            continue
         maybe_alert_low_stock(db, variant, product, stock_before=stock_before)
 
 

@@ -74,7 +74,8 @@ def update_settings(
         # `before` uses (never the raw payload) means a reviewer can see
         # *that* the payout account changed and to which masked number,
         # without this trail ever holding a real account number.
-        after["bank_details"] = service.masked_bank_details(updated).model_dump(mode="json")
+        masked = service.masked_bank_details(updated)
+        after["bank_details"] = masked.model_dump(mode="json") if masked is not None else None
     record_audit(
         db,
         staff=acting_staff,

@@ -2,7 +2,7 @@ import hashlib
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from jose import JWTError
+from jwt import PyJWTError as JWTError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session

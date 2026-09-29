@@ -301,10 +301,10 @@ def test_pincode_creation_does_not_persist_if_audit_logging_fails(monkeypatch):
     from sqlalchemy import create_engine, event
     from sqlalchemy.orm import sessionmaker
 
+    from app.core.security import hash_password
     from app.db.base_all import Base
     from app.modules.settings import router as settings_router
     from app.modules.staff.models import Staff, StaffRole
-    from app.core.security import hash_password
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
 

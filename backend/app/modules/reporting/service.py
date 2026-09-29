@@ -17,7 +17,7 @@ from datetime import date, timedelta
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
-from sqlalchemy import extract, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.export_safety import sanitize_export_cell
@@ -288,14 +288,16 @@ def _current_year_monthly_revenue(db: Session) -> list[MonthlyRevenueOut]:
     sales report's line-item revenue below, which excludes tax/shipping/
     discount). Months with no real orders yet show as a real 0, not
     omitted — a fresh year renders as a flat set of bars, not a gap."""
-    year = utcnow().year
-    rows = db.execute(
-        select(extract("month", Order.created_at), func.coalesce(func.sum(Order.total), 0))
-        .where(extract("year", Order.created_at) == year, _COUNTS_AS_SALE)
-        .group_by(extract("month", Order.created_at))
-    ).all()
-    revenue_by_month = {int(month): float(revenue) for month, revenue in rows}
-    return [MonthlyRevenueOut(month=f"{year}-{m:02d}", revenue=revenue_by_month.get(m, 0.0)) for m in range(1, 13)]
+    year = (utcnow() + timedelta(hours=5, minutes=30)).year
+    result = []
+    for month in range(1, 13):
+        start, _ = ist_date_to_utc_bounds(date(year, month, 1))
+        end, _ = ist_date_to_utc_bounds(date(year + (month == 12), month % 12 + 1, 1))
+        revenue = db.execute(select(func.coalesce(func.sum(Order.total), 0)).where(
+            Order.created_at >= start, Order.created_at < end, _COUNTS_AS_SALE,
+        )).scalar_one()
+        result.append(MonthlyRevenueOut(month=f"{year}-{month:02d}", revenue=float(revenue)))
+    return result
 
 
 def _current_year_revenue_by_category(db: Session) -> list[CategorySalesOut]:
@@ -303,7 +305,9 @@ def _current_year_revenue_by_category(db: Session) -> list[CategorySalesOut]:
     adaptation of a reference dashboard's category legend (which named
     generic apparel categories this store doesn't sell) to this store's
     own real category tree."""
-    year = utcnow().year
+    year = (utcnow() + timedelta(hours=5, minutes=30)).year
+    year_start, _ = ist_date_to_utc_bounds(date(year, 1, 1))
+    year_end, _ = ist_date_to_utc_bounds(date(year + 1, 1, 1))
     stmt = (
         select(
             Category.id, Category.name,
@@ -315,7 +319,7 @@ def _current_year_revenue_by_category(db: Session) -> list[CategorySalesOut]:
         .join(ProductVariant, OrderItem.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
         .join(Category, Product.category_id == Category.id)
-        .where(extract("year", Order.created_at) == year, _COUNTS_AS_SALE)
+        .where(Order.created_at >= year_start, Order.created_at < year_end, _COUNTS_AS_SALE)
         .group_by(Category.id, Category.name)
         .order_by(func.sum(OrderItem.price_at_purchase * OrderItem.quantity).desc())
     )

@@ -1,0 +1,25 @@
+[Unit]
+Description=Fashion Store Next.js server
+After=network-online.target fashion-api.service
+Wants=network-online.target
+
+[Service]
+User=fashion
+Group=fashion
+WorkingDirectory=/srv/fashion/current/frontend
+EnvironmentFile=/etc/fashion/frontend.env
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/fashion/current/frontend/.next/cache
+ReadWritePaths=/srv/fashion/current/frontend/.next/server/app
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

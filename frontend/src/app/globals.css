@@ -8,6 +8,9 @@
  * rather than hardcoding colors at call sites throughout the app.
  */
 :root {
+  --font-geist-sans: "Geist Variable", Arial, sans-serif;
+  --font-geist-mono: "Geist Mono Variable", monospace;
+  --font-cormorant: "Cormorant Garamond Variable";
   --color-bg: #FAF9F6;
   --color-surface: #FFFFFF;
   --color-line: #E4E1D8;

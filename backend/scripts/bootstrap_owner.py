@@ -6,12 +6,13 @@ The very first Owner has to come from somewhere outside the API, which is
 this script. Run once against a fresh database:
 
     python -m scripts.bootstrap_owner --name "..." --phone "+91..." \
-        --email owner@example.com --password '...'
+        --email owner@example.com
 
 Refuses to run if any staff row already exists, so it can't be replayed to
 mint a rogue second Owner.
 """
 import argparse
+import getpass
 import sys
 
 from app.core.security import hash_password
@@ -40,6 +41,11 @@ if __name__ == "__main__":
     parser.add_argument("--name", required=True)
     parser.add_argument("--phone", required=True)
     parser.add_argument("--email", default=None)
-    parser.add_argument("--password", required=True)
+    parser.add_argument("--password", help="Prefer the interactive prompt to avoid shell-history exposure")
     args = parser.parse_args()
-    bootstrap(name=args.name, phone=args.phone, email=args.email, password=args.password)
+    password = args.password or getpass.getpass("Owner password: ")
+    if len(password) < 12 or len(password.encode("utf-8")) > 72:
+        parser.error("Owner password must have at least 12 characters and at most 72 UTF-8 bytes")
+    if not args.password and password != getpass.getpass("Confirm owner password: "):
+        parser.error("Passwords do not match")
+    bootstrap(name=args.name, phone=args.phone, email=args.email, password=password)

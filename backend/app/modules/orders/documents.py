@@ -23,6 +23,17 @@ _TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 _env = Environment(loader=FileSystemLoader(_TEMPLATES_DIR), autoescape=True)
 
 
+def _deny_resource_fetch(url, *args, **kwargs):
+    # These templates are text-only with inline CSS. No document render
+    # needs network access or local files, including URLs introduced by
+    # a future template edit. Keep the renderer isolated from both.
+    raise ValueError("External PDF resources are disabled")
+
+
+def _render_pdf(html: str) -> bytes:
+    return HTML(string=html, url_fetcher=_deny_resource_fetch).write_pdf(presentational_hints=False)
+
+
 def _common_context(db: Session, order: Order) -> dict:
     address = order_service.get_display_address(db, order)
     settings_row = get_or_create_settings(db)
@@ -38,12 +49,12 @@ def _common_context(db: Session, order: Order) -> dict:
 
 def render_invoice_pdf(db: Session, order: Order) -> bytes:
     html = _env.get_template("invoice.html").render(**_common_context(db, order))
-    return HTML(string=html).write_pdf()
+    return _render_pdf(html)
 
 
 def render_packing_slip_pdf(db: Session, order: Order) -> bytes:
     html = _env.get_template("packing_slip.html").render(**_common_context(db, order))
-    return HTML(string=html).write_pdf()
+    return _render_pdf(html)
 
 
 def render_shipping_label_pdf(db: Session, order: Order) -> bytes:
@@ -52,4 +63,4 @@ def render_shipping_label_pdf(db: Session, order: Order) -> bytes:
     context["payment_type"] = payment.payment_type.value if payment else None
     context["cod_amount_due"] = float(order.total) if payment and payment.payment_type.value == "cod" else 0.0
     html = _env.get_template("shipping_label.html").render(**context)
-    return HTML(string=html).write_pdf()
+    return _render_pdf(html)

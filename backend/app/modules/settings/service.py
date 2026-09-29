@@ -100,7 +100,7 @@ def create_pincode(db: Session, payload: ServiceablePincodeIn) -> ServiceablePin
             db.add(row)
             db.flush()
     except IntegrityError:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This pincode is already configured")
+        raise HTTPException(status.HTTP_409_CONFLICT, "This pincode is already configured") from None
     db.refresh(row)
     return row
 

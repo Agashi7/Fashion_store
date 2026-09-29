@@ -143,7 +143,7 @@ def _import_row(db: Session, row: dict) -> _RowResult:
 
     variant = db.execute(select(ProductVariant).where(ProductVariant.sku == sku)).scalar_one_or_none()
     variant_created = variant is None
-    price_before = None if variant_created else float(variant.price)
+    price_before = None if variant is None else float(variant.price)
     price_after = _parse_positive_price(row["price"], field_name="price")
     variant_fields = {
         "product_id": product.id,

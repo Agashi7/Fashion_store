@@ -21,7 +21,13 @@ from app.modules.audit.service import record_audit
 from app.modules.customers.models import Customer
 from app.modules.staff.models import Staff
 from app.modules.wallet import service
-from app.modules.wallet.schemas import WalletAdjustIn, WalletCustomerStatementOut, WalletStatementOut
+from app.modules.wallet.schemas import (
+    WalletAdjustIn,
+    WalletCustomerLedgerOut,
+    WalletCustomerStatementOut,
+    WalletLedgerOut,
+    WalletStatementOut,
+)
 
 router = APIRouter(prefix="/wallet", tags=["wallet"])
 
@@ -29,7 +35,7 @@ router = APIRouter(prefix="/wallet", tags=["wallet"])
 def _statement(db: Session, customer: Customer, *, limit: int = 100, offset: int = 0) -> WalletStatementOut:
     entries, total = service.list_wallet_ledger(db, customer.id, limit=limit, offset=offset)
     return WalletStatementOut(
-        customer_id=customer.id, balance=float(customer.wallet_balance), entries=entries, total_entries=total
+        customer_id=customer.id, balance=float(customer.wallet_balance), entries=[WalletLedgerOut.model_validate(row) for row in entries], total_entries=total
     )
 
 
@@ -44,7 +50,7 @@ def get_my_wallet(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     entries, total = service.list_wallet_ledger(db, customer.id, limit=limit, offset=offset)
     return WalletCustomerStatementOut(
-        customer_id=customer.id, balance=float(customer.wallet_balance), entries=entries, total_entries=total
+        customer_id=customer.id, balance=float(customer.wallet_balance), entries=[WalletCustomerLedgerOut.model_validate(row) for row in entries], total_entries=total
     )
 
 

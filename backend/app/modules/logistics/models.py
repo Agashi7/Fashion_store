@@ -14,6 +14,7 @@ on the Order model, not here — this table only tracks the cash side.
 """
 import enum
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -43,9 +44,9 @@ class CODRemittance(UUIDPKMixin, TimestampMixin, Base):
     order_id: Mapped[str] = mapped_column(
         String(UUID_LENGTH), ForeignKey("orders.id"), nullable=False, unique=True, index=True
     )
-    collected_amount: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    collected_amount: Mapped[Decimal | float | None] = mapped_column(Numeric(10, 2), nullable=True)
     collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
-    remitted_amount: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    remitted_amount: Mapped[Decimal | float | None] = mapped_column(Numeric(10, 2), nullable=True)
     remitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     # Snapshot, independent of orders.courier_partner: a shipment can be
     # re-assigned to a different courier after collection, and this table

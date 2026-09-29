@@ -6,15 +6,20 @@ is considered working; a raised exception anywhere must reach Sentry.
 from contextlib import asynccontextmanager
 
 import sentry_sdk
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
+from app.core.redis import get_redis
 from app.core.sentry import init_sentry
+from app.db.session import get_db
 
 settings = get_settings()
 configure_logging()
@@ -133,7 +138,16 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 @app.get("/health", tags=["health"])
 def health() -> dict:
-    """Liveness/readiness probe. Polled by the deploy pipeline (Master Plan
-    §9) and the production uptime cron (Reconciled Spec, Logging &
-    Observability)."""
+    """Process liveness only. Deployment/traffic checks must use /ready."""
     return {"status": "ok"}
+
+
+@app.get("/ready", tags=["health"])
+def ready(db: Session = Depends(get_db)) -> JSONResponse:
+    """Check mandatory dependencies without disclosing connection details."""
+    try:
+        db.execute(text("SELECT 1"))
+        get_redis().ping()
+    except (SQLAlchemyError, RedisError):
+        return JSONResponse(status_code=503, content={"status": "unavailable"}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content={"status": "ok"}, headers={"Cache-Control": "no-store"})

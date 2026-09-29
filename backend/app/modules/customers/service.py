@@ -10,11 +10,12 @@ import json
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from fastapi import HTTPException, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
-from jose import JWTError
+from jwt import PyJWTError as JWTError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -170,7 +171,7 @@ def _consume_otp(db: Session, *, phone: str, otp: str) -> None:
     phone = normalize_phone(phone)
     r = get_redis()
     fail_key = f"{_OTP_VERIFY_FAIL_PREFIX}{phone}"
-    failed = int(r.get(fail_key) or 0)
+    failed = int(cast(str | None, r.get(fail_key)) or 0)
     if failed >= settings.OTP_MAX_FAILED_VERIFY_PER_WINDOW:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many incorrect attempts. Please try again later."
@@ -402,7 +403,7 @@ def complete_google_signup(db: Session, *, signup_token: str, phone: str, otp: s
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "This sign-up has expired. Please try Google Sign-In again."
         )
-    data = json.loads(raw)
+    data = json.loads(cast(str, raw))
     email, name = data["email"], data.get("name")
 
     # A guest row may already exist for this phone (checkout, WhatsApp

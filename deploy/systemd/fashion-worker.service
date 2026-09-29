@@ -1,0 +1,24 @@
+[Unit]
+Description=Fashion Store Celery worker
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=fashion
+Group=fashion
+WorkingDirectory=/srv/fashion/current/backend
+EnvironmentFile=/etc/fashion/backend.env
+ExecStart=/srv/fashion/current/backend/.venv/bin/celery -A app.tasks.celery_app worker --loglevel=info --concurrency=2
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=900
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

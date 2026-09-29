@@ -9,9 +9,8 @@ discount from `coupons.service.validate_coupon`, tax from
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session
-
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.modules.cart.checkout_schemas import CheckoutQuoteIn, CheckoutQuoteOut
 from app.modules.cart.models import Cart

@@ -322,6 +322,6 @@ async def request_return(
     if photo is not None:
         contents = await read_and_validate_image_upload(photo)
         photo_url = upload_image(contents, folder=f"returns/{order_id}")
-    return returns_service.request_return(
+    return ReturnOut.model_validate(returns_service.request_return(
         db, order=order, customer_id=customer.id, order_item_id=order_item_id, reason=reason, photo_url=photo_url,
-    )
+    ))

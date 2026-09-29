@@ -5,7 +5,7 @@ sessions/devices") — every endpoint here requires a real customer
 account via `get_current_customer`, unlike cart, which also supports
 guests.
 """
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db
@@ -35,7 +35,10 @@ def add_to_wishlist(
     # genuine new save can 201 and an update to an existing one 200.
     item, created = service.add_to_wishlist(db, customer_id=customer.id, payload=payload)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-    return service.wishlist_item_out(db, item)
+    result = service.wishlist_item_out(db, item)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Wishlist product is no longer available")
+    return result
 
 
 @router.delete("/{wishlist_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -2,14 +2,19 @@ name: backend-ci
 
 on:
   push:
-    branches: [main]
     paths:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
+      - "deploy/**"
   pull_request:
     paths:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
+      - "deploy/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -22,7 +27,7 @@ env:
   CUSTOMER_JWT_SECRET: ci-customer-secret-32-characters-min
   STAFF_JWT_SECRET: ci-staff-secret-32-characters-minimum
   FIELD_ENCRYPTION_KEY: ci-field-encryption-key-32-chars-min
-  DATABASE_URL: sqlite:///./ci.db
+  DATABASE_URL: postgresql+psycopg2://fashion:ci-only-password@localhost:5432/fashion_ci
   REDIS_URL: redis://localhost:6379/0
   CELERY_BROKER_URL: memory://
   CELERY_RESULT_BACKEND: cache+memory://
@@ -30,6 +35,24 @@ env:
 jobs:
   lint-test-migrate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fashion
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: fashion_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fashion -d fashion_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -40,20 +63,28 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core fonts-noto-core
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Dependency vulnerability check
+        run: pip-audit --progress-spinner off
 
       - name: Lint (ruff)
         run: ruff check app tests scripts
 
       - name: Type check (mypy)
         run: mypy app
-        continue-on-error: true # tighten to required once module coverage grows
 
       - name: Run tests
-        run: pytest -q --cov=app --cov-report=term-missing
+        run: python -m pytest -q --cov=app --cov-report=term-missing
 
       - name: Migration drift check
         run: |
-          rm -f ci.db
           alembic upgrade head
           alembic check
+
+      - name: PostgreSQL and worker smoke tests
+        run: python -m scripts.production_smoke

@@ -208,6 +208,8 @@ def record_remittance(db: Session, order_id: str, *, remitted_amount: float) -> 
             "Cannot record a remittance before the COD amount has been marked collected, "
             "or after a discrepancy has already been recorded for it",
         )
+    if remittance.collected_amount is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The collected amount is missing")
     remitted = _round2(remitted_amount)
     expected = expected_collection_amount(db, order)
     remittance.remitted_amount = remitted

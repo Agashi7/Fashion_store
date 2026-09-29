@@ -391,6 +391,7 @@ def update_variant(
     acting_staff: Staff = Depends(require_any_staff),
 ):
     before = db.get(ProductVariant, variant_id)
+    price_before = float(before.price) if before is not None else None
     before_snapshot = (
         {
             "size": before.size, "color": before.color, "price": float(before.price),
@@ -408,12 +409,12 @@ def update_variant(
     product = service.get_product_or_404(db, variant.product_id)
     # Fired only now, after the price change and its audit row are both
     # durable — see service.py::update_variant's own comment on why this
-    # used to fire too early. Compared against `before_snapshot`'s
-    # already-captured price, not `before.price` itself: `before` and
+    # used to fire too early. Compared against `price_before`, not
+    # `before.price` itself: `before` and
     # `variant` are the same identity-mapped row, so by now `before.price`
     # would already reflect the *new* price, not the one being compared
     # against.
-    if before_snapshot is not None and payload.price is not None and payload.price < before_snapshot["price"]:
+    if price_before is not None and payload.price is not None and payload.price < price_before:
         notify_discount_alerts(db, variant, new_price=float(variant.price))
     return service.variant_out(variant, product.low_stock_threshold)
 

@@ -28,12 +28,12 @@ def list_cod_remittances(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[CODRemittanceOut]:
-    return service.list_remittances(db, status_filter=remittance_status, limit=limit, offset=offset)
+    return [CODRemittanceOut.model_validate(row) for row in service.list_remittances(db, status_filter=remittance_status, limit=limit, offset=offset)]
 
 
 @router.get("/cod-remittances/{order_id}", response_model=CODRemittanceOut)
 def get_cod_remittance(order_id: str, db: Session = Depends(get_db)) -> CODRemittanceOut:
-    return service.get_remittance_out(db, order_id)
+    return CODRemittanceOut.model_validate(service.get_remittance_out(db, order_id))
 
 
 @router.post("/cod-remittances/{order_id}/collect", response_model=CODRemittanceOut)
@@ -51,7 +51,7 @@ def mark_cod_collected(
         after={"collected_amount": payload.collected_amount, "courier_partner": payload.courier_partner},
     )
     db.commit()
-    return result
+    return CODRemittanceOut.model_validate(result)
 
 
 @router.post("/cod-remittances/{order_id}/remit", response_model=CODRemittanceOut)
@@ -67,4 +67,4 @@ def record_cod_remittance(
         after={"remitted_amount": payload.remitted_amount, "status": result["status"].value},
     )
     db.commit()
-    return result
+    return CODRemittanceOut.model_validate(result)

@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
@@ -162,6 +163,39 @@ class Settings(BaseSettings):
         # never something a real deployment should boot with.
         if self.ENVIRONMENT in ("staging", "production") and not self.CORS_ORIGINS:
             raise ValueError("CORS_ORIGINS must be set explicitly in staging/production")
+        if self.ENVIRONMENT == "production":
+            if self.DEBUG or self.SQL_ECHO:
+                raise ValueError("DEBUG and SQL_ECHO must be disabled in production")
+            secrets = (self.CUSTOMER_JWT_SECRET, self.STAFF_JWT_SECRET, self.FIELD_ENCRYPTION_KEY)
+            if len(set(secrets)) != 3 or any(
+                len(set(secret)) < 10 or any(marker in secret.lower() for marker in ("changeme", "test-", "ci-", "please-ignore"))
+                for secret in secrets
+            ):
+                raise ValueError("Production requires three distinct, randomly generated security secrets")
+            if self.JWT_ALGORITHM != "HS256":
+                raise ValueError("This deployment uses HS256 signing secrets")
+            database = make_url(self.DATABASE_URL)
+            if database.get_backend_name() != "postgresql" or database.username == "postgres":
+                raise ValueError("Production requires PostgreSQL with a dedicated database role")
+            for origin in self.CORS_ORIGINS:
+                if origin.scheme != "https" or origin.host in ("localhost", "127.0.0.1") or origin.path not in (None, "/") or origin.query or origin.fragment or origin.username:
+                    raise ValueError("Production CORS_ORIGINS must be HTTPS origins, without credentials, paths or queries")
+            for name in ("REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+                if not getattr(self, name).startswith(("redis://", "rediss://")):
+                    raise ValueError(f"{name} must use Redis in production")
+            required = (
+                "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
+                "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_APP_SECRET",
+                "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "SMTP_HOST", "SMTP_FROM_ADDRESS",
+                "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET",
+            )
+            missing = [name for name in required if not getattr(self, name).strip()]
+            if missing:
+                raise ValueError(f"Missing production integrations: {', '.join(missing)}")
+            if not self.RAZORPAY_KEY_ID.startswith("rzp_live_"):
+                raise ValueError("Production requires a live Razorpay key; use staging for test payments")
+            if not self.SMTP_USE_TLS or self.SMTP_FROM_ADDRESS.endswith("@example.com"):
+                raise ValueError("Production email requires TLS and a real sender address")
         return self
 
     @field_validator("ENABLE_DOCS")

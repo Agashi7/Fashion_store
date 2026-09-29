@@ -262,7 +262,7 @@ def test_change_own_password_succeeds_and_old_password_stops_working(client, db_
 
 
 def test_owner_can_reset_another_staffs_password(client, db_session):
-    owner = _make_staff(db_session, phone="+919000000711", role=StaffRole.OWNER, password="ownerpass123")
+    _make_staff(db_session, phone="+919000000711", role=StaffRole.OWNER, password="ownerpass123")
     target = _make_staff(db_session, phone="+919000000712", password="oldpassword123")
 
     resp = client.post(
@@ -284,7 +284,7 @@ def test_owner_can_reset_another_staffs_password(client, db_session):
 
 
 def test_non_owner_cannot_reset_someone_elses_password(client, db_session):
-    staff_member = _make_staff(db_session, phone="+919000000713", role=StaffRole.STAFF, password="clerkpass123")
+    _make_staff(db_session, phone="+919000000713", role=StaffRole.STAFF, password="clerkpass123")
     other = _make_staff(db_session, phone="+919000000714", password="oldpassword123")
 
     resp = client.post(
@@ -304,7 +304,7 @@ def test_non_owner_cannot_reset_someone_elses_password(client, db_session):
 
 
 def test_create_staff_duplicate_email_rejected_cleanly(client, db_session):
-    owner = _make_staff(db_session, phone="+919000000715", role=StaffRole.OWNER, password="ownerpass123")
+    _make_staff(db_session, phone="+919000000715", role=StaffRole.OWNER, password="ownerpass123")
     resp = client.post(
         "/api/v1/staff/auth/login", json={"identifier": "+919000000715", "password": "ownerpass123"}
     )
@@ -324,7 +324,7 @@ def test_create_staff_duplicate_email_rejected_cleanly(client, db_session):
 
 
 def test_update_staff_duplicate_email_rejected_cleanly(client, db_session):
-    owner = _make_staff(db_session, phone="+919000000718", role=StaffRole.OWNER, password="ownerpass123")
+    _make_staff(db_session, phone="+919000000718", role=StaffRole.OWNER, password="ownerpass123")
     resp = client.post(
         "/api/v1/staff/auth/login", json={"identifier": "+919000000718", "password": "ownerpass123"}
     )
@@ -340,7 +340,7 @@ def test_update_staff_duplicate_email_rejected_cleanly(client, db_session):
 
 
 def test_create_staff_normalizes_phone_and_catches_reformatted_duplicates(client, db_session):
-    owner = _make_staff(db_session, phone="+919000000721", role=StaffRole.OWNER, password="ownerpass123")
+    _make_staff(db_session, phone="+919000000721", role=StaffRole.OWNER, password="ownerpass123")
     resp = client.post(
         "/api/v1/staff/auth/login", json={"identifier": "+919000000721", "password": "ownerpass123"}
     )
@@ -363,7 +363,7 @@ def test_create_staff_normalizes_phone_and_catches_reformatted_duplicates(client
 
 
 def test_create_staff_rejects_overlong_fields(client, db_session):
-    owner = _make_staff(db_session, phone="+919000000723", role=StaffRole.OWNER, password="ownerpass123")
+    _make_staff(db_session, phone="+919000000723", role=StaffRole.OWNER, password="ownerpass123")
     resp = client.post(
         "/api/v1/staff/auth/login", json={"identifier": "+919000000723", "password": "ownerpass123"}
     )

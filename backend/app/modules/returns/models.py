@@ -13,6 +13,7 @@ REFUNDED — see the ReturnStatus.APPROVED note below.
 """
 import enum
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -50,6 +51,9 @@ class RefundType(str, enum.Enum):
 
 class Return(UUIDPKMixin, Base):
     __tablename__ = "returns"
+    if TYPE_CHECKING:
+        # Post-commit notification hand-off; not a persisted column.
+        _pending_restock_variant_id: str | None
     # REV-2 — "at most one active return per order item" was only ever
     # enforced in Python (returns/service.py::request_return's own
     # select-then-insert check), never at the database. A pentest pass
