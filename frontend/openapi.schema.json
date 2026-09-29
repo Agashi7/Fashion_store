@@ -5288,23 +5288,58 @@
                 ],
                 "summary": "Get My Wallet",
                 "operationId": "get_my_wallet_api_v1_wallet_get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 200,
+                            "minimum": 1,
+                            "default": 50,
+                            "title": "Limit"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 0,
+                            "title": "Offset"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "Successful Response",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/WalletStatementOut"
+                                    "$ref": "#/components/schemas/WalletCustomerStatementOut"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
                                 }
                             }
                         }
                     }
-                },
-                "security": [
-                    {
-                        "HTTPBearer": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/wallet/admin/customers/{customer_id}": {
@@ -5327,6 +5362,29 @@
                         "schema": {
                             "type": "string",
                             "title": "Customer Id"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 200,
+                            "minimum": 1,
+                            "default": 50,
+                            "title": "Limit"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 0,
+                            "title": "Offset"
                         }
                     }
                 ],
@@ -6881,6 +6939,54 @@
                 }
             }
         },
+        "/api/v1/marketing/broadcasts/{broadcast_id}/cancel": {
+            "post": {
+                "tags": [
+                    "marketing"
+                ],
+                "summary": "Cancel Broadcast",
+                "description": "A pentest pass found no way to call off a SCHEDULED broadcast\nbefore it sends \u2014 see marketing/service.py::cancel_broadcast.",
+                "operationId": "cancel_broadcast_api_v1_marketing_broadcasts__broadcast_id__cancel_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "broadcast_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Broadcast Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BroadcastOut"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/analytics/visit": {
             "post": {
                 "tags": [
@@ -6982,6 +7088,109 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/CustomerOverviewOut"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/whatsapp/webhook": {
+            "get": {
+                "tags": [
+                    "whatsapp"
+                ],
+                "summary": "Verify Webhook Subscription",
+                "operationId": "verify_webhook_subscription_api_v1_whatsapp_webhook_get",
+                "parameters": [
+                    {
+                        "name": "hub.mode",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "",
+                            "title": "Hub.Mode"
+                        }
+                    },
+                    {
+                        "name": "hub.verify_token",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "",
+                            "title": "Hub.Verify Token"
+                        }
+                    },
+                    {
+                        "name": "hub.challenge",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "",
+                            "title": "Hub.Challenge"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "whatsapp"
+                ],
+                "summary": "Receive Webhook",
+                "operationId": "receive_webhook_api_v1_whatsapp_webhook_post",
+                "parameters": [
+                    {
+                        "name": "x-hub-signature-256",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "",
+                            "title": "X-Hub-Signature-256"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "title": "Response Receive Webhook Api V1 Whatsapp Webhook Post"
                                 }
                             }
                         }
@@ -7286,11 +7495,14 @@
                 "properties": {
                     "delta": {
                         "type": "integer",
+                        "maximum": 100000.0,
+                        "minimum": -100000.0,
                         "title": "Delta",
-                        "description": "Negative for a physical-shop sale, positive for a restock/correction"
+                        "description": "Negative for a physical-shop sale, positive for a restock/correction \u2014 never 0"
                     },
                     "reason": {
                         "type": "string",
+                        "minLength": 1,
                         "title": "Reason"
                     }
                 },
@@ -7937,7 +8149,8 @@
                     "scheduled",
                     "sending",
                     "sent",
-                    "failed"
+                    "failed",
+                    "cancelled"
                 ],
                 "title": "BroadcastStatus"
             },
@@ -13932,11 +14145,13 @@
                     },
                     "amount": {
                         "type": "number",
+                        "maximum": 1000000.0,
                         "exclusiveMinimum": 0.0,
                         "title": "Amount"
                     },
                     "reason": {
                         "type": "string",
+                        "maxLength": 500,
                         "minLength": 1,
                         "title": "Reason"
                     }
@@ -13948,6 +14163,88 @@
                     "reason"
                 ],
                 "title": "WalletAdjustIn"
+            },
+            "WalletCustomerLedgerOut": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "title": "Id"
+                    },
+                    "customer_id": {
+                        "type": "string",
+                        "title": "Customer Id"
+                    },
+                    "order_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Order Id"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/WalletTransactionType"
+                    },
+                    "amount": {
+                        "type": "number",
+                        "title": "Amount"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "title": "Reason"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Created At"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "customer_id",
+                    "order_id",
+                    "type",
+                    "amount",
+                    "reason",
+                    "created_at"
+                ],
+                "title": "WalletCustomerLedgerOut",
+                "description": "Customer-facing ledger row \u2014 deliberately omits created_by_staff_id,\nwhich would leak internal staff identifiers to shoppers."
+            },
+            "WalletCustomerStatementOut": {
+                "properties": {
+                    "customer_id": {
+                        "type": "string",
+                        "title": "Customer Id"
+                    },
+                    "balance": {
+                        "type": "number",
+                        "title": "Balance"
+                    },
+                    "entries": {
+                        "items": {
+                            "$ref": "#/components/schemas/WalletCustomerLedgerOut"
+                        },
+                        "type": "array",
+                        "title": "Entries"
+                    },
+                    "total_entries": {
+                        "type": "integer",
+                        "title": "Total Entries",
+                        "default": 0
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "customer_id",
+                    "balance",
+                    "entries"
+                ],
+                "title": "WalletCustomerStatementOut"
             },
             "WalletLedgerOut": {
                 "properties": {
@@ -14027,6 +14324,11 @@
                         },
                         "type": "array",
                         "title": "Entries"
+                    },
+                    "total_entries": {
+                        "type": "integer",
+                        "title": "Total Entries",
+                        "default": 0
                     }
                 },
                 "type": "object",

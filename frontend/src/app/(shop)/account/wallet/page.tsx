@@ -52,6 +52,11 @@ export default function WalletPage() {
                 ))}
               </ul>
             )}
+            {statement.total_entries > statement.entries.length && (
+              <p className="text-xs text-ink-soft">
+                Showing your {statement.entries.length} most recent of {statement.total_entries} transactions.
+              </p>
+            )}
           </div>
         </>
       )}

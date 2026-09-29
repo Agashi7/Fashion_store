@@ -107,7 +107,7 @@ def test_list_wallet_ledger_orders_newest_first(db_session):
     )
     db_session.commit()
 
-    entries = wallet_service.list_wallet_ledger(db_session, customer.id)
+    entries, _total = wallet_service.list_wallet_ledger(db_session, customer.id)
     assert [e.reason for e in entries] == ["Second", "First"]
     assert all(isinstance(e, WalletLedger) for e in entries)
 

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.rate_limit import bump_and_check
 from app.core.redis import get_redis
 from app.core.security import (
     TokenAudience,
@@ -52,11 +53,9 @@ _STAFF_LOGIN_RATE_PREFIX = "staff_login_rate:"
 
 
 def _check_and_bump_staff_login_rate_limit(identifier: str) -> None:
-    r = get_redis()
-    key = f"{_STAFF_LOGIN_RATE_PREFIX}{identifier.strip().lower()}"
-    count = r.incr(key)
-    if count == 1:
-        r.expire(key, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS)
+    count = bump_and_check(
+        _STAFF_LOGIN_RATE_PREFIX, identifier.strip().lower(), window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    )
     if count > settings.LOGIN_MAX_ATTEMPTS_PER_WINDOW:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

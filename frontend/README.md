@@ -5365,6 +5365,46 @@ ones with cascading dependents in `cod_remittances`, `whatsapp_logs`,
 `cart_items`, and `addresses` that needed deleting in the right order)
 cleaned up, zero left behind.
 
+## Architecture notes (Phase F71 — Closing the findings earlier rounds left open)
+
+A sweep of the README for every "noted, not fixed" item found most were
+already closed by later rounds; what genuinely remained, plus one gap
+this sweep exposed in F70's own work, is closed here. LOW — the OTP,
+customer-login and staff-login rate limiters still used the plain
+`INCR`-then-`EXPIRE` pattern F62 had already fixed in analytics and the
+contact form (a crash between the two calls leaves a counter with no TTL,
+locking that key out forever); all three now use the shared atomic
+`bump_and_check` (`SET NX EX` then `INCR`). `POST /customers/register`'s
+409 on an existing email/phone is an account-enumeration oracle; a fully
+non-enumerable flow would need verification before any response (a UX
+change), so it is throttled instead: a per-IP cap
+(`REGISTER_MAX_PER_IP_PER_WINDOW`, 10/hour) makes bulk harvesting
+impractical while keeping the immediate clear error a real shopper needs.
+Wallet W3-W7 leftovers: `WalletAdjustIn` gained an upper bound on
+`amount` (1,000,000), a `max_length` on `reason` (500) and a
+blank-after-strip check; `GET /wallet` and the admin statement are
+paginated (`limit`/`offset`, `total_entries`); and a customer's own
+statement now uses a separate `WalletCustomerStatementOut` that omits
+`created_by_staff_id`, so internal staff ids no longer reach shoppers
+(the admin view keeps it). Reviews admin: the Publish/Unpublish actions
+on approved/rejected reviews, which the backend always 409s (moderation
+accepts only pending reviews), are removed rather than left as dead
+affordances. Regenerating the API types also surfaced a real miss from
+F70 — the Marketing admin page's status maps didn't know the new
+`cancelled` broadcast status (a `tsc` error) and had no way to use the
+new cancel endpoint; it now labels/filters `cancelled` and shows a
+Cancel button on scheduled campaigns. 10 new regression tests in
+`test_open_findings_pentest.py`; the limiter fix was reverted and
+confirmed to reproduce its exact symptom (a simulated crash between
+INCR and EXPIRE) before being restored. 775 backend tests, `tsc
+--noEmit` and `eslint` all pass. No migration. Verified live against the
+real API, Postgres and Redis: the 11th registration from one IP got a
+real 429 and the counter carried a real TTL; test rows cleaned up, zero
+left behind. Still deliberately open, needing product decisions: no admin
+product-image delete endpoint, write-only category Tamil fields, the
+admin top-nav overflow below desktop width, and the accepted
+deleted-phone coupon-reset trade-off (F59).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7233,3 +7273,11 @@ cleaned up, zero left behind.
       Verified live end-to-end against the real running API, a real
       Celery worker, and real Postgres/Redis — all self-created rows
       cleaned up, zero left behind.
+- [x] **F71 — Closed the findings earlier rounds left open**: the
+      OTP/customer-login/staff-login rate limiters moved to the atomic
+      shared counter; registration throttled per IP against account
+      enumeration; wallet adjust bounds, paginated statements and no
+      staff-id leak to customers; dead Reviews Publish/Unpublish actions
+      removed; and the Marketing page taught the `cancelled` status and
+      the cancel endpoint F70 added on the backend only. 10 new tests,
+      775 backend tests pass, verified live. No migration.

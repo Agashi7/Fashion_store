@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # shape as OTP's own rate limit, applied per-email.
     LOGIN_MAX_ATTEMPTS_PER_WINDOW: int = 5
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 600  # 10 minutes
+    REGISTER_MAX_PER_IP_PER_WINDOW: int = 10
+    REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
     # --- Wishlist alerts (Module 1.8) ---
     # A pentest pass found each 0->positive stock transition or price

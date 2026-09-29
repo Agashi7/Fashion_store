@@ -11,7 +11,7 @@ of its ledger entries.
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.modules.customers.models import Customer
@@ -84,13 +84,19 @@ def post_wallet_entry(
     return entry
 
 
-def list_wallet_ledger(db: Session, customer_id: str) -> list[WalletLedger]:
+def list_wallet_ledger(
+    db: Session, customer_id: str, *, limit: int = 100, offset: int = 0
+) -> tuple[list[WalletLedger], int]:
+    base = WalletLedger.customer_id == customer_id
+    total = db.execute(select(func.count()).select_from(WalletLedger).where(base)).scalar_one()
     stmt = (
         select(WalletLedger)
-        .where(WalletLedger.customer_id == customer_id)
-        .order_by(WalletLedger.created_at.desc())
+        .where(base)
+        .order_by(WalletLedger.created_at.desc(), WalletLedger.id)
+        .limit(limit)
+        .offset(offset)
     )
-    return list(db.execute(stmt).scalars().all())
+    return list(db.execute(stmt).scalars().all()), total
 
 
 def get_customer_or_404(db: Session, customer_id: str) -> Customer:

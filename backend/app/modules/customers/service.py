@@ -18,6 +18,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.rate_limit import bump_and_check
 from app.core.redis import get_redis
 from app.core.security import TokenAudience, TokenType, create_token, hash_password, verify_password
 from app.core.time import utcnow
@@ -76,11 +77,7 @@ def _hash_otp(otp: str, phone: str) -> str:
 def _check_and_bump_rate_limit(phone: str) -> None:
     """Max OTP_MAX_PER_PHONE_PER_WINDOW requests per phone per
     OTP_RATE_LIMIT_WINDOW_SECONDS, enforced atomically in Redis."""
-    r = get_redis()
-    key = f"{_OTP_RATE_PREFIX}{phone}"
-    count = r.incr(key)
-    if count == 1:
-        r.expire(key, settings.OTP_RATE_LIMIT_WINDOW_SECONDS)
+    count = bump_and_check(_OTP_RATE_PREFIX, phone, window_seconds=settings.OTP_RATE_LIMIT_WINDOW_SECONDS)
     if count > settings.OTP_MAX_PER_PHONE_PER_WINDOW:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -170,6 +167,25 @@ def verify_otp(db: Session, *, phone: str, otp: str) -> Customer:
     return _get_or_create_customer(db, phone=phone, mark_verified=True)
 
 
+_REGISTER_RATE_PREFIX = "register_rate:"
+
+
+def check_register_rate_limit(ip: str | None) -> None:
+    """Per-IP cap on registration attempts. `register_email_password`'s 409
+    on an existing email/phone is an account-enumeration oracle; a fully
+    non-enumerable flow would need email/phone verification before any
+    response, which is a UX change. Capping attempts per IP makes bulk
+    harvesting impractical while keeping the immediate, clear error a
+    genuine shopper needs."""
+    if ip is None:
+        return
+    count = bump_and_check(
+        _REGISTER_RATE_PREFIX, ip, window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS
+    )
+    if count > settings.REGISTER_MAX_PER_IP_PER_WINDOW:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many registration attempts. Please try again later.")
+
+
 def register_email_password(db: Session, *, name: str, email: str, phone: str, password: str) -> Customer:
     phone = normalize_phone(phone)
     existing = db.execute(
@@ -197,11 +213,9 @@ def _check_and_bump_login_rate_limit(email: str) -> None:
     shape as `_check_and_bump_rate_limit` for OTP requests. A pentest
     pass found this path had no throttle at all: 15 wrong passwords in a
     row against a real account, all cleanly rejected with no lockout."""
-    r = get_redis()
-    key = f"{_LOGIN_RATE_PREFIX}{email.lower()}"
-    count = r.incr(key)
-    if count == 1:
-        r.expire(key, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS)
+    count = bump_and_check(
+        _LOGIN_RATE_PREFIX, email.lower(), window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    )
     if count > settings.LOGIN_MAX_ATTEMPTS_PER_WINDOW:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

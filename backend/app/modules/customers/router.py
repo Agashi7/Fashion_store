@@ -5,13 +5,14 @@ Module 5.
 """
 import hashlib
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db, require_any_staff
 from app.core.logging import get_logger
 from app.core.media import upload_image
+from app.core.rate_limit import client_ip
 from app.core.security import TokenAudience, TokenType, decode_token
 from app.core.time import utcnow
 from app.modules.cart import service as cart_service
@@ -96,7 +97,10 @@ def otp_verify(payload: OTPVerifyIn, db: Session = Depends(get_db)) -> CustomerT
 
 
 @router.post("/register", response_model=CustomerTokenResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: EmailRegisterIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
+def register(
+    payload: EmailRegisterIn, request: Request, db: Session = Depends(get_db)
+) -> CustomerTokenResponse:
+    service.check_register_rate_limit(client_ip(request))
     customer = service.register_email_password(
         db, name=payload.name, email=payload.email, phone=payload.phone, password=payload.password
     )

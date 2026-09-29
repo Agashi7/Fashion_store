@@ -1,6 +1,7 @@
 /** Broadcast messaging — Module 12.3 (WP20). Owner-only: a broadcast
  * reaches every opted-in customer's WhatsApp at once and can't be
- * recalled once dispatched. */
+ * recalled once sending has begun — only a still-scheduled broadcast
+ * can be cancelled. */
 import { staffApi } from "@/lib/api";
 import type { ApiComponents } from "@/lib/api";
 
@@ -30,5 +31,10 @@ export async function createBroadcast(input: BroadcastCreateInput): Promise<Broa
 
 export async function sendBroadcast(broadcastId: string): Promise<Broadcast> {
   const { data } = await staffApi.post<Broadcast>(`/marketing/broadcasts/${broadcastId}/send`);
+  return data;
+}
+
+export async function cancelBroadcast(broadcastId: string): Promise<Broadcast> {
+  const { data } = await staffApi.post<Broadcast>(`/marketing/broadcasts/${broadcastId}/cancel`);
   return data;
 }

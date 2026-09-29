@@ -13,7 +13,7 @@ handout, so it stays `require_any_staff` there, unchanged from WP12.
 """
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_optional_customer, require_any_staff, require_owner
@@ -21,31 +21,44 @@ from app.modules.audit.service import record_audit
 from app.modules.customers.models import Customer
 from app.modules.staff.models import Staff
 from app.modules.wallet import service
-from app.modules.wallet.schemas import WalletAdjustIn, WalletStatementOut
+from app.modules.wallet.schemas import WalletAdjustIn, WalletCustomerStatementOut, WalletStatementOut
 
 router = APIRouter(prefix="/wallet", tags=["wallet"])
 
 
-def _statement(db: Session, customer: Customer) -> WalletStatementOut:
-    entries = service.list_wallet_ledger(db, customer.id)
-    return WalletStatementOut(customer_id=customer.id, balance=float(customer.wallet_balance), entries=entries)
+def _statement(db: Session, customer: Customer, *, limit: int = 100, offset: int = 0) -> WalletStatementOut:
+    entries, total = service.list_wallet_ledger(db, customer.id, limit=limit, offset=offset)
+    return WalletStatementOut(
+        customer_id=customer.id, balance=float(customer.wallet_balance), entries=entries, total_entries=total
+    )
 
 
-@router.get("", response_model=WalletStatementOut)
+@router.get("", response_model=WalletCustomerStatementOut)
 def get_my_wallet(
-    customer: Customer | None = Depends(get_optional_customer), db: Session = Depends(get_db)
-) -> WalletStatementOut:
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    customer: Customer | None = Depends(get_optional_customer),
+    db: Session = Depends(get_db),
+) -> WalletCustomerStatementOut:
     if customer is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    return _statement(db, customer)
+    entries, total = service.list_wallet_ledger(db, customer.id, limit=limit, offset=offset)
+    return WalletCustomerStatementOut(
+        customer_id=customer.id, balance=float(customer.wallet_balance), entries=entries, total_entries=total
+    )
 
 
 @router.get(
     "/admin/customers/{customer_id}", response_model=WalletStatementOut, dependencies=[Depends(require_any_staff)]
 )
-def admin_get_customer_wallet(customer_id: str, db: Session = Depends(get_db)) -> WalletStatementOut:
+def admin_get_customer_wallet(
+    customer_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> WalletStatementOut:
     customer = service.get_customer_or_404(db, customer_id)
-    return _statement(db, customer)
+    return _statement(db, customer, limit=limit, offset=offset)
 
 
 @router.post("/admin/customers/{customer_id}/adjust", response_model=WalletStatementOut)

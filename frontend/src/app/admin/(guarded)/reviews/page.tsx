@@ -494,26 +494,6 @@ function ReviewActionsMenu({
               </button>
             </>
           )}
-          {review.status === "approved" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleModerate(false, close)}
-              className="block w-full px-3 py-1.5 text-left text-danger hover:bg-bg disabled:opacity-50"
-            >
-              Unpublish
-            </button>
-          )}
-          {review.status === "rejected" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleModerate(true, close)}
-              className="block w-full px-3 py-1.5 text-left text-ink hover:bg-bg disabled:opacity-50"
-            >
-              Publish
-            </button>
-          )}
           {product && (
             <Link href={`/admin/catalog/products/${product.id}`} className="block w-full px-3 py-1.5 text-left text-ink-soft hover:bg-bg">
               View product

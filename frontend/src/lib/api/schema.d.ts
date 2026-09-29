@@ -2080,6 +2080,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/marketing/broadcasts/{broadcast_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Broadcast
+         * @description A pentest pass found no way to call off a SCHEDULED broadcast
+         *     before it sends — see marketing/service.py::cancel_broadcast.
+         */
+        post: operations["cancel_broadcast_api_v1_marketing_broadcasts__broadcast_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/visit": {
         parameters: {
             query?: never;
@@ -2125,6 +2146,24 @@ export interface paths {
         get: operations["customer_overview_api_v1_analytics_customer_overview_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify Webhook Subscription */
+        get: operations["verify_webhook_subscription_api_v1_whatsapp_webhook_get"];
+        put?: never;
+        /** Receive Webhook */
+        post: operations["receive_webhook_api_v1_whatsapp_webhook_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2236,7 +2275,7 @@ export interface components {
         AdjustStockIn: {
             /**
              * Delta
-             * @description Negative for a physical-shop sale, positive for a restock/correction
+             * @description Negative for a physical-shop sale, positive for a restock/correction — never 0
              */
             delta: number;
             /** Reason */
@@ -2468,7 +2507,7 @@ export interface components {
          * BroadcastStatus
          * @enum {string}
          */
-        BroadcastStatus: "draft" | "scheduled" | "sending" | "sent" | "failed";
+        BroadcastStatus: "draft" | "scheduled" | "sending" | "sent" | "failed" | "cancelled";
         /**
          * BroadcastTargetSegment
          * @constant
@@ -4396,6 +4435,43 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * WalletCustomerLedgerOut
+         * @description Customer-facing ledger row — deliberately omits created_by_staff_id,
+         *     which would leak internal staff identifiers to shoppers.
+         */
+        WalletCustomerLedgerOut: {
+            /** Id */
+            id: string;
+            /** Customer Id */
+            customer_id: string;
+            /** Order Id */
+            order_id: string | null;
+            type: components["schemas"]["WalletTransactionType"];
+            /** Amount */
+            amount: number;
+            /** Reason */
+            reason: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** WalletCustomerStatementOut */
+        WalletCustomerStatementOut: {
+            /** Customer Id */
+            customer_id: string;
+            /** Balance */
+            balance: number;
+            /** Entries */
+            entries: components["schemas"]["WalletCustomerLedgerOut"][];
+            /**
+             * Total Entries
+             * @default 0
+             */
+            total_entries: number;
+        };
         /** WalletLedgerOut */
         WalletLedgerOut: {
             /** Id */
@@ -4425,6 +4501,11 @@ export interface components {
             balance: number;
             /** Entries */
             entries: components["schemas"]["WalletLedgerOut"][];
+            /**
+             * Total Entries
+             * @default 0
+             */
+            total_entries: number;
         };
         /**
          * WalletTransactionType
@@ -7490,7 +7571,10 @@ export interface operations {
     };
     get_my_wallet_api_v1_wallet_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7503,14 +7587,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WalletStatementOut"];
+                    "application/json": components["schemas"]["WalletCustomerStatementOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
     admin_get_customer_wallet_api_v1_wallet_admin_customers__customer_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 customer_id: string;
@@ -8551,6 +8647,37 @@ export interface operations {
             };
         };
     };
+    cancel_broadcast_api_v1_marketing_broadcasts__broadcast_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                broadcast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BroadcastOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     record_visit_api_v1_analytics_visit_post: {
         parameters: {
             query?: never;
@@ -8631,6 +8758,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_webhook_subscription_api_v1_whatsapp_webhook_get: {
+        parameters: {
+            query?: {
+                "hub.mode"?: string;
+                "hub.verify_token"?: string;
+                "hub.challenge"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_webhook_api_v1_whatsapp_webhook_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-hub-signature-256"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
                 };
             };
             /** @description Validation Error */

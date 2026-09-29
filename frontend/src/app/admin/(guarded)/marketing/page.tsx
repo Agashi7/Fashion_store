@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
-import { MARKETING_TEMPLATES, createBroadcast, listBroadcasts, sendBroadcast } from "@/lib/api/admin-marketing";
+import { MARKETING_TEMPLATES, cancelBroadcast, createBroadcast, listBroadcasts, sendBroadcast } from "@/lib/api/admin-marketing";
 import type { Broadcast, BroadcastStatus } from "@/lib/api/admin-marketing";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
@@ -28,6 +28,7 @@ const STATUS_LABEL: Record<BroadcastStatus, string> = {
   sending: "Sending",
   sent: "Sent",
   failed: "Failed",
+  cancelled: "Cancelled",
 };
 const STATUS_STYLE: Record<BroadcastStatus, string> = {
   draft: "border border-line text-ink-soft",
@@ -35,8 +36,9 @@ const STATUS_STYLE: Record<BroadcastStatus, string> = {
   sending: "bg-warn-soft text-warn",
   sent: "bg-good-soft text-good",
   failed: "bg-danger/10 text-danger",
+  cancelled: "border border-line text-ink-soft",
 };
-const STATUS_FILTER_OPTIONS: (BroadcastStatus | "all")[] = ["all", "draft", "scheduled", "sending", "sent", "failed"];
+const STATUS_FILTER_OPTIONS: (BroadcastStatus | "all")[] = ["all", "draft", "scheduled", "sending", "sent", "failed", "cancelled"];
 const TIME_FILTER_OPTIONS = [
   { value: "all", label: "All Time" },
   { value: "7", label: "Last 7 days" },
@@ -153,6 +155,19 @@ export default function MarketingPage() {
       setBroadcasts((prev) => prev?.map((b) => (b.id === updated.id ? updated : b)) ?? prev);
     } catch (err) {
       setError(errorMessage(err, "Could not send this campaign."));
+    } finally {
+      setSendingId(null);
+    }
+  }
+
+  async function handleCancel(broadcast: Broadcast) {
+    setSendingId(broadcast.id);
+    setError(null);
+    try {
+      const updated = await cancelBroadcast(broadcast.id);
+      setBroadcasts((prev) => prev?.map((b) => (b.id === updated.id ? updated : b)) ?? prev);
+    } catch (err) {
+      setError(errorMessage(err, "Could not cancel this campaign."));
     } finally {
       setSendingId(null);
     }
@@ -283,7 +298,7 @@ export default function MarketingPage() {
                 screenshot. Same real data either way. */}
             <ul className="flex flex-col gap-2 sm:hidden">
               {pageRows.map((b) => (
-                <CampaignCard key={b.id} broadcast={b} busy={sendingId === b.id} onSend={() => handleSend(b)} />
+                <CampaignCard key={b.id} broadcast={b} busy={sendingId === b.id} onSend={() => handleSend(b)} onCancel={() => handleCancel(b)} />
               ))}
             </ul>
 
@@ -332,6 +347,16 @@ export default function MarketingPage() {
                             {sendingId === b.id ? "Sending…" : "Send now"}
                           </button>
                         )}
+                        {b.status === "scheduled" && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancel(b)}
+                            disabled={sendingId !== null}
+                            className="rounded-md border border-line px-3 py-1.5 text-xs font-semibold text-danger disabled:opacity-50"
+                          >
+                            {sendingId === b.id ? "Cancelling…" : "Cancel"}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -363,7 +388,17 @@ function CompletionCell({ broadcast }: { broadcast: Broadcast }) {
   );
 }
 
-function CampaignCard({ broadcast, busy, onSend }: { broadcast: Broadcast; busy: boolean; onSend: () => void }) {
+function CampaignCard({
+  broadcast,
+  busy,
+  onSend,
+  onCancel,
+}: {
+  broadcast: Broadcast;
+  busy: boolean;
+  onSend: () => void;
+  onCancel: () => void;
+}) {
   return (
     <li className="flex flex-col gap-1.5 rounded-lg border border-line p-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -383,6 +418,16 @@ function CampaignCard({ broadcast, busy, onSend }: { broadcast: Broadcast; busy:
           className="self-start rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-50"
         >
           {busy ? "Sending…" : "Send now"}
+        </button>
+      )}
+      {broadcast.status === "scheduled" && (
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="self-start rounded-md border border-line px-3 py-1.5 text-xs font-semibold text-danger disabled:opacity-50"
+        >
+          {busy ? "Cancelling…" : "Cancel"}
         </button>
       )}
     </li>
