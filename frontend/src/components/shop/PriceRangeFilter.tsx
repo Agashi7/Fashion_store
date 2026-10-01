@@ -5,7 +5,9 @@
  * need no such bounds and no client JS. Every other currently-active
  * filter is carried forward as a hidden input so submitting this form
  * doesn't clear them. */
-export function PriceRangeFilter({
+import { getT } from "@/lib/i18n/server";
+
+export async function PriceRangeFilter({
   minPrice,
   maxPrice,
   hiddenParams,
@@ -14,35 +16,36 @@ export function PriceRangeFilter({
   maxPrice?: string;
   hiddenParams: [string, string][];
 }) {
+  const { t } = await getT();
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-ink">Price</h3>
+      <h3 className="text-sm font-semibold text-ink">{t("plp.price")}</h3>
       <form action="/products" className="flex items-center gap-2">
         {hiddenParams.map(([key, value]) => (
           <input key={key} type="hidden" name={key} value={value} />
         ))}
         <label className="sr-only" htmlFor="min_price">
-          Minimum price
+          {t("plp.min_price_label")}
         </label>
         <input
           id="min_price"
           type="number"
           name="min_price"
           min={0}
-          placeholder="Min ₹"
+          placeholder={t("plp.min_placeholder")}
           defaultValue={minPrice}
           className="w-full min-w-0 rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
         />
         <span className="text-ink-soft">–</span>
         <label className="sr-only" htmlFor="max_price">
-          Maximum price
+          {t("plp.max_price_label")}
         </label>
         <input
           id="max_price"
           type="number"
           name="max_price"
           min={0}
-          placeholder="Max ₹"
+          placeholder={t("plp.max_placeholder")}
           defaultValue={maxPrice}
           className="w-full min-w-0 rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
         />
@@ -50,7 +53,7 @@ export function PriceRangeFilter({
           type="submit"
           className="shrink-0 rounded-md border border-line px-2.5 py-1.5 text-sm text-ink hover:border-accent"
         >
-          Go
+          {t("plp.go")}
         </button>
       </form>
     </div>

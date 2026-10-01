@@ -10,19 +10,13 @@ import { SizeChart } from "@/components/shop/SizeChart";
 import { getCategoryTree, getProductDetail, getProductReviews } from "@/lib/api/catalog";
 import type { CategoryTreeNode } from "@/lib/api/catalog";
 import { formatInr } from "@/lib/format";
+import { getT } from "@/lib/i18n/server";
 import { NOINDEX } from "@/lib/site";
 
 interface PdpParams {
   slug: string;
 }
 
-interface PdpSearchParams {
-  lang?: string;
-}
-
-function resolveLang(value: string | undefined): "en" | "ta" {
-  return value === "ta" ? "ta" : "en";
-}
 
 async function loadProduct(slug: string, lang: "en" | "ta") {
   try {
@@ -36,10 +30,10 @@ async function loadProduct(slug: string, lang: "en" | "ta") {
  * name, so the breadcrumb's middle crumb has to come from the category
  * tree. It's garnish: if the tree call fails, or the id isn't in it, the
  * crumb is dropped rather than the page failing or showing a raw UUID. */
-async function findCategory(categoryId: string): Promise<CategoryTreeNode | null> {
+async function findCategory(categoryId: string, lang: "en" | "ta"): Promise<CategoryTreeNode | null> {
   let tree: CategoryTreeNode[];
   try {
-    tree = await getCategoryTree();
+    tree = await getCategoryTree(lang);
   } catch {
     return null;
   }
@@ -54,17 +48,11 @@ async function findCategory(categoryId: string): Promise<CategoryTreeNode | null
   return walk(tree);
 }
 
-export async function generateMetadata({
-  params,
-  searchParams,
-}: {
-  params: Promise<PdpParams>;
-  searchParams: Promise<PdpSearchParams>;
-}): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<PdpParams> }): Promise<Metadata> {
   const { slug } = await params;
-  const lang = resolveLang((await searchParams).lang);
+  const { lang, t } = await getT();
   const product = await loadProduct(slug, lang);
-  if (!product) return { title: "Product not found", robots: NOINDEX };
+  if (!product) return { title: t("pdp.not_found_title"), robots: NOINDEX };
   const title = product.meta_title || product.name;
   const description = product.meta_description || product.description || undefined;
   const image = product.images.find((i) => i.is_primary)?.url ?? product.images[0]?.url;
@@ -83,20 +71,14 @@ export async function generateMetadata({
   };
 }
 
-export default async function ProductPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<PdpParams>;
-  searchParams: Promise<PdpSearchParams>;
-}) {
+export default async function ProductPage({ params }: { params: Promise<PdpParams> }) {
   const { slug } = await params;
-  const lang = resolveLang((await searchParams).lang);
+  const { lang, t } = await getT();
 
   const product = await loadProduct(slug, lang);
   if (!product) notFound();
 
-  const [reviews, category] = await Promise.all([getProductReviews(slug), findCategory(product.category_id)]);
+  const [reviews, category] = await Promise.all([getProductReviews(slug), findCategory(product.category_id, lang)]);
 
   const hasDetails =
     Boolean(product.fabric) ||
@@ -107,7 +89,7 @@ export default async function ProductPage({
     <div className="flex flex-col gap-12">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[13px] text-ink-soft">
         <Link href="/" className="hover:text-accent">
-          Home
+          {t("common.home")}
         </Link>
         <span aria-hidden="true">/</span>
         {category && (
@@ -127,23 +109,6 @@ export default async function ProductPage({
         <div className="flex flex-col gap-5">
           <div className="flex items-start justify-between gap-3">
             <h1 className="font-serif text-3xl font-semibold leading-tight text-ink">{product.name}</h1>
-            {/* EN/TA — Module 1.9. Plain links toggling the URL's `lang`
-                param, which the backend uses to localize name/description
-                server-side; no client state needed for this to work. */}
-            <div className="flex shrink-0 gap-1 rounded-full border border-line p-0.5 text-xs font-medium">
-              <Link
-                href={`/products/${slug}`}
-                className={`rounded-full px-2.5 py-1 ${lang === "en" ? "bg-accent text-accent-ink" : "text-ink-soft"}`}
-              >
-                EN
-              </Link>
-              <Link
-                href={`/products/${slug}?lang=ta`}
-                className={`rounded-full px-2.5 py-1 ${lang === "ta" ? "bg-accent text-accent-ink" : "text-ink-soft"}`}
-              >
-                TA
-              </Link>
-            </div>
           </div>
 
           {reviews.average_rating !== null && (
@@ -153,8 +118,7 @@ export default async function ProductPage({
                 <span className="text-line">{"★".repeat(5 - Math.round(reviews.average_rating))}</span>
               </span>
               <span>
-                {reviews.average_rating.toFixed(1)} · {reviews.review_count} review
-                {reviews.review_count === 1 ? "" : "s"}
+                {reviews.average_rating.toFixed(1)} · {t(reviews.review_count === 1 ? "pdp.review_one" : "pdp.review_other", { count: reviews.review_count })}
               </span>
             </Link>
           )}
@@ -174,10 +138,10 @@ export default async function ProductPage({
 
           {hasDetails && (
             <dl className="flex flex-col gap-2.5 border-t border-line pt-4 text-sm">
-              {product.fabric && <DetailRow term="Fabric" detail={product.fabric} />}
-              {product.care_instructions && <DetailRow term="Care" detail={product.care_instructions} />}
+              {product.fabric && <DetailRow term={t("pdp.fabric")} detail={product.fabric} />}
+              {product.care_instructions && <DetailRow term={t("pdp.care")} detail={product.care_instructions} />}
               {product.estimated_delivery_days !== null && product.estimated_delivery_days !== undefined && (
-                <DetailRow term="Delivery" detail={`Estimated ${product.estimated_delivery_days} days`} />
+                <DetailRow term={t("pdp.delivery")} detail={t("pdp.delivery_estimate", { days: product.estimated_delivery_days })} />
               )}
             </dl>
           )}
@@ -186,7 +150,7 @@ export default async function ProductPage({
 
       {product.related_products.length > 0 && (
         <section className="flex flex-col gap-5 border-t border-line pt-10">
-          <h2 className="font-serif text-2xl font-semibold text-ink">You may also like</h2>
+          <h2 className="font-serif text-2xl font-semibold text-ink">{t("pdp.you_may_like")}</h2>
           <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
             {product.related_products.map((related) => (
               <Link key={related.id} href={`/products/${related.slug}`} className="group flex flex-col gap-2.5">

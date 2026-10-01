@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { CategoryTreeNode } from "@/lib/api/catalog";
+import { getT } from "@/lib/i18n/server";
 import { buildHref } from "@/lib/shop/plp-params";
 
 /** The E-Shop design's sidebar category list, now with room to show the
@@ -12,7 +13,7 @@ import { buildHref } from "@/lib/shop/plp-params";
  * every other sidebar filter — switching category keeps whatever
  * fabric/colour/size/sort is already selected rather than discarding it,
  * and restarts pagination the same way any other filter change does. */
-export function CategorySidebar({
+export async function CategorySidebar({
   categories,
   activeCategoryId,
   currentParams,
@@ -21,18 +22,19 @@ export function CategorySidebar({
   activeCategoryId?: string;
   currentParams: URLSearchParams;
 }) {
+  const { t } = await getT();
   const hrefFor = (categoryId: string | undefined) =>
     buildHref(currentParams, { category_id: categoryId, offset: undefined });
 
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-ink">Categories</h3>
-      <nav aria-label="Categories" className="flex flex-col gap-1 text-sm">
+      <h3 className="text-sm font-semibold text-ink">{t("plp.categories")}</h3>
+      <nav aria-label={t("plp.categories")} className="flex flex-col gap-1 text-sm">
         <Link
           href={hrefFor(undefined)}
           className={`rounded px-2 py-1 ${!activeCategoryId ? "bg-accent/10 font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
         >
-          All
+          {t("home.all")}
         </Link>
         {categories.map((category) => (
           <div key={category.id} className="flex flex-col">

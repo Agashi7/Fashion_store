@@ -4,9 +4,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatInr } from "@/lib/format";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useCartStore } from "@/store/cart-store";
 
 export default function CartPage() {
+  const t = useT();
   const cart = useCartStore((state) => state.cart);
   const isLoading = useCartStore((state) => state.isLoading);
   const error = useCartStore((state) => state.error);
@@ -26,15 +28,15 @@ export default function CartPage() {
   }, []);
 
   if (!hasLoadedOnce && isLoading) {
-    return <p className="py-12 text-center text-sm text-ink-soft">Loading your cart…</p>;
+    return <p className="py-12 text-center text-sm text-ink-soft">{t("cart.loading")}</p>;
   }
 
   if (!cart || cart.items.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <p className="text-ink">Your cart is empty.</p>
+        <p className="text-ink">{t("cart.empty")}</p>
         <Link href="/products" className="text-sm font-medium text-accent hover:underline">
-          Continue shopping →
+          {t("cart.continue_shopping")}
         </Link>
       </div>
     );
@@ -48,15 +50,15 @@ export default function CartPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] text-ink-soft">
+      <nav aria-label={t("common.breadcrumb")} className="flex items-center gap-1.5 text-[13px] text-ink-soft">
         <Link href="/" className="hover:text-accent">
-          Home
+          {t("common.home")}
         </Link>
         <span aria-hidden="true">/</span>
-        <span className="text-ink">Cart</span>
+        <span className="text-ink">{t("cart.breadcrumb_cart")}</span>
       </nav>
 
-      <h1 className="font-serif text-2xl font-semibold text-ink">Your Cart</h1>
+      <h1 className="font-serif text-2xl font-semibold text-ink">{t("cart.title")}</h1>
 
       <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
         <div className="flex-1">
@@ -65,10 +67,10 @@ export default function CartPage() {
               since a real table can't reflow to a narrow screen without
               becoming unreadable. */}
           <div className="hidden border-b border-line pb-2 text-xs font-medium uppercase tracking-wide text-ink-soft sm:grid sm:grid-cols-[minmax(0,1fr)_100px_120px_100px]">
-            <span>Product</span>
-            <span className="text-right">Price</span>
-            <span className="text-center">Qty</span>
-            <span className="text-right">Total</span>
+            <span>{t("cart.col_product")}</span>
+            <span className="text-right">{t("cart.col_price")}</span>
+            <span className="text-center">{t("cart.col_qty")}</span>
+            <span className="text-right">{t("cart.col_total")}</span>
           </div>
 
           <ul className="flex flex-col divide-y divide-line">
@@ -81,7 +83,7 @@ export default function CartPage() {
                   {item.image_url ? (
                     <Image src={item.image_url} alt={item.product_name} fill sizes="72px" className="object-cover" />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-[10px] text-ink-soft">No image</div>
+                    <div className="flex h-full items-center justify-center text-[10px] text-ink-soft">{t("cart.no_image")}</div>
                   )}
                 </div>
 
@@ -99,7 +101,7 @@ export default function CartPage() {
                     onClick={() => removeItem(item.id)}
                     className="mt-1 w-fit text-xs text-ink-soft underline hover:text-danger disabled:opacity-30 sm:hidden"
                   >
-                    Remove
+                    {t("common.remove")}
                   </button>
                 </div>
 
@@ -112,7 +114,7 @@ export default function CartPage() {
                       disabled={isLoading || item.quantity <= 1}
                       onClick={() => updateItem(item.id, item.quantity - 1)}
                       className="px-2.5 py-1 text-sm text-ink disabled:opacity-30"
-                      aria-label="Decrease quantity"
+                      aria-label={t("pdp.decrease_qty")}
                     >
                       −
                     </button>
@@ -122,7 +124,7 @@ export default function CartPage() {
                       disabled={isLoading || item.quantity >= item.available_stock}
                       onClick={() => updateItem(item.id, item.quantity + 1)}
                       className="px-2.5 py-1 text-sm text-ink disabled:opacity-30"
-                      aria-label="Increase quantity"
+                      aria-label={t("pdp.increase_qty")}
                     >
                       +
                     </button>
@@ -136,7 +138,7 @@ export default function CartPage() {
                   type="button"
                   disabled={isLoading}
                   onClick={() => removeItem(item.id)}
-                  aria-label={`Remove ${item.product_name} from cart`}
+                  aria-label={t("cart.remove_item", { name: item.product_name })}
                   className="hidden text-ink-soft hover:text-danger disabled:opacity-30 sm:block"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -149,18 +151,18 @@ export default function CartPage() {
           </ul>
 
           <Link href="/products" className="mt-6 inline-block text-sm font-medium text-accent hover:underline">
-            ← Continue shopping
+            {t("cart.continue_shopping_back")}
           </Link>
         </div>
 
         <div className="flex w-full flex-col gap-4 rounded-lg border border-line bg-surface p-4 lg:w-80 lg:shrink-0">
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-ink-soft">Coupon code</span>
+            <span className="text-xs font-medium text-ink-soft">{t("cart.coupon_code")}</span>
             {cart.coupon_code ? (
               <div className="flex items-center justify-between rounded-md bg-good-soft px-3 py-2 text-sm">
                 <span className="font-medium text-good">{cart.coupon_code}</span>
                 <button type="button" onClick={() => removeCoupon()} className="text-xs text-ink-soft underline">
-                  Remove
+                  {t("common.remove")}
                 </button>
               </div>
             ) : (
@@ -169,7 +171,8 @@ export default function CartPage() {
                   type="text"
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Enter coupon code"
+                  placeholder={t("cart.coupon_placeholder")}
+                  aria-label={t("cart.coupon_code")}
                   className="min-w-0 flex-1 rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
                 />
                 <button
@@ -178,7 +181,7 @@ export default function CartPage() {
                   disabled={isLoading}
                   className="shrink-0 rounded-md border border-line px-3 py-1.5 text-sm font-medium text-ink hover:border-accent disabled:opacity-50"
                 >
-                  Apply
+                  {t("common.apply")}
                 </button>
               </div>
             )}
@@ -187,16 +190,16 @@ export default function CartPage() {
 
           <div className="flex flex-col gap-1 border-t border-line pt-3 text-sm">
             <div className="flex justify-between text-ink-soft">
-              <span>Subtotal</span>
+              <span>{t("cart.subtotal")}</span>
               <span className="font-semibold text-ink">{formatInr(cart.subtotal)}</span>
             </div>
             {cart.coupon_discount > 0 && (
               <div className="flex justify-between text-good">
-                <span>Coupon discount</span>
+                <span>{t("cart.coupon_discount")}</span>
                 <span>−{formatInr(cart.coupon_discount)}</span>
               </div>
             )}
-            <p className="pt-1 text-xs text-ink-soft">Tax and shipping are calculated at checkout.</p>
+            <p className="pt-1 text-xs text-ink-soft">{t("cart.tax_note")}</p>
           </div>
 
           {error && <p className="text-sm text-danger">{error}</p>}
@@ -211,7 +214,7 @@ export default function CartPage() {
             }`}
             onClick={(e) => cart.has_stock_warnings && e.preventDefault()}
           >
-            {cart.has_stock_warnings ? "Resolve stock issues to continue" : "Proceed to Checkout"}
+            {cart.has_stock_warnings ? t("cart.resolve_stock") : t("cart.checkout")}
           </Link>
         </div>
       </div>

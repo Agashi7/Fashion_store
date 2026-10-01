@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Customer } from "@/lib/api/account";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useCustomerStore } from "@/store/customer-store";
 
 export function ProfileView({ initialCustomer }: { initialCustomer: Customer | null }) {
+  const t = useT();
   // The store takes over once the client has fetched/updated; until then the
   // server-rendered profile is what shows.
   const storeCustomer = useCustomerStore((state) => state.customer);
@@ -36,7 +38,7 @@ export function ProfileView({ initialCustomer }: { initialCustomer: Customer | n
   }
 
   if (!customer) {
-    return <p className="text-sm text-ink-soft">{isLoading ? "Loading your profile…" : "Could not load your profile."}</p>;
+    return <p className="text-sm text-ink-soft">{isLoading ? t("acct.profile_loading") : t("acct.profile_error")}</p>;
   }
 
   async function handleSave() {
@@ -52,24 +54,24 @@ export function ProfileView({ initialCustomer }: { initialCustomer: Customer | n
           href="/account/orders"
           className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-accent"
         >
-          <span className="font-serif text-lg font-semibold text-ink">Order Tracking</span>
-          <span className="text-sm text-ink-soft">See your order history.</span>
+          <span className="font-serif text-lg font-semibold text-ink">{t("acct.order_tracking")}</span>
+          <span className="text-sm text-ink-soft">{t("acct.order_tracking_sub")}</span>
         </Link>
         <Link
           href="/account/addresses"
           className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-accent"
         >
-          <span className="font-serif text-lg font-semibold text-ink">Delivery Addresses</span>
-          <span className="text-sm text-ink-soft">Manage where your orders ship.</span>
+          <span className="font-serif text-lg font-semibold text-ink">{t("acct.delivery_addresses")}</span>
+          <span className="text-sm text-ink-soft">{t("acct.delivery_addresses_sub")}</span>
         </Link>
       </div>
 
       <div className="flex max-w-md flex-col gap-5">
-        <h1 className="font-serif text-xl font-semibold text-ink">Account Details</h1>
+        <h1 className="font-serif text-xl font-semibold text-ink">{t("acct.profile_title")}</h1>
 
         <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
           <label className="flex flex-col gap-1.5 text-sm text-ink">
-            First & last name
+            {t("acct.profile_name")}
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -77,7 +79,7 @@ export function ProfileView({ initialCustomer }: { initialCustomer: Customer | n
             />
           </label>
           <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Email address
+            {t("acct.profile_email")}
             <input
               type="email"
               value={email}
@@ -89,16 +91,16 @@ export function ProfileView({ initialCustomer }: { initialCustomer: Customer | n
               lib/auth) and isn't editable here; there's no password
               anywhere in this app's customer auth for the design's
               password field to map onto. */}
-          <div className="text-sm text-ink-soft">Phone: {customer.phone} (not editable)</div>
+          <div className="text-sm text-ink-soft">{t("acct.profile_phone", { phone: customer.phone })}</div>
           <button
             type="button"
             onClick={handleSave}
             disabled={isLoading}
             className="self-start rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
           >
-            Save changes
+            {t("acct.save_changes")}
           </button>
-          {saved && <span className="text-sm text-good">Saved.</span>}
+          {saved && <span className="text-sm text-good">{t("acct.saved")}</span>}
           {error && <span className="text-sm text-danger">{error}</span>}
         </div>
 
@@ -108,7 +110,7 @@ export function ProfileView({ initialCustomer }: { initialCustomer: Customer | n
             checked={customer.marketing_consent}
             onChange={(e) => toggleMarketingConsent(e.target.checked)}
           />
-          Send me WhatsApp updates about sales and new arrivals
+          {t("acct.marketing_consent")}
         </label>
       </div>
     </div>

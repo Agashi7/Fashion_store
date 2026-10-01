@@ -10,6 +10,7 @@ import { createPaymentOrder } from "@/lib/api/payments";
 import { pingOrderPlaced } from "@/lib/analytics/track";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 import { openRazorpayCheckout, type RazorpayFailureResponse } from "@/lib/payments/razorpay";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useCartStore } from "@/store/cart-store";
 
 const EMPTY_ADDRESS: InlineAddress = { line1: "", line2: "", landmark: "", city: "", state: "Tamil Nadu", pincode: "" };
@@ -20,6 +21,7 @@ export type PaymentStatus = "idle" | "opening" | "success" | "dismissed" | "fail
  * Razorpay), separate from how it is laid out. The components in this folder
  * render slices of the returned object. */
 export function useCheckout() {
+  const t = useT();
   const cart = useCartStore((state) => state.cart);
   const fetchCart = useCartStore((state) => state.fetchCart);
 
@@ -117,7 +119,7 @@ export function useCheckout() {
       if (!result.cod_eligible && deliveryMethod === "cod") setDeliveryMethod("prepaid");
     } catch (err) {
       setQuote(null);
-      setQuoteError(errorMessage(err, "Could not get a quote for this address."));
+      setQuoteError(errorMessage(err, t("co.err_quote")));
     } finally {
       setIsQuoting(false);
     }
@@ -165,7 +167,7 @@ export function useCheckout() {
         pingOrderPlaced(order.id);
       }
     } catch (err) {
-      setPlaceError(errorMessage(err, "Could not place the order."));
+      setPlaceError(errorMessage(err, t("co.err_place")));
     } finally {
       setIsPlacing(false);
     }
@@ -194,13 +196,13 @@ export function useCheckout() {
         },
         onFailure: (response: RazorpayFailureResponse) => {
           setPaymentStatus("failed");
-          setPaymentError(response.error?.description || "Payment failed.");
+          setPaymentError(response.error?.description || t("co.payment_failed"));
         },
         onDismiss: () => setPaymentStatus((current) => (current === "opening" ? "dismissed" : current)),
       });
     } catch (err) {
       setPaymentStatus("failed");
-      setPaymentError(errorMessage(err, "Could not start the payment."));
+      setPaymentError(errorMessage(err, t("co.err_payment_start")));
     }
   }
 

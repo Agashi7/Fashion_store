@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import { AppProviders } from "@/components/providers/AppProviders";
 import { SITE_DESCRIPTION, SITE_NAME, getSiteUrl } from "@/lib/site";
+import { LangProvider } from "@/lib/i18n/LangProvider";
+import { getLang } from "@/lib/i18n/server";
 import { NO_FLASH_THEME_SCRIPT } from "@/lib/theme/theme";
 // Versioned, self-hosted assets: production builds need no Google Fonts fetch.
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/cormorant-garamond";
+// Tamil glyphs: the Latin faces above have none, and relying on whatever the
+// device falls back to gives uneven results.
+import "@fontsource-variable/noto-sans-tamil";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,10 +21,11 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image" },
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const lang = await getLang();
   return (
     <html
-      lang="en"
+      lang={lang}
       className="h-full antialiased"
     >
       <body className="min-h-full flex flex-col">
@@ -27,7 +33,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             toggle) applies before first paint, not after — see
             lib/theme/theme.ts's own note. */}
         <script dangerouslySetInnerHTML={{ __html: NO_FLASH_THEME_SCRIPT }} />
-        <AppProviders>{children}</AppProviders>
+        <LangProvider lang={lang}>
+          <AppProviders>{children}</AppProviders>
+        </LangProvider>
       </body>
     </html>
   );

@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { CartLink } from "@/components/cart/CartLink";
 import { AccountLink } from "@/components/shop/AccountLink";
 import { VisitTracker } from "@/components/shop/VisitTracker";
+import { LanguageSwitcher } from "@/components/shop/LanguageSwitcher";
 import { getCategoryTree } from "@/lib/api/catalog";
+import { getT } from "@/lib/i18n/server";
 
 const MAX_NAV_CATEGORIES = 5;
 
@@ -24,22 +26,23 @@ const MAX_NAV_CATEGORIES = 5;
  *
  * Either way the right answer is the same: no strip this render, and the
  * next revalidation (60s, see catalog.ts) heals it. */
-async function navCategoriesOrNone() {
+async function navCategoriesOrNone(lang: "en" | "ta") {
   try {
-    return (await getCategoryTree()).slice(0, MAX_NAV_CATEGORIES);
+    return (await getCategoryTree(lang)).slice(0, MAX_NAV_CATEGORIES);
   } catch {
     return [];
   }
 }
 
 export default async function ShopLayout({ children }: { children: ReactNode }) {
-  const navCategories = await navCategoriesOrNone();
+  const { lang, t } = await getT();
+  const navCategories = await navCategoriesOrNone(lang);
 
   return (
     <>
       <VisitTracker />
       <a href="#main-content" className="skip-link">
-        Skip to content
+        {t("common.skip_to_content")}
       </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
@@ -67,11 +70,13 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
             <input
               type="search"
               name="q"
-              placeholder="Search sarees, kurtas..."
+              placeholder={t("nav.search_placeholder")}
+              aria-label={t("nav.search_placeholder")}
               className="w-full rounded-md border border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
           </form>
           <div className="ml-auto flex items-center gap-5">
+            <LanguageSwitcher />
             <AccountLink />
             <CartLink />
           </div>
@@ -81,7 +86,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
           <div className="border-t border-line bg-bg">
             <nav
               className="mx-auto flex max-w-6xl items-center gap-7 overflow-x-auto px-4 py-2.5"
-              aria-label="Shop by category"
+              aria-label={t("nav.shop_by_category")}
             >
               {navCategories.map((category) => (
                 <Link
@@ -98,7 +103,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
                 href="/products?on_discount_only=true"
                 className="ml-auto whitespace-nowrap text-[13px] font-semibold text-danger hover:underline"
               >
-                On Sale
+                {t("nav.on_sale")}
               </Link>
             </nav>
           </div>
@@ -112,33 +117,32 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
           <div>
             <span className="font-serif text-lg font-semibold text-ink">Kovilpatti Silks</span>
             <p className="mt-3 max-w-[260px] text-[13px] leading-relaxed text-ink-soft">
-              Sarees, kurtas &amp; everyday wear direct from Kovilpatti, Tamil Nadu — sourced straight from weaver
-              and tailoring families.
+              {t("footer.blurb")}
             </p>
           </div>
-          <FooterColumn title="Shop">
+          <FooterColumn title={t("footer.shop")}>
             {navCategories.map((category) => (
               <FooterLink key={category.id} href={`/products?category_id=${category.id}`}>
                 {category.name}
               </FooterLink>
             ))}
-            <FooterLink href="/products?on_discount_only=true">On Sale</FooterLink>
+            <FooterLink href="/products?on_discount_only=true">{t("nav.on_sale")}</FooterLink>
           </FooterColumn>
-          <FooterColumn title="Support">
-            <FooterLink href="/account/orders">Track Your Order</FooterLink>
-            <FooterLink href="/pages/return-policy">Returns &amp; Exchanges</FooterLink>
-            <FooterLink href="/pages/shipping-policy">Shipping Policy</FooterLink>
-            <FooterLink href="/contact">Contact Us</FooterLink>
+          <FooterColumn title={t("footer.support")}>
+            <FooterLink href="/account/orders">{t("footer.track_order")}</FooterLink>
+            <FooterLink href="/pages/return-policy">{t("footer.returns")}</FooterLink>
+            <FooterLink href="/pages/shipping-policy">{t("footer.shipping")}</FooterLink>
+            <FooterLink href="/contact">{t("footer.contact")}</FooterLink>
           </FooterColumn>
-          <FooterColumn title="Company">
-            <FooterLink href="/pages/about-us">Our Story</FooterLink>
-            <FooterLink href="/pages/privacy-policy">Privacy Policy</FooterLink>
-            <FooterLink href="/pages/terms-of-service">Terms of Service</FooterLink>
+          <FooterColumn title={t("footer.company")}>
+            <FooterLink href="/pages/about-us">{t("footer.our_story")}</FooterLink>
+            <FooterLink href="/pages/privacy-policy">{t("footer.privacy")}</FooterLink>
+            <FooterLink href="/pages/terms-of-service">{t("footer.terms")}</FooterLink>
           </FooterColumn>
         </div>
         <div className="border-t border-line">
           <div className="mx-auto max-w-6xl px-4 py-4 text-center text-xs text-ink-soft">
-            © Kovilpatti Silks — Kovilpatti, Tamil Nadu
+            {t("footer.copyright")}
           </div>
         </div>
       </footer>

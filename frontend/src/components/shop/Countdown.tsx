@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useT } from "@/lib/i18n/LangProvider";
 
 function parts(msRemaining: number) {
   const clamped = Math.max(0, msRemaining);
@@ -23,6 +24,7 @@ function parts(msRemaining: number) {
  * remaining time as of the request and the client re-computes it a moment
  * later, so the two legitimately differ by seconds. */
 export function Countdown({ deadlineIso }: { deadlineIso: string }) {
+  const t = useT();
   const deadline = new Date(deadlineIso).getTime();
   const [remaining, setRemaining] = useState(() => deadline - Date.now());
 
@@ -35,9 +37,9 @@ export function Countdown({ deadlineIso }: { deadlineIso: string }) {
 
   const { days, hours, minutes } = parts(remaining);
   const cells: [string, number][] = [
-    ["Days", days],
-    ["Hrs", hours],
-    ["Mins", minutes],
+    [t("pdp.countdown_days"), days],
+    [t("pdp.countdown_hours"), hours],
+    [t("pdp.countdown_mins"), minutes],
   ];
 
   return (

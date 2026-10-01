@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { errorMessage } from "@/lib/api/error-message";
+import { useT } from "@/lib/i18n/LangProvider";
 import { formatInr } from "@/lib/format";
 import { listWishlist, moveWishlistItemToCart, removeFromWishlist } from "@/lib/api/wishlist";
 import type { WishlistItem } from "@/lib/api/wishlist";
 
 export function WishlistView({ initialItems }: { initialItems: WishlistItem[] | null }) {
+  const t = useT();
   const [items, setItems] = useState<WishlistItem[] | null>(initialItems);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export function WishlistView({ initialItems }: { initialItems: WishlistItem[] | 
       await moveWishlistItemToCart(id);
       await load();
     } catch (err) {
-      setError(errorMessage(err, "Could not add this to your cart — it may be out of stock."));
+      setError(errorMessage(err, t("acct.err_wishlist_move")));
     } finally {
       setBusyId(null);
     }
@@ -59,10 +61,10 @@ export function WishlistView({ initialItems }: { initialItems: WishlistItem[] | 
 
   return (
     <div className="flex max-w-2xl flex-col gap-4">
-      <h1 className="font-serif text-xl font-semibold text-ink">Wishlist</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">{t("acct.wishlist_title")}</h1>
       {error && <p className="text-sm text-danger">{error}</p>}
-      {items === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-      {items?.length === 0 && <p className="text-sm text-ink-soft">Nothing saved yet — tap the heart on a product to save it here.</p>}
+      {items === null && !error && <p className="text-sm text-ink-soft">{t("common.loading")}</p>}
+      {items?.length === 0 && <p className="text-sm text-ink-soft">{t("acct.wishlist_empty")}</p>}
       <ul className="flex flex-col gap-3">
         {items?.map((item) => (
           <li key={item.id} className="flex items-center justify-between rounded-lg border border-line bg-surface p-4 text-sm">
@@ -71,7 +73,7 @@ export function WishlistView({ initialItems }: { initialItems: WishlistItem[] | 
                 {item.product_name}
               </Link>
               <span className="text-xs text-ink-soft">
-                {item.size} / {item.color} · {formatInr(item.price)} {!item.in_stock && "· Out of stock"}
+                {item.size} / {item.color} · {formatInr(item.price)} {!item.in_stock && `· ${t("acct.wishlist_oos")}`}
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs">
@@ -81,10 +83,10 @@ export function WishlistView({ initialItems }: { initialItems: WishlistItem[] | 
                 disabled={busyId === item.id || !item.in_stock}
                 className="rounded-md bg-accent px-3 py-1.5 font-semibold text-accent-ink disabled:opacity-40"
               >
-                Move to cart
+                {t("acct.move_to_cart")}
               </button>
               <button type="button" onClick={() => handleRemove(item.id)} disabled={busyId === item.id} className="text-ink-soft underline">
-                Remove
+                {t("common.remove")}
               </button>
             </div>
           </li>

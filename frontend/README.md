@@ -5748,6 +5748,111 @@ Tamil exists only for products and CMS pages; accessibility is partial; the
 e2e specs are not wired into CI (they need a seeded backend) and cover no
 Razorpay path.
 
+## Architecture notes (Phase F78 — Closing the frontend gaps F77 left open)
+
+F77 ended with an honest list of what it did not do. This phase works through
+it. Each item below says what changed, how it was proven, and what is still
+not true.
+
+**1. Playwright in CI, and a Razorpay path.** `scripts/e2e-stack.sh` boots a
+throwaway database, the backend, a fake Razorpay (`backend/scripts/fake_razorpay.py`)
+and the production frontend build, then runs the specs; the new `e2e` workflow
+runs it with Postgres/Redis service containers, and the frontend workflow now
+also type-checks and runs the unit tests. The backend gained
+`RAZORPAY_API_BASE_URL`, which **config validation refuses in staging and
+production** (a fake gateway cannot be wired into a real deployment). The
+prepaid specs stub Razorpay's hosted `checkout.js`, play the signed webhook
+themselves, and prove: the widget opens with the backend's gateway order; the
+browser's success callback alone does **not** confirm the order, only the
+signed webhook does; a short capture does not confirm; a forged signature is
+400; dismiss and failure show Retry. Disabling the amount check was confirmed
+to fail the matching spec. Along the way: the CI frontend `npm audit` step
+would have gone red on a critical Next.js advisory (`next/og`, which we do not
+use) — upgraded to 16.3.8; vitest 5. **Still not real:** the fake and the
+stubbed widget prove our side of the contract, not Razorpay's. One real
+sandbox payment still needs real keys.
+
+**2. Full CSP enforced.** The full resource policy is now the enforced
+`Content-Security-Policy` on production builds; `CSP_REPORT_ONLY=1` is a
+no-code-change kill switch. Every e2e spec fails on any CSP violation, and a
+dedicated spec proves an unlisted script host and connect origin are really
+blocked. **Honest limit:** `script-src` keeps `'unsafe-inline'` because Next
+inlines its hydration payload on statically rendered pages and a nonce would
+force every page dynamic; the policy still blocks third-party script hosts,
+framing, plugins, `<base>` and form hijacking and restricts where data can be
+sent. Razorpay and Google Sign-In are allowed by host and are exercised only
+against stand-ins — confirm both once on staging.
+
+**3. Sessions are httpOnly cookies, not `localStorage`.** Backend: opt-in
+cookie mode (`X-Auth-Mode: cookie`) on every token-issuing endpoint — an
+httpOnly access cookie, a refresh cookie scoped to the auth endpoints (never
+sent with page navigations), and a plain indicator cookie. Cookie-authenticated
+writes need a custom CSRF header and an allow-listed `Origin`/`Referer`;
+`Authorization`-header callers and the body-token behaviour are unchanged (all
+existing tests untouched). A cookie that fails CSRF on a guest-capable endpoint
+acts as a *guest*, never as the account. Refresh rotates, a failed refresh
+clears the cookies, logout revokes and clears even if the access token is
+already dead. Frontend: the browser calls its own origin (`/api/v1/*`,
+proxied by `next.config.ts`; production nginx routes `/api/` straight to the
+API — `deploy/nginx.conf`), no script can read a token, and legacy
+`localStorage` tokens are purged (existing sessions sign in once more).
+13 backend tests (four deliberate breakages each caught), client refresh
+tests, and e2e specs proving the cookie flags, that nothing token-like is
+reachable from page script, silent refresh, a dead session, logout revocation
+and CSRF refusal. **Deployment requirement:** `NEXT_PUBLIC_SITE_URL` and the
+shop domain in the backend's `CORS_ORIGINS` (the CSRF check compares the
+browser's Origin to that list). Guest cart tokens are still in `localStorage`
+(a guest cart capability, not an account credential).
+
+**4. More of the app is server-rendered.** `proxy.ts` guards `/account` and
+`/admin` before any page code runs; `serverGet` forwards the access cookie from
+server components; an expired token goes through `/session/refresh`, a tiny
+client bridge that refreshes via the browser (the refresh cookie never reaches
+page requests) and returns the visitor — with a loop guard and an
+open-redirect-proof return path. Account orders, wallet, order detail,
+wishlist, addresses and profile, the admin shell, dashboard and orders queue
+now arrive with their data in the HTML (an e2e spec reads the raw HTML to
+prove it); interactive parts stay client views seeded with server data.
+Viewer-dependent date formats are pinned to IST (they would otherwise differ
+between server and browser). The e2e fixture now also fails on hydration
+errors and uncaught exceptions. **Still client-rendered:** cart and checkout
+(guest cart token is browser state), the other 15-odd admin pages, and the
+data-request page. This is "more", not "most".
+
+**5. The three oversized pages are split.** checkout 610 → 68 lines
+(`useCheckout` hook + six components), coupons 748 → 211, settings 633 → 52.
+Behaviour-preserving: e2e specs for coupons (create/edit/disable/search),
+settings and signed-in saved-address checkout were written and passing
+**before** the split. **Not done:** reviews (535), staff (474), audit-log (463)
+and marketing (435) are the next largest and untouched.
+
+**6. Tamil interface.** Language cookie (`fs_lang`, set by a header switcher or
+a shared `?lang=ta` link that `proxy.ts` converts to the cookie), typed message
+catalogs (`src/lib/i18n/messages/`, ~380 strings, Tamil typed against English so
+a missing key fails the build; a test checks parity and placeholders), Noto
+Sans Tamil self-hosted, `<html lang>` follows the language. Translated: header,
+footer, home, listing/search, product page, cart, checkout (including payment
+states), login, account area, contact, CMS pages and error pages. The backend
+now localizes **listing and search product names** too (`?lang=`, English
+fallback per product, cache-safe). An e2e test fails if any English catalog
+sentence is visible on a Tamil page, a guest completes a COD order entirely in
+Tamil, and axe passes in Tamil. **Not translated:** the admin panel (English by
+design), text that comes from the backend as English (stock warnings, coupon
+validation messages, low-stock text, API error details), and user/admin
+authored content with no Tamil version. The Tamil copy was written without a
+native-speaker review — **have one read it before launch**.
+
+**7. Accessibility, driven by axe.** axe-core (WCAG 2.1 A/AA) runs in the e2e
+suite on every main storefront, account and admin screen, in light and dark
+themes, plus keyboard checks. It found and this fixes: colour-contrast
+failures (three tokens darkened; panels that must stay dark in both themes no
+longer use `bg-ink`, which turned light with white text in dark mode), invalid
+`aria-pressed` on links, unlabeled controls, an empty-state `<p>` inside a
+`<ul>`. Added: skip-to-content links, a visible focus ring, reduced-motion
+support. **Honest limit:** automated rules cover only part of WCAG. Not
+verified here: real screen-reader behaviour, focus order in every flow,
+zoom/reflow at 400%, and the Razorpay/Google widgets' own accessibility.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7680,3 +7785,10 @@ Razorpay path.
       noindex for private/duplicate pages, `robots.ts`, `sitemap.ts`;
       not-found/error/global-error boundaries. Verified live; a soft-404
       regression this introduced was caught by the new e2e test and removed.
+- [x] **F78 — Closing the F77 gaps**: Playwright wired into CI with a fake
+      Razorpay (prepaid path covered); full CSP enforced; httpOnly cookie
+      sessions replace `localStorage` tokens; account area, admin shell,
+      dashboard and orders queue server-rendered; checkout/coupons/settings
+      split; Tamil interface; axe-driven accessibility pass. 917 backend tests,
+      66 unit tests, 53 e2e specs. The "still not" lists in each section above
+      are the real remaining work.

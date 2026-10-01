@@ -6,6 +6,7 @@ import { Pagination } from "@/components/shop/Pagination";
 import { PriceRangeFilter } from "@/components/shop/PriceRangeFilter";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SortSelect } from "@/components/shop/SortSelect";
+import { getT } from "@/lib/i18n/server";
 import { buildHref, buildToggleHref } from "@/lib/shop/plp-params";
 import { STANDARD_SIZES } from "@/lib/shop/sizes";
 import {
@@ -53,18 +54,19 @@ function findCategoryName(nodes: CategoryTreeNode[], id: string): string | null 
  * through them). */
 export async function generateMetadata({ searchParams }: { searchParams: Promise<PlpSearchParams> }): Promise<Metadata> {
   const params = await searchParams;
+  const { lang, t } = await getT();
   const { category_id: categoryId, ...rest } = params;
   const hasVariant = Object.values(rest).some((value) => value !== undefined && value !== "");
 
   if (params.q?.trim()) {
-    return { title: `Search: ${params.q.trim().slice(0, 60)}`, robots: { index: false, follow: true } };
+    return { title: t("plp.title_search", { query: params.q.trim().slice(0, 60) }), robots: { index: false, follow: true } };
   }
-  let title = "Shop all sarees, kurtas & more";
+  let title = t("plp.title_all");
   let canonical = "/products";
   if (categoryId) {
     let name: string | null = null;
     try {
-      name = findCategoryName(await getCategoryTree(), categoryId);
+      name = findCategoryName(await getCategoryTree(lang), categoryId);
     } catch {
       // Title garnish only; the page itself reports a backend outage.
     }
@@ -80,6 +82,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<PlpSearchParams> }) {
   const params = await searchParams;
+  const { lang, t } = await getT();
   const query = params.q?.trim();
   const offset = Number(params.offset ?? "0") || 0;
   const sort: SortOption = SORT_OPTIONS.includes(params.sort as SortOption) ? (params.sort as SortOption) : "newest";
@@ -88,7 +91,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const minPrice = params.min_price ? Number(params.min_price) : undefined;
   const maxPrice = params.max_price ? Number(params.max_price) : undefined;
 
-  const categories = await getCategoryTree();
+  const categories = await getCategoryTree(lang);
 
   // Search (Module 1.5) uses a distinct backend endpoint/response shape
   // (results + suggested_categories, no pagination, no facets) rather
@@ -96,18 +99,18 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   // lib/api/catalog.ts. The sidebar's filters have nothing to act on
   // here, so search gets its own simpler, full-width layout.
   if (query) {
-    const results = await searchProducts(query);
+    const results = await searchProducts(query, lang);
     const suggestedCategories = results.suggested_categories ?? [];
     return (
       <div className="flex flex-col gap-6">
         <h1 className="text-lg font-medium text-ink">
           {results.results.length > 0
-            ? `${results.results.length} results for "${query}"`
-            : `No results for "${query}"`}
+            ? t("plp.search_results", { count: results.results.length, query })
+            : t("plp.search_none", { query })}
         </h1>
         {results.results.length === 0 && suggestedCategories.length > 0 && (
           <div className="flex flex-col gap-2 text-sm text-ink-soft">
-            <span>Try browsing a category instead:</span>
+            <span>{t("plp.try_category")}</span>
             <div className="flex flex-wrap gap-2">
               {suggestedCategories.map((c) => (
                 <Link key={c.id} href={`/products?category_id=${c.id}`} className="rounded-full border border-line px-3 py-1 hover:border-accent">
@@ -138,7 +141,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   };
 
   const [{ items, total, limit }, facets] = await Promise.all([
-    listProducts({ ...facetFilters, sort, limit: PAGE_SIZE, offset }),
+    listProducts({ ...facetFilters, sort, limit: PAGE_SIZE, offset, lang }),
     getProductFacets(facetFilters),
   ]);
 
@@ -170,7 +173,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         <PriceRangeFilter minPrice={params.min_price} maxPrice={params.max_price} hiddenParams={priceFormHiddenParams} />
 
         <FacetFilterList
-          title="Size"
+          title={t("plp.size")}
           options={STANDARD_SIZES.map((size) => ({
             value: size,
             href: buildToggleHref(currentParams, "size", size, params.size === size),
@@ -179,7 +182,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         />
 
         <FacetFilterList
-          title="Fabric"
+          title={t("plp.fabric")}
           options={facets.fabrics.map((f) => ({
             value: f.value,
             count: f.count,
@@ -189,7 +192,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         />
 
         <FacetFilterList
-          title="Colour"
+          title={t("plp.colour")}
           options={facets.colors.map((c) => ({
             value: c.value,
             count: c.count,
@@ -199,7 +202,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         />
 
         <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold text-ink">Availability</h3>
+          <h3 className="text-sm font-semibold text-ink">{t("plp.availability")}</h3>
           <div className="flex flex-col gap-1">
             <Link
               href={buildHref(currentParams, { in_stock_only: inStockOnly ? undefined : "true", offset: undefined })}
@@ -207,7 +210,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
               className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${inStockOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
             >
               <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${inStockOnly ? "border-accent bg-accent" : "border-line"}`} />
-              In stock only
+              {t("plp.in_stock_only")}
             </Link>
             <Link
               href={buildHref(currentParams, { on_discount_only: onDiscountOnly ? undefined : "true", offset: undefined })}
@@ -215,7 +218,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
               className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${onDiscountOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
             >
               <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${onDiscountOnly ? "border-accent bg-accent" : "border-line"}`} />
-              On discount
+              {t("plp.on_discount")}
             </Link>
           </div>
         </div>
@@ -224,9 +227,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="font-serif text-xl font-semibold text-ink">Products</h1>
+            <h1 className="font-serif text-xl font-semibold text-ink">{t("plp.products")}</h1>
             <p className="text-sm text-ink-soft">
-              {total === 0 ? "No results" : `Showing ${offset + 1}–${Math.min(offset + limit, total)} of ${total} results`}
+              {total === 0 ? t("plp.no_results") : t("plp.showing", { from: offset + 1, to: Math.min(offset + limit, total), total })}
             </p>
           </div>
           <SortSelect current={sort} />
@@ -234,7 +237,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
 
         {items.length === 0 ? (
           <p className="py-12 text-center text-sm text-ink-soft">
-            No products match these filters — try clearing one of them.
+            {t("plp.no_match")}
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">

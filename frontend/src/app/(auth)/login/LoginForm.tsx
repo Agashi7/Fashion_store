@@ -11,6 +11,7 @@ import {
   verifyOtp,
 } from "@/lib/auth/customer-auth";
 import { getGuestCartToken } from "@/lib/cart/guest-token";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useCartStore } from "@/store/cart-store";
 import { useCustomerStore } from "@/store/customer-store";
 
@@ -23,6 +24,7 @@ type Mode = "otp-phone" | "otp-verify" | "google-phone";
 const GOOGLE_SIGN_IN_AVAILABLE = Boolean(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
 
 export function LoginForm() {
+  const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next") || "/account";
@@ -63,7 +65,7 @@ export function LoginForm() {
       setOtpSent(true);
       setMode("otp-verify");
     } catch (err) {
-      setError(errorMessage(err, "Could not send the OTP — check the number and try again."));
+      setError(errorMessage(err, t("login.err_otp_send")));
     } finally {
       setIsSubmitting(false);
     }
@@ -76,7 +78,7 @@ export function LoginForm() {
       await verifyOtp(phone, otp, getGuestCartToken());
       await afterLogin();
     } catch (err) {
-      setError(errorMessage(err, "That code didn't work — check it and try again."));
+      setError(errorMessage(err, t("login.err_otp_verify")));
     } finally {
       setIsSubmitting(false);
     }
@@ -97,7 +99,7 @@ export function LoginForm() {
         setMode("google-phone");
       }
     } catch (err) {
-      setError(errorMessage(err, "Could not sign in with Google — please try again."));
+      setError(errorMessage(err, t("login.err_google")));
     } finally {
       setIsSubmitting(false);
     }
@@ -110,7 +112,7 @@ export function LoginForm() {
       await requestOtp(phone);
       setGoogleOtpSent(true);
     } catch (err) {
-      setError(errorMessage(err, "Could not send the code — check the number and try again."));
+      setError(errorMessage(err, t("login.err_code_send")));
     } finally {
       setIsSubmitting(false);
     }
@@ -124,7 +126,7 @@ export function LoginForm() {
       await completeGoogleSignup(googleSignup.signupToken, phone, googleOtp, getGuestCartToken());
       await afterLogin();
     } catch (err) {
-      setError(errorMessage(err, "Could not finish creating your account — check the number and try again."));
+      setError(errorMessage(err, t("login.err_finish")));
     } finally {
       setIsSubmitting(false);
     }
@@ -134,19 +136,19 @@ export function LoginForm() {
     <div className="flex w-full max-w-sm flex-col gap-6">
       <div>
         <h1 className="font-serif text-3xl font-semibold text-ink">
-          {mode === "google-phone" ? "One more step" : "Welcome back"}
+          {mode === "google-phone" ? t("login.title_google") : t("login.title_default")}
         </h1>
         <p className="mt-1.5 text-sm text-ink-soft">
-          {mode === "otp-phone" && "Sign in or create an account with your phone number."}
-          {mode === "otp-verify" && "Enter the code we sent you."}
-          {mode === "google-phone" && "Add a phone number so we can reach you about orders."}
+          {mode === "otp-phone" && t("login.sub_phone")}
+          {mode === "otp-verify" && t("login.sub_verify")}
+          {mode === "google-phone" && t("login.sub_google")}
         </p>
       </div>
 
       {mode === "otp-phone" && (
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Phone number
+            {t("login.phone_label")}
             <input
               type="tel"
               value={phone}
@@ -161,14 +163,14 @@ export function LoginForm() {
             disabled={isSubmitting || phone.trim().length < 10}
             className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
           >
-            {isSubmitting ? "Sending…" : "Continue"}
+            {isSubmitting ? t("login.sending") : t("login.continue")}
           </button>
 
           {GOOGLE_SIGN_IN_AVAILABLE && (
             <>
               <div className="flex items-center gap-3 py-1 text-xs text-ink-soft">
                 <span className="h-px flex-1 bg-line" />
-                or
+                {t("login.or")}
                 <span className="h-px flex-1 bg-line" />
               </div>
               <GoogleSignInButton onCredential={handleGoogleCredential} />
@@ -180,10 +182,10 @@ export function LoginForm() {
       {mode === "otp-verify" && (
         <div className="flex flex-col gap-3">
           <p className="text-sm text-ink-soft">
-            {otpSent && `We sent a code to ${phone} on WhatsApp.`}
+            {otpSent && t("login.sent_to", { phone })}
           </p>
           <label className="flex flex-col gap-1.5 text-sm text-ink">
-            One-time code
+            {t("login.otp_label")}
             <input
               type="text"
               inputMode="numeric"
@@ -199,10 +201,10 @@ export function LoginForm() {
             disabled={isSubmitting || otp.length < 4}
             className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
           >
-            {isSubmitting ? "Verifying…" : "Verify & Sign In"}
+            {isSubmitting ? t("login.verifying") : t("login.verify_signin")}
           </button>
           <button type="button" onClick={() => setMode("otp-phone")} className="text-xs text-ink-soft underline">
-            Use a different number
+            {t("login.different_number")}
           </button>
         </div>
       )}
@@ -210,10 +212,10 @@ export function LoginForm() {
       {mode === "google-phone" && googleSignup && (
         <div className="flex flex-col gap-3">
           <p className="rounded-md bg-bg px-3 py-2 text-xs text-ink-soft">
-            Signing up as <span className="font-medium text-ink">{googleSignup.email}</span>
+            {t("login.signing_up_as")} <span className="font-medium text-ink">{googleSignup.email}</span>
           </p>
           <label className="flex flex-col gap-1.5 text-sm text-ink">
-            Phone number
+            {t("login.phone_label")}
             <input
               type="tel"
               value={phone}
@@ -233,12 +235,12 @@ export function LoginForm() {
               disabled={isSubmitting || phone.trim().length < 10}
               className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
             >
-              {isSubmitting ? "Sending…" : "Send Code"}
+              {isSubmitting ? t("login.sending") : t("login.send_code")}
             </button>
           ) : (
             <>
               <label className="flex flex-col gap-1.5 text-sm text-ink">
-                Code sent to your WhatsApp
+                {t("login.code_sent_whatsapp")}
                 <input
                   inputMode="numeric"
                   value={googleOtp}
@@ -252,7 +254,7 @@ export function LoginForm() {
                 disabled={isSubmitting || googleOtp.trim().length < 4}
                 className="rounded-md bg-ink py-2.5 text-sm font-semibold text-bg disabled:opacity-50"
               >
-                {isSubmitting ? "Creating account…" : "Create Account"}
+                {isSubmitting ? t("login.creating") : t("login.create_account")}
               </button>
             </>
           )}
@@ -266,7 +268,7 @@ export function LoginForm() {
             }}
             className="text-xs text-ink-soft underline"
           >
-            Cancel
+            {t("login.cancel")}
           </button>
         </div>
       )}

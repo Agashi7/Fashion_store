@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 import { useWishlistGridStore } from "@/store/wishlist-grid-store";
 
@@ -11,6 +12,7 @@ import { useWishlistGridStore } from "@/store/wishlist-grid-store";
  * Absent entirely when a product has no purchasable variant at all
  * (see ProductCard). */
 export function WishlistHeartButton({ variantId }: { variantId: string }) {
+  const t = useT();
   const loggedIn = useIsAuthenticated("customer");
   const router = useRouter();
   const pathname = usePathname();
@@ -43,7 +45,7 @@ export function WishlistHeartButton({ variantId }: { variantId: string }) {
       type="button"
       onClick={handleClick}
       disabled={isBusy}
-      aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"}
+      aria-label={isWishlisted ? t("pdp.wishlist_remove") : t("pdp.wishlist_save")}
       aria-pressed={isWishlisted}
       className={`absolute right-2 top-2 z-10 rounded-full bg-surface/90 p-1.5 text-sm leading-none shadow-sm transition-colors hover:bg-surface disabled:opacity-50 ${
         isWishlisted ? "text-accent" : "text-ink-soft"

@@ -8,7 +8,7 @@
  * rather than hardcoding colors at call sites throughout the app.
  */
 :root {
-  --font-geist-sans: "Geist Variable", Arial, sans-serif;
+  --font-geist-sans: "Geist Variable", "Noto Sans Tamil Variable", Arial, sans-serif;
   --font-geist-mono: "Geist Mono Variable", monospace;
   --font-cormorant: "Cormorant Garamond Variable";
   --color-bg: #FAF9F6;
@@ -93,7 +93,7 @@
   --font-mono: var(--font-geist-mono);
   /* Storefront display face (F13) — `font-serif` rather than a bespoke
      utility name so it reads as the standard Tailwind escape hatch it is. */
-  --font-serif: var(--font-cormorant), Georgia, "Times New Roman", serif;
+  --font-serif: var(--font-cormorant), "Noto Sans Tamil Variable", Georgia, "Times New Roman", serif;
 }
 
 body {

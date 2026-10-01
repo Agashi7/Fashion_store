@@ -86,3 +86,37 @@ def test_category_tree_falls_back_to_english_when_tamil_missing(client, db_sessi
     client.post("/api/v1/categories", json={"name": "Lehengas", "slug": "lehengas-fb"}, headers=headers)
     node = next(n for n in client.get("/api/v1/categories/tree?lang=ta").json() if n["slug"] == "lehengas-fb")
     assert node["name"] == "Lehengas"
+
+
+def test_listing_and_search_names_are_localized_per_product_with_english_fallback(client, db_session):
+    """F78 — the storefront's Tamil UI needs Tamil product names in the listing
+    and search results too, not only on the detail page."""
+    with_tamil = _product(db_session, "tamil-one")
+    without_tamil = _product(db_session, "no-tamil")
+    with_tamil.name = "Silk Saree tamil-one"
+    with_tamil.name_ta = "பட்டுப் புடவை"
+    without_tamil.name = "Silk Saree no-tamil"
+    db_session.commit()
+
+    def names(path, params=None):
+        body = client.get(path, params=params).json()
+        items = body["items"] if "items" in body else body["results"]
+        return {i["slug"]: i["name"] for i in items}
+
+    # English (default) is untouched
+    assert names("/api/v1/products")["tamil-one"] == "Silk Saree tamil-one"
+
+    ta = names("/api/v1/products", {"lang": "ta"})
+    assert ta["tamil-one"] == "பட்டுப் புடவை"
+    assert ta["no-tamil"] == "Silk Saree no-tamil"  # falls back, never blank
+
+    found = names("/api/v1/search", {"q": "Silk Saree", "lang": "ta"})
+    assert found["tamil-one"] == "பட்டுப் புடவை"
+    assert found["no-tamil"] == "Silk Saree no-tamil"
+
+    # the shared cache must not leak one language into the other
+    assert names("/api/v1/products")["tamil-one"] == "Silk Saree tamil-one"
+
+
+def test_listing_rejects_an_unknown_language(client):
+    assert client.get("/api/v1/products", params={"lang": "fr"}).status_code == 422

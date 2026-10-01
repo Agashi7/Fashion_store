@@ -5,16 +5,18 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { CustomerAvatar } from "@/components/shop/CustomerAvatar";
 import type { Customer } from "@/lib/api/account";
+import { useT } from "@/lib/i18n/LangProvider";
+import type { MessageKey } from "@/lib/i18n/translate";
 import { isAuthenticated, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useCustomerStore } from "@/store/customer-store";
 
-const NAV_ITEMS = [
-  { href: "/account/orders", label: "Orders" },
-  { href: "/account/wallet", label: "Wallet" },
-  { href: "/account/addresses", label: "Addresses" },
-  { href: "/account/wishlist", label: "Wishlist" },
-  { href: "/account", label: "Account Details" },
-  { href: "/account/data-request", label: "Data & Privacy" },
+const NAV_ITEMS: { href: string; label: MessageKey }[] = [
+  { href: "/account/orders", label: "acct.nav_orders" },
+  { href: "/account/wallet", label: "acct.nav_wallet" },
+  { href: "/account/addresses", label: "acct.nav_addresses" },
+  { href: "/account/wishlist", label: "acct.nav_wishlist" },
+  { href: "/account", label: "acct.nav_details" },
+  { href: "/account/data-request", label: "acct.nav_privacy" },
 ];
 
 /** `initialCustomer` and the render-immediately behaviour come from the server
@@ -22,6 +24,7 @@ const NAV_ITEMS = [
  * the shell renders in the server HTML instead of an empty page until the
  * client has checked auth. The client still verifies on mount. */
 export function AccountShell({ children, initialCustomer = null }: { children: ReactNode; initialCustomer?: Customer | null }) {
+  const t = useT();
   const router = useRouter();
   const pathname = usePathname();
   // Reactive for changes *during* the session — e.g. a silent-refresh
@@ -86,7 +89,7 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
               previously reverted the button with zero feedback — the
               store already captured the error, nothing rendered it. */}
           {avatarError && <p className="text-xs text-danger">{avatarError}</p>}
-          <span className="text-sm font-semibold text-ink">{customer?.name || "Your account"}</span>
+          <span className="text-sm font-semibold text-ink">{customer?.name || t("acct.your_account")}</span>
           <span className="text-xs text-ink-soft">{customer?.phone}</span>
         </div>
 
@@ -99,7 +102,7 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
                 pathname === item.href ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"
               }`}
             >
-              {item.label}
+              {t(item.label)}
             </Link>
           ))}
           <button
@@ -107,7 +110,7 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
             onClick={handleLogout}
             className="rounded-md px-3 py-2 text-left text-sm text-ink-soft hover:bg-bg"
           >
-            Log Out
+            {t("acct.logout")}
           </button>
         </nav>
       </aside>

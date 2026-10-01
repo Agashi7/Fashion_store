@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useT } from "@/lib/i18n/LangProvider";
 
 const COLLAPSE_THRESHOLD = 280;
 
@@ -8,6 +9,7 @@ const COLLAPSE_THRESHOLD = 280;
  * Short descriptions — which most of this catalog's products have — get
  * no toggle at all: a "Read more" that reveals one extra line is noise. */
 export function ExpandableText({ text }: { text: string }) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
   const needsToggle = text.length > COLLAPSE_THRESHOLD;
 
@@ -20,7 +22,7 @@ export function ExpandableText({ text }: { text: string }) {
           onClick={() => setExpanded((current) => !current)}
           className="text-sm font-medium text-accent underline underline-offset-2"
         >
-          {expanded ? "Read less" : "Read more"}
+          {expanded ? t("pdp.read_less") : t("pdp.read_more")}
         </button>
       )}
     </div>

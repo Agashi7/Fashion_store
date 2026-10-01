@@ -40,9 +40,13 @@ def seed() -> None:
             category = Category(name="E2E Sarees", slug=CATEGORY_SLUG, is_active=True)
             db.add(category)
             db.flush()
-        if db.query(Product).filter_by(slug=PRODUCT_SLUG).one_or_none() is None:
+        existing = db.query(Product).filter_by(slug=PRODUCT_SLUG).one_or_none()
+        if existing is not None and not existing.name_ta:
+            existing.name_ta = "E2E பட்டுப் புடவை"  # fixtures created before the Tamil name existed
+        if existing is None:
             product = Product(
                 name="E2E Silk Saree",
+                name_ta="E2E பட்டுப் புடவை",
                 slug=PRODUCT_SLUG,
                 description="Fixture product for end-to-end tests.",
                 category_id=category.id,

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import { refreshSession } from "@/lib/api/create-client";
 import { loginUrl, safeNextPath } from "@/lib/auth/redirects";
+import { useT } from "@/lib/i18n/LangProvider";
 
 // A server-rendered page that found the access cookie expired lands here.
 // The refresh cookie is only sent to the API's auth endpoints, so the
@@ -12,6 +13,7 @@ const LOOP_KEY = "fs_refresh_bridge_at";
 const LOOP_WINDOW_MS = 10_000;
 
 function Bridge() {
+  const t = useT();
   const router = useRouter();
   const params = useSearchParams();
   const audience = params.get("aud") === "staff" ? "staff" : "customer";
@@ -39,7 +41,7 @@ function Bridge() {
     );
   }, [audience, next, router]);
 
-  return <p className="p-8 text-center text-sm text-ink-soft">Restoring your session…</p>;
+  return <p className="p-8 text-center text-sm text-ink-soft">{t("session.restoring")}</p>;
 }
 
 export default function SessionRefreshPage() {

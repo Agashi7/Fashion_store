@@ -1,32 +1,20 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicPage } from "@/lib/api/cms";
+import { LOCALE } from "@/lib/i18n/lang";
+import { getT } from "@/lib/i18n/server";
 import { NOINDEX } from "@/lib/site";
 
-interface CmsPageSearchParams {
-  lang?: string;
-}
-
-function resolveLang(value: string | undefined): "en" | "ta" {
-  return value === "ta" ? "ta" : "en";
-}
-
-export async function generateMetadata({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ slug: string }>;
-  searchParams: Promise<CmsPageSearchParams>;
-}): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const lang = resolveLang((await searchParams).lang);
+  const { lang, t } = await getT();
   let page = null;
   try {
     page = await getPublicPage(slug, lang);
   } catch {
     // A backend blip must not take the page down just for its <title>.
   }
-  if (!page) return { title: "Page not found", robots: NOINDEX };
+  if (!page) return { title: t("cms.not_found_title"), robots: NOINDEX };
   return {
     title: page.title,
     description: page.content.replace(/\s+/g, " ").trim().slice(0, 160) || undefined,
@@ -38,21 +26,9 @@ export async function generateMetadata({
 // (About Us, Shipping, Returns, Privacy, Terms). Until F13 the backend's
 // `GET /pages/{slug}` had no frontend at all, so every policy link in the
 // footer would have been a dead end — this is what makes them real.
-export default async function CmsPageView({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ slug: string }>;
-  searchParams: Promise<CmsPageSearchParams>;
-}) {
+export default async function CmsPageView({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  // A pentest pass found this view never read `lang` at all — the
-  // backend has supported `?lang=ta` since F19, but this component
-  // called getPublicPage() with no second argument, so it defaulted to
-  // "en" unconditionally and Tamil content saved in the admin editor
-  // could never actually be shown here (same `lang` plumbing the PDP
-  // already has — see products/[slug]/page.tsx's own resolveLang).
-  const lang = resolveLang((await searchParams).lang);
+  const { lang, t } = await getT();
   const page = await getPublicPage(slug, lang);
   if (!page) notFound();
 
@@ -64,7 +40,7 @@ export default async function CmsPageView({
           ever interpreting markup a staff member typed. */}
       <div className="mt-6 whitespace-pre-line text-sm leading-relaxed text-ink-soft">{page.content}</div>
       <p className="mt-10 text-xs text-ink-soft">
-        Last updated {new Date(page.updated_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+        {t("cms.last_updated", { date: new Date(page.updated_at).toLocaleDateString(LOCALE[lang], { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }) })}
       </p>
     </div>
   );

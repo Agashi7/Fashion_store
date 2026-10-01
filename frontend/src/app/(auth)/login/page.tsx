@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { listActiveBanners } from "@/lib/api/banners";
 import { listProducts } from "@/lib/api/catalog";
+import { getT } from "@/lib/i18n/server";
 import { LoginForm } from "./LoginForm";
 
 // Live banner/product data, not something to bake in at build time — same
@@ -33,6 +34,7 @@ async function getPanelPhoto(): Promise<{ imageUrl: string; headline: string } |
 }
 
 export default async function LoginPage() {
+  const { t } = await getT();
   const photo = await getPanelPhoto();
 
   return (
@@ -69,7 +71,7 @@ export default async function LoginPage() {
             {photo?.headline ?? "Kovilpatti Silks"}
           </p>
           <p className="mt-2 text-sm text-white/80">
-            Sarees, kurtas &amp; everyday wear direct from Kovilpatti, Tamil Nadu.
+            {t("login.panel_blurb")}
           </p>
         </div>
       </div>

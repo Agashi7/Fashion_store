@@ -15,6 +15,8 @@ import {
 } from "@/lib/api/catalog";
 import { getPublicPage } from "@/lib/api/cms";
 import { formatInr } from "@/lib/format";
+import { getT } from "@/lib/i18n/server";
+import type { TFunction } from "@/lib/i18n/translate";
 
 const NEW_ARRIVALS_COUNT = 6;
 const MAX_CATEGORY_PILLS = 4;
@@ -48,12 +50,13 @@ function endOfMonthIso(): string {
 }
 
 export default async function Home() {
+  const { lang, t } = await getT();
   const [banners, categoryTree, newArrivals, bestOffer, storyPage] = await Promise.all([
     listActiveBanners(),
-    getCategoryTree(),
-    listProducts({ sort: "newest", limit: NEW_ARRIVALS_COUNT }),
-    listProducts({ sort: "discount_desc", limit: 1 }),
-    getPublicPage("about-us"),
+    getCategoryTree(lang),
+    listProducts({ sort: "newest", limit: NEW_ARRIVALS_COUNT, lang }),
+    listProducts({ sort: "discount_desc", limit: 1, lang }),
+    getPublicPage("about-us", lang),
   ]);
 
   const dealProduct = bestOffer.items[0]?.max_discount_percent > 0 ? bestOffer.items[0] : null;
@@ -61,22 +64,22 @@ export default async function Home() {
   // The deal's blurb and the testimonials both need per-product calls the
   // list endpoints don't cover, so they run once the lists are known.
   const [dealDetail, testimonials] = await Promise.all([
-    dealProduct ? getProductDetail(dealProduct.slug, "en").catch(() => null) : Promise.resolve(null),
+    dealProduct ? getProductDetail(dealProduct.slug, lang).catch(() => null) : Promise.resolve(null),
     collectTestimonials(newArrivals.items),
   ]);
 
   return (
     <div className="flex flex-col">
-      <Hero banners={banners} categories={categoryTree} />
-      <CraftStrip />
+      <Hero banners={banners} categories={categoryTree} t={t} />
+      <CraftStrip t={t} />
       {dealProduct && (
-        <DealOfTheMonth product={dealProduct} blurb={dealDetail?.description ?? null} />
+        <DealOfTheMonth product={dealProduct} blurb={dealDetail?.description ?? null} t={t} />
       )}
-      <NewArrivals products={newArrivals.items} categories={categoryTree} />
-      <StoryBanner hasStoryPage={storyPage !== null} />
-      <TrustBadges />
-      {testimonials.length > 0 && <Testimonials reviews={testimonials} />}
-      <WhatsAppSignup />
+      <NewArrivals products={newArrivals.items} categories={categoryTree} t={t} />
+      <StoryBanner hasStoryPage={storyPage !== null} t={t} />
+      <TrustBadges t={t} />
+      {testimonials.length > 0 && <Testimonials reviews={testimonials} t={t} />}
+      <WhatsAppSignup t={t} />
     </div>
   );
 }
@@ -117,7 +120,7 @@ function heroPanels(banners: Banner[], categories: CategoryTreeNode[]): HeroPane
 
 const PANEL_TINTS = ["from-accent to-[#7A331D]", "from-warn to-[#8C6B3B]"];
 
-function Hero({ banners, categories }: { banners: Banner[]; categories: CategoryTreeNode[] }) {
+function Hero({ banners, categories, t }: { banners: Banner[]; categories: CategoryTreeNode[]; t: TFunction }) {
   const panels = heroPanels(banners, categories);
   const campaign = banners[0] ?? null;
 
@@ -128,20 +131,19 @@ function Hero({ banners, categories }: { banners: Banner[]; categories: Category
 
         <div className="flex flex-col items-center justify-center gap-4 px-2 py-10 text-center sm:py-0">
           <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-            {campaign ? "Featured Collection" : "Kovilpatti, Tamil Nadu"}
+            {campaign ? t("home.featured") : t("home.location")}
           </span>
           <h1 className="font-serif text-5xl font-semibold leading-[1.02] text-ink sm:text-[3.5rem]">
             {campaign ? campaign.title : "Kovilpatti Silks"}
           </h1>
           <p className="max-w-[19rem] text-[15px] text-ink-soft">
-            Sarees, kurtas &amp; everyday wear from Kovilpatti — handwoven and sourced straight from weaver and
-            tailoring families.
+            {t("home.hero_blurb")}
           </p>
           <Link
             href={campaign?.link_url ?? "/products"}
             className="rounded-lg bg-accent px-7 py-3.5 text-sm font-semibold text-accent-ink"
           >
-            {campaign ? "Shop the Collection" : "Shop Now"}
+            {campaign ? t("home.shop_collection") : t("home.shop_now")}
           </Link>
         </div>
 
@@ -177,18 +179,20 @@ function HeroPanelCard({ panel, tint, className = "" }: { panel: HeroPanel; tint
 /* Craft strip                                                         */
 /* ------------------------------------------------------------------ */
 
-const CRAFT_CLAIMS: { icon: ReactNode; label: string }[] = [
-  { icon: shieldIcon(), label: "Handwoven in Kovilpatti" },
-  { icon: checkIcon(), label: "Pure Zari, Certified Silk" },
-  { icon: truckIcon(), label: "Cash on Delivery Available" },
-  { icon: returnIcon(), label: "7-Day Easy Returns" },
-];
+function craftClaims(t: TFunction): { icon: ReactNode; label: string }[] {
+  return [
+    { icon: shieldIcon(), label: t("home.claim_handwoven") },
+    { icon: checkIcon(), label: t("home.claim_zari") },
+    { icon: truckIcon(), label: t("home.claim_cod") },
+    { icon: returnIcon(), label: t("home.claim_returns") },
+  ];
+}
 
-function CraftStrip() {
+function CraftStrip({ t }: { t: TFunction }) {
   return (
     <section className="full-bleed mt-10 border-y border-line bg-surface">
       <div className={`${BAND_INNER} flex flex-wrap justify-between gap-5 py-5`}>
-        {CRAFT_CLAIMS.map((claim) => (
+        {craftClaims(t).map((claim) => (
           <div key={claim.label} className="flex items-center gap-2.5">
             <span className="text-accent">{claim.icon}</span>
             <span className="text-[13px] font-medium text-ink-soft">{claim.label}</span>
@@ -203,12 +207,12 @@ function CraftStrip() {
 /* Deal of the month                                                   */
 /* ------------------------------------------------------------------ */
 
-function DealOfTheMonth({ product, blurb }: { product: ProductListItem; blurb: string | null }) {
+function DealOfTheMonth({ product, blurb, t }: { product: ProductListItem; blurb: string | null; t: TFunction }) {
   return (
     <section className="py-14">
       <div className="grid items-center gap-14 sm:grid-cols-2">
         <div>
-          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">Deal of the Month</span>
+          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">{t("home.deal_of_month")}</span>
           <h2 className="mb-3 mt-2.5 font-serif text-4xl font-semibold text-ink">{product.name}</h2>
           {blurb && <p className="mb-6 max-w-[26rem] text-sm leading-relaxed text-ink-soft">{blurb}</p>}
           <div className="mb-6">
@@ -218,7 +222,7 @@ function DealOfTheMonth({ product, blurb }: { product: ProductListItem; blurb: s
             href={`/products/${product.slug}`}
             className="inline-block rounded-lg bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink"
           >
-            Buy Now — {formatInr(product.min_price)}
+            {t("home.buy_now", { price: formatInr(product.min_price) })}
           </Link>
         </div>
         <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-gradient-to-br from-[#6E1B1B] to-accent">
@@ -230,7 +234,7 @@ function DealOfTheMonth({ product, blurb }: { product: ProductListItem; blurb: s
             className="object-cover"
           />
           <span className="absolute left-4 top-4 rounded-full bg-danger px-3 py-1.5 text-xs font-bold text-white">
-            {Math.round(product.max_discount_percent)}% OFF
+            {t("home.percent_off", { percent: Math.round(product.max_discount_percent) })}
           </span>
         </div>
       </div>
@@ -242,17 +246,17 @@ function DealOfTheMonth({ product, blurb }: { product: ProductListItem; blurb: s
 /* New arrivals                                                        */
 /* ------------------------------------------------------------------ */
 
-function NewArrivals({ products, categories }: { products: ProductListItem[]; categories: CategoryTreeNode[] }) {
+function NewArrivals({ products, categories, t }: { products: ProductListItem[]; categories: CategoryTreeNode[]; t: TFunction }) {
   return (
     <section className="py-16">
       <div className="mb-7 text-center">
-        <h2 className="font-serif text-[2.125rem] font-semibold text-ink">New Arrivals</h2>
-        <p className="mt-2 text-sm text-ink-soft">Fresh this week, from Kovilpatti to your doorstep.</p>
+        <h2 className="font-serif text-[2.125rem] font-semibold text-ink">{t("home.new_arrivals")}</h2>
+        <p className="mt-2 text-sm text-ink-soft">{t("home.new_arrivals_sub")}</p>
       </div>
 
-      <nav className="mb-7 flex flex-wrap justify-center gap-2" aria-label="Shop by category">
+      <nav className="mb-7 flex flex-wrap justify-center gap-2" aria-label={t("nav.shop_by_category")}>
         <Link href="/products" className="rounded-full border border-accent bg-accent px-4 py-1.5 text-[13px] text-accent-ink">
-          All
+          {t("home.all")}
         </Link>
         {categories.slice(0, MAX_CATEGORY_PILLS).map((category) => (
           <Link
@@ -266,7 +270,7 @@ function NewArrivals({ products, categories }: { products: ProductListItem[]; ca
       </nav>
 
       {products.length === 0 ? (
-        <p className="py-8 text-center text-sm text-ink-soft">New arrivals are on their way — check back soon.</p>
+        <p className="py-8 text-center text-sm text-ink-soft">{t("home.new_arrivals_empty")}</p>
       ) : (
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
           {products.map((product) => (
@@ -280,7 +284,7 @@ function NewArrivals({ products, categories }: { products: ProductListItem[]; ca
           href="/products"
           className="inline-block rounded-lg border border-line px-7 py-2.5 text-sm font-semibold text-ink hover:border-accent"
         >
-          View Full Collection
+          {t("home.view_collection")}
         </Link>
       </div>
     </section>
@@ -291,27 +295,26 @@ function NewArrivals({ products, categories }: { products: ProductListItem[]; ca
 /* Story banner                                                        */
 /* ------------------------------------------------------------------ */
 
-function StoryBanner({ hasStoryPage }: { hasStoryPage: boolean }) {
+function StoryBanner({ hasStoryPage, t }: { hasStoryPage: boolean; t: TFunction }) {
   return (
     <section>
       <div className="grid overflow-hidden rounded-2xl bg-panel-dark sm:grid-cols-2">
         <div className="hidden min-h-[21.25rem] bg-gradient-to-br from-[#4A3B2A] to-[#2B2116] sm:block" />
         <div className="flex flex-col justify-center gap-4 p-8 sm:p-11">
-          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-on-dark">Our Story</span>
+          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-on-dark">{t("home.story_eyebrow")}</span>
           <h2 className="font-serif text-3xl font-semibold leading-tight text-white">
-            Woven in Kovilpatti,
+            {t("home.story_title_1")}
             <br />
-            worn everywhere.
+            {t("home.story_title_2")}
           </h2>
           <p className="max-w-[24rem] text-sm leading-relaxed text-white/70">
-            Every saree, kurta, and everyday piece we sell is sourced directly from weaver and tailoring families
-            around Kovilpatti — no middlemen between the workshop and you.
+            {t("home.story_body")}
           </p>
           {/* Only offered when the owner has actually published the page —
               a link to an unwritten policy page would 404. */}
           {hasStoryPage && (
             <Link href="/pages/about-us" className="mt-1.5 text-sm font-semibold text-white hover:underline">
-              Read our story →
+              {t("home.read_story")}
             </Link>
           )}
         </div>
@@ -324,18 +327,20 @@ function StoryBanner({ hasStoryPage }: { hasStoryPage: boolean }) {
 /* Trust badges                                                        */
 /* ------------------------------------------------------------------ */
 
-const TRUST_BADGES: { icon: ReactNode; title: string; subtitle: string }[] = [
-  { icon: truckIcon(26), title: "3-Day Delivery", subtitle: "Across Tamil Nadu" },
-  { icon: cashIcon(26), title: "Cash on Delivery", subtitle: "Pay when it arrives" },
-  { icon: returnIcon(26), title: "7-Day Returns", subtitle: "Easy, no-questions" },
-  { icon: chatIcon(26), title: "WhatsApp Support", subtitle: "Order help, in Tamil or English" },
-];
+function trustBadges(t: TFunction): { icon: ReactNode; title: string; subtitle: string }[] {
+  return [
+    { icon: truckIcon(26), title: t("home.trust_delivery"), subtitle: t("home.trust_delivery_sub") },
+    { icon: cashIcon(26), title: t("home.trust_cod"), subtitle: t("home.trust_cod_sub") },
+    { icon: returnIcon(26), title: t("home.trust_returns"), subtitle: t("home.trust_returns_sub") },
+    { icon: chatIcon(26), title: t("home.trust_support"), subtitle: t("home.trust_support_sub") },
+  ];
+}
 
-function TrustBadges() {
+function TrustBadges({ t }: { t: TFunction }) {
   return (
     <section className="py-16">
       <div className="grid grid-cols-2 gap-6 text-center sm:grid-cols-4">
-        {TRUST_BADGES.map((badge) => (
+        {trustBadges(t).map((badge) => (
           <div key={badge.title} className="flex flex-col items-center gap-2.5">
             <span className="text-accent">{badge.icon}</span>
             <div className="text-[13px] font-semibold text-ink">{badge.title}</div>
@@ -386,14 +391,14 @@ async function collectTestimonials(products: ProductListItem[]): Promise<Testimo
     }));
 }
 
-function Testimonials({ reviews }: { reviews: Testimonial[] }) {
+function Testimonials({ reviews, t }: { reviews: Testimonial[]; t: TFunction }) {
   return (
     <section className="pb-16">
-      <h2 className="mb-8 text-center font-serif text-[2rem] font-semibold text-ink">What Our Customers Say</h2>
+      <h2 className="mb-8 text-center font-serif text-[2rem] font-semibold text-ink">{t("home.testimonials")}</h2>
       <div className="grid gap-5 sm:grid-cols-3">
         {reviews.map((review) => (
           <figure key={review.id} className="rounded-xl border border-line bg-surface p-6">
-            <Stars rating={review.rating} />
+            <Stars rating={review.rating} label={t("common.rating_out_of_5", { rating: review.rating })} />
             <blockquote className="mb-4 mt-3 text-sm leading-relaxed text-ink">“{review.text}”</blockquote>
             <figcaption className="text-[13px] font-semibold text-ink">{review.customerName}</figcaption>
           </figure>
@@ -403,9 +408,9 @@ function Testimonials({ reviews }: { reviews: Testimonial[] }) {
   );
 }
 
-function Stars({ rating }: { rating: number }) {
+function Stars({ rating, label }: { rating: number; label: string }) {
   return (
-    <div className="flex gap-0.5" aria-label={`${rating} out of 5`}>
+    <div className="flex gap-0.5" role="img" aria-label={label}>
       {[1, 2, 3, 4, 5].map((step) => (
         <svg
           key={step}
@@ -434,15 +439,15 @@ function Stars({ rating }: { rating: number }) {
  * WhatsApp updates are the marketing-consent toggle on the account page
  * (F5). There is no public endpoint that would let an anonymous visitor
  * opt in directly, so this routes through the flow that genuinely exists. */
-function WhatsAppSignup() {
+function WhatsAppSignup({ t }: { t: TFunction }) {
   return (
     <section className="pb-16">
       <div className="grid items-center overflow-hidden rounded-2xl bg-warn-soft sm:grid-cols-[1fr_1.3fr_1fr]">
         <div className="hidden h-[17.5rem] bg-gradient-to-br from-warn to-[#8C6B3B] sm:block" />
         <div className="px-8 py-9 text-center">
-          <h2 className="mb-2.5 font-serif text-[1.625rem] font-semibold text-ink">Get New Collections First</h2>
+          <h2 className="mb-2.5 font-serif text-[1.625rem] font-semibold text-ink">{t("home.signup_title")}</h2>
           <p className="mb-5 text-[13px] text-ink-soft">
-            Join our WhatsApp list for early access to festive drops and Kovilpatti Silks sales.
+            {t("home.signup_body")}
           </p>
           <form action="/login" className="mx-auto flex max-w-[21rem] gap-2">
             <input
@@ -450,15 +455,15 @@ function WhatsAppSignup() {
               name="phone"
               required
               pattern="[0-9]{10}"
-              placeholder="Your WhatsApp number"
-              aria-label="Your WhatsApp number"
+              placeholder={t("home.signup_placeholder")}
+              aria-label={t("home.signup_placeholder")}
               className="min-w-0 flex-1 rounded-lg border border-warn bg-surface px-3.5 py-2.5 text-[13px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
               className="rounded-lg bg-accent px-5 py-2.5 text-[13px] font-semibold text-accent-ink"
             >
-              Join
+              {t("home.signup_join")}
             </button>
           </form>
         </div>

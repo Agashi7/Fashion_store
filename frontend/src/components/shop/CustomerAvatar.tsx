@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n/LangProvider";
 import Image from "next/image";
 import { useRef } from "react";
 
@@ -27,6 +28,7 @@ export function CustomerAvatar({
   onUpload?: (file: File) => void;
   onRemove?: () => void;
 }) {
+  const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const initial = (name?.trim().charAt(0) || "?").toUpperCase();
 
@@ -57,7 +59,7 @@ export function CustomerAvatar({
             disabled={isSaving}
             className="font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isSaving ? "Saving…" : avatarUrl ? "Change photo" : "Add photo"}
+            {isSaving ? t("acct.saving") : avatarUrl ? t("acct.change_photo") : t("acct.add_photo")}
           </button>
           {avatarUrl && onRemove && (
             <button

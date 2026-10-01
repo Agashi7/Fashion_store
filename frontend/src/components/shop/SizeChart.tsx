@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useT } from "@/lib/i18n/LangProvider";
 
 /** A parsed chart: ordered rows, each a size label plus its measurements,
  * and the ordered union of measurement column names across those rows. */
@@ -74,6 +75,7 @@ function parseChart(raw: string | null | undefined): ParsedChart | null {
 }
 
 export function SizeChart({ cmJson, inJson }: { cmJson: string | null; inJson: string | null }) {
+  const t = useT();
   const cm = useMemo(() => parseChart(cmJson), [cmJson]);
   const inches = useMemo(() => parseChart(inJson), [inJson]);
   const [unit, setUnit] = useState<"cm" | "in">(cm ? "cm" : "in");
@@ -84,7 +86,7 @@ export function SizeChart({ cmJson, inJson }: { cmJson: string | null; inJson: s
   return (
     <details className="group border-t border-line pt-4">
       <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-ink">
-        Size guide
+        {t("pdp.size_guide")}
         <span className="text-ink-soft transition-transform group-open:rotate-180" aria-hidden="true">
           ⌄
         </span>
@@ -111,7 +113,7 @@ export function SizeChart({ cmJson, inJson }: { cmJson: string | null; inJson: s
             <table className="w-full min-w-[320px] border-collapse text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-soft">
-                  <th className="py-2 pr-4 font-medium">Size</th>
+                  <th className="py-2 pr-4 font-medium">{t("pdp.size_col")}</th>
                   {chart.columns.map((column) => (
                     <th key={column} className="py-2 pr-4 font-medium">
                       {column}

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { swatchColor } from "@/lib/colors";
 import { discountPercent, formatInr } from "@/lib/format";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useCartStore } from "@/store/cart-store";
 import type { ProductDetail } from "@/lib/api/catalog";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
@@ -29,6 +30,7 @@ export function PurchasePanel({
    * and the selectors — see the comment at its render site below. */
   description?: ReactNode;
 }) {
+  const t = useT();
   const firstAvailable = variants.find((v) => v.in_stock) ?? variants[0];
   const [selectedId, setSelectedId] = useState<string | undefined>(firstAvailable?.id);
   const [quantity, setQuantity] = useState(1);
@@ -122,7 +124,7 @@ export function PurchasePanel({
   const colors = Array.from(new Set(variants.map((v) => v.color)));
 
   if (!selected) {
-    return <p className="text-sm text-ink-soft">This product has no purchasable variants right now.</p>;
+    return <p className="text-sm text-ink-soft">{t("pdp.no_variants")}</p>;
   }
 
   const discount = discountPercent(basePrice, selected.price);
@@ -143,7 +145,7 @@ export function PurchasePanel({
           {discount > 0 && (
             <>
               <span className="text-sm text-ink-soft line-through">{formatInr(basePrice)}</span>
-              <span className="rounded bg-good-soft px-2 py-0.5 text-xs font-semibold text-good">{discount}% off</span>
+              <span className="rounded bg-good-soft px-2 py-0.5 text-xs font-semibold text-good">{t("pdp.off", { percent: discount })}</span>
             </>
           )}
         </div>
@@ -151,7 +153,7 @@ export function PurchasePanel({
           type="button"
           onClick={handleToggleWishlist}
           disabled={isWishlistBusy}
-          aria-label={wishlistEntry ? "Remove from wishlist" : "Save to wishlist"}
+          aria-label={wishlistEntry ? t("pdp.wishlist_remove") : t("pdp.wishlist_save")}
           aria-pressed={Boolean(wishlistEntry)}
           className="shrink-0 rounded-full border border-line p-2 text-lg leading-none text-ink-soft transition-colors hover:border-accent disabled:opacity-50"
         >
@@ -168,7 +170,7 @@ export function PurchasePanel({
       {colors.length > 1 && (
         <div className="flex flex-col gap-2">
           <span className="text-sm text-ink-soft">
-            Colour: <span className="font-semibold text-ink">{selected.color}</span>
+            {t("pdp.colour_label")} <span className="font-semibold text-ink">{selected.color}</span>
           </span>
           <div className="flex flex-wrap gap-2.5">
             {colors.map((color) => {
@@ -203,7 +205,7 @@ export function PurchasePanel({
       {sizes.length > 1 && (
         <div className="flex flex-col gap-2">
           <span className="text-sm text-ink-soft">
-            Size: <span className="font-semibold text-ink">{selected.size}</span>
+            {t("pdp.size_label")} <span className="font-semibold text-ink">{selected.size}</span>
           </span>
           <div className="flex flex-wrap gap-2.5">
             {sizes.map((size) => {
@@ -229,21 +231,21 @@ export function PurchasePanel({
       )}
 
       {!selected.in_stock ? (
-        <p className="text-sm font-medium text-danger">Out of stock</p>
+        <p className="text-sm font-medium text-danger">{t("pdp.out_of_stock")}</p>
       ) : (
         selected.low_stock_message && <p className="text-sm font-medium text-warn">{selected.low_stock_message}</p>
       )}
 
       {selected.in_stock && (
         <div className="flex items-center gap-3">
-          <span className="text-xs font-medium text-ink-soft">Qty</span>
+          <span className="text-xs font-medium text-ink-soft">{t("pdp.qty")}</span>
           <div className="flex items-center rounded-md border border-line">
             <button
               type="button"
               onClick={() => setQuantity((q) => Math.max(1, q - 1))}
               disabled={quantity <= 1}
               className="px-3 py-1.5 text-sm text-ink disabled:opacity-30"
-              aria-label="Decrease quantity"
+              aria-label={t("pdp.decrease_qty")}
             >
               −
             </button>
@@ -253,7 +255,7 @@ export function PurchasePanel({
               onClick={() => setQuantity((q) => Math.min(maxQuantity, q + 1))}
               disabled={quantity >= maxQuantity}
               className="px-3 py-1.5 text-sm text-ink disabled:opacity-30"
-              aria-label="Increase quantity"
+              aria-label={t("pdp.increase_qty")}
             >
               +
             </button>
@@ -267,13 +269,13 @@ export function PurchasePanel({
         disabled={!selected.in_stock || isLoading}
         className="w-full rounded-md bg-accent py-3 text-sm font-semibold text-accent-ink transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {isLoading ? "Adding…" : selected.in_stock ? "Add to Cart" : "Out of stock"}
+        {isLoading ? t("pdp.adding") : selected.in_stock ? t("pdp.add_to_cart") : t("pdp.out_of_stock")}
       </button>
 
       {error && <p className="text-sm text-danger">{error}</p>}
       {justAdded && !error && (
         <p className="text-sm text-good">
-          Added to cart. <Link href="/cart" className="font-medium underline">View cart →</Link>
+          {t("pdp.added")} <Link href="/cart" className="font-medium underline">{t("pdp.view_cart")}</Link>
         </p>
       )}
     </div>

@@ -128,6 +128,18 @@ def update_category(
 # --- Products: PLP / PDP / search (public) --------------------------------
 
 
+def _localize_list_names(db: Session, items: list, lang: Language) -> None:
+    """Listing/search results come from a language-neutral cache, so Tamil is
+    applied afterwards: one query for the page's `name_ta` values, falling back
+    to the English name for any product without one."""
+    if lang == "en" or not items:
+        return
+    rows = db.execute(select(Product.id, Product.name_ta).where(Product.id.in_([item.id for item in items]))).all()
+    tamil = {row.id: row.name_ta for row in rows if row.name_ta}
+    for item in items:
+        item.name = tamil.get(item.id, item.name)
+
+
 @router.get("/products", response_model=ProductListOut)
 def list_products(
     db: Session = Depends(get_db),
@@ -146,6 +158,7 @@ def list_products(
     # `limit=100000` already got.
     limit: int = Query(default=24, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    lang: Language = "en",
 ) -> ProductListOut:
     filters = ListingFilters(
         category_id=category_id, size=size, color=color, fabric=fabric,
@@ -153,6 +166,7 @@ def list_products(
         on_discount_only=on_discount_only, sort=sort, limit=limit, offset=offset,
     )
     items, total = service.list_products(db, filters)
+    _localize_list_names(db, items, lang)
     return ProductListOut(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -242,8 +256,16 @@ def get_product_reviews(slug: str, db: Session = Depends(get_db)) -> ProductRevi
 
 
 @router.get("/search", response_model=SearchResultOut)
-def search(q: str = Query(..., min_length=1), db: Session = Depends(get_db)) -> SearchResultOut:
-    return service.search_products(db, q)
+def search(q: str = Query(..., min_length=1), lang: Language = "en", db: Session = Depends(get_db)) -> SearchResultOut:
+    result = service.search_products(db, q)
+    _localize_list_names(db, result.results, lang)
+    if lang != "en" and result.suggested_categories:
+        by_id = {c.id: c for c in db.execute(select(Category).where(Category.id.in_([c.id for c in result.suggested_categories]))).scalars()}
+        for suggestion in result.suggested_categories:
+            category = by_id.get(suggestion.id)
+            if category is not None:
+                suggestion.name = localized(category, "name", lang) or suggestion.name
+    return result
 
 
 # --- Products: admin CRUD --------------------------------------------------

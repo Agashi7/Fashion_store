@@ -1,13 +1,17 @@
 import Image from "next/image";
 import type { ProductReviews } from "@/lib/api/catalog";
+import { LOCALE } from "@/lib/i18n/lang";
+import { getT } from "@/lib/i18n/server";
+import type { MessageKey } from "@/lib/i18n/translate";
 
-const FIT_LABELS: Record<"runs_small_percent" | "true_to_size_percent" | "runs_large_percent", string> = {
-  runs_small_percent: "Runs small",
-  true_to_size_percent: "True to size",
-  runs_large_percent: "Runs large",
+const FIT_LABELS: Record<"runs_small_percent" | "true_to_size_percent" | "runs_large_percent", MessageKey> = {
+  runs_small_percent: "pdp.fit_runs_small",
+  true_to_size_percent: "pdp.fit_true",
+  runs_large_percent: "pdp.fit_runs_large",
 };
 
-const REVIEW_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+const reviewDate = (lang: "en" | "ta") =>
+  new Intl.DateTimeFormat(LOCALE[lang], { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 /** The F14 design's reviews block: a rating-summary panel beside the
  * review list.
@@ -20,7 +24,9 @@ const REVIEW_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "s
  * published reviews on the page would misreport the product's real
  * rating distribution, so the summary panel carries what is actually
  * measured instead — average, count, and the fit split. */
-export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
+export async function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
+  const { lang, t } = await getT();
+  const dateFormat = reviewDate(lang);
   const fit = reviews.fit_feedback;
   const hasFit = Boolean(fit && fit.total_responses > 0);
   // Nothing measured yet — an empty bordered "Not rated yet" panel beside
@@ -29,7 +35,7 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
 
   return (
     <section className="flex flex-col gap-6 border-t border-line pt-10" id="reviews">
-      <h2 className="font-serif text-2xl font-semibold text-ink">Customer Reviews</h2>
+      <h2 className="font-serif text-2xl font-semibold text-ink">{t("pdp.reviews_title")}</h2>
 
       <div className={`grid gap-6 ${hasSummary ? "lg:grid-cols-[minmax(0,280px)_1fr]" : ""}`}>
         {hasSummary && (
@@ -40,11 +46,11 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
                   <span className="text-4xl font-semibold leading-none text-ink">
                     {reviews.average_rating.toFixed(1)}
                   </span>
-                  <span className="pb-1 text-sm text-ink-soft">out of 5</span>
+                  <span className="pb-1 text-sm text-ink-soft">{t("pdp.out_of_5")}</span>
                 </div>
-                <Stars rating={reviews.average_rating} />
+                <Stars rating={reviews.average_rating} label={t("common.rating_out_of_5", { rating: reviews.average_rating.toFixed(1) })} />
                 <span className="text-xs text-ink-soft">
-                  Based on {reviews.review_count} review{reviews.review_count === 1 ? "" : "s"}
+                  {t("pdp.based_on", { reviews: t(reviews.review_count === 1 ? "pdp.review_one" : "pdp.review_other", { count: reviews.review_count }) })}
                 </span>
               </div>
             )}
@@ -52,7 +58,7 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
             {fit && hasFit && (
               <div className={`flex flex-col gap-2 ${reviews.average_rating !== null ? "border-t border-line pt-4" : ""}`}>
                 <span className="text-xs font-medium text-ink-soft">
-                  Fit, from {fit.total_responses} verified buyer{fit.total_responses === 1 ? "" : "s"}
+                  {t(fit.total_responses === 1 ? "pdp.fit_from_one" : "pdp.fit_from_other", { count: fit.total_responses })}
                 </span>
                 {/* Semantic color, not brand color — true-to-size is the
                     reassuring result (good/green); the two deviations get warn
@@ -67,7 +73,7 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
                 <div className="flex flex-col gap-1 text-xs text-ink-soft">
                   {(Object.keys(FIT_LABELS) as (keyof typeof FIT_LABELS)[]).map((key) => (
                     <span key={key}>
-                      {FIT_LABELS[key]} · {fit[key].toFixed(0)}%
+                      {t(FIT_LABELS[key])} · {fit[key].toFixed(0)}%
                     </span>
                   ))}
                 </div>
@@ -78,7 +84,7 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
 
         {reviews.reviews.length === 0 ? (
           <p className="text-sm text-ink-soft">
-            No reviews yet — be the first to review this after your order is delivered.
+            {t("pdp.no_reviews")}
           </p>
         ) : (
           <ul className="flex flex-col gap-4">
@@ -87,9 +93,9 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <Avatar name={review.customer_name} />
                   <span className="text-sm font-semibold text-ink">{review.customer_name}</span>
-                  <Stars rating={review.rating} />
+                  <Stars rating={review.rating} label={t("common.rating_out_of_5", { rating: review.rating.toFixed(1) })} />
                   <span className="ml-auto text-xs text-ink-soft">
-                    {REVIEW_DATE.format(new Date(review.created_at))}
+                    {dateFormat.format(new Date(review.created_at))}
                   </span>
                 </div>
                 <p className="mt-2.5 text-sm leading-relaxed text-ink-soft">{review.review_text}</p>
@@ -110,10 +116,10 @@ export function ReviewsSection({ reviews }: { reviews: ProductReviews }) {
 /** Rounds to the nearest whole star for the glyph row; the exact average
  * is always printed alongside it, so the rounding never stands alone as
  * the rating. */
-function Stars({ rating }: { rating: number }) {
+function Stars({ rating, label }: { rating: number; label: string }) {
   const filled = Math.round(rating);
   return (
-    <span className="text-sm text-accent" aria-label={`${rating.toFixed(1)} out of 5`}>
+    <span className="text-sm text-accent" role="img" aria-label={label}>
       {"★".repeat(filled)}
       <span className="text-line">{"★".repeat(5 - filled)}</span>
     </span>

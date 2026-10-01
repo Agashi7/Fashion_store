@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { formatInr } from "@/lib/format";
+import { getT } from "@/lib/i18n/server";
 import type { ProductListItem } from "@/lib/api/catalog";
 import { QuickViewButton } from "./QuickViewButton";
 import { WishlistHeartButton } from "./WishlistHeartButton";
 
-export function ProductCard({ product }: { product: ProductListItem }) {
+export async function ProductCard({ product }: { product: ProductListItem }) {
+  const { t } = await getT();
   const hasDiscount = product.max_discount_percent > 0;
 
   return (
@@ -24,17 +26,17 @@ export function ProductCard({ product }: { product: ProductListItem }) {
           fill
           sizes="(min-width: 1024px) 23vw, (min-width: 640px) 45vw, 90vw"
           className="object-cover transition-transform group-hover:scale-[1.03]"
-          fallback={<div className="flex h-full items-center justify-center text-xs text-ink-soft">No image yet</div>}
+          fallback={<div className="flex h-full items-center justify-center text-xs text-ink-soft">{t("card.no_image")}</div>}
         />
 
         {!product.in_stock && (
           <div className="absolute inset-0 flex items-center justify-center bg-surface/80 text-xs font-semibold text-ink-soft">
-            Out of stock
+            {t("card.out_of_stock")}
           </div>
         )}
         {hasDiscount && (
           <span className="absolute left-2 top-2 z-10 rounded bg-good-soft px-1.5 py-0.5 text-[11px] font-semibold text-good">
-            {Math.round(product.max_discount_percent)}% off
+            {t("card.percent_off", { percent: Math.round(product.max_discount_percent) })}
           </span>
         )}
         {/* Both overlays act on the card without navigating to the PDP —
@@ -50,7 +52,7 @@ export function ProductCard({ product }: { product: ProductListItem }) {
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-ink">{formatInr(product.min_price)}</span>
           {hasDiscount && (
-            <span className="text-xs font-medium text-good">{Math.round(product.max_discount_percent)}% off</span>
+            <span className="text-xs font-medium text-good">{t("card.percent_off", { percent: Math.round(product.max_discount_percent) })}</span>
           )}
         </div>
       </div>

@@ -5,6 +5,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { getProductDetail } from "@/lib/api/catalog";
 import type { ProductDetail } from "@/lib/api/catalog";
+import { useLang, useT } from "@/lib/i18n/LangProvider";
 import { Gallery } from "./Gallery";
 import { PurchasePanel } from "./PurchasePanel";
 
@@ -15,6 +16,8 @@ import { PurchasePanel } from "./PurchasePanel";
  * all already real) inside a dialog. Nothing here is a stand-in; it's
  * the PDP's own machinery reused instead of navigating away. */
 export function QuickViewButton({ slug }: { slug: string }) {
+  const t = useT();
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -37,9 +40,9 @@ export function QuickViewButton({ slug }: { slug: string }) {
     setIsLoading(true);
     setError(null);
     try {
-      setProduct(await getProductDetail(slug, "en"));
+      setProduct(await getProductDetail(slug, lang));
     } catch {
-      setError("Couldn't load this product right now.");
+      setError(t("pdp.quick_view_error"));
     } finally {
       setIsLoading(false);
     }
@@ -50,7 +53,7 @@ export function QuickViewButton({ slug }: { slug: string }) {
       <button
         type="button"
         onClick={handleOpen}
-        aria-label="Quick view"
+        aria-label={t("pdp.quick_view")}
         className="absolute right-2 top-11 z-10 rounded-full bg-surface/90 p-1.5 text-sm leading-none text-ink-soft shadow-sm transition-colors hover:bg-surface"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -70,7 +73,7 @@ export function QuickViewButton({ slug }: { slug: string }) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={product ? product.name : "Quick view"}
+            aria-label={product ? product.name : t("pdp.quick_view")}
             className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
             onClick={(event) => {
               event.preventDefault();
@@ -84,7 +87,7 @@ export function QuickViewButton({ slug }: { slug: string }) {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label="Close quick view"
+                aria-label={t("pdp.close_quick_view")}
                 className="absolute right-4 top-4 z-10 rounded-full border border-line bg-surface p-1.5 text-ink-soft hover:border-accent"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -93,7 +96,7 @@ export function QuickViewButton({ slug }: { slug: string }) {
                 </svg>
               </button>
 
-              {isLoading && <p className="w-full py-16 text-center text-sm text-ink-soft">Loading…</p>}
+              {isLoading && <p className="w-full py-16 text-center text-sm text-ink-soft">{t("common.loading")}</p>}
               {error && <p className="w-full py-16 text-center text-sm text-danger">{error}</p>}
 
               {product && (
@@ -105,7 +108,7 @@ export function QuickViewButton({ slug }: { slug: string }) {
                     <h2 className="font-serif text-xl font-semibold text-ink">{product.name}</h2>
                     <PurchasePanel basePrice={product.base_price} variants={product.variants} />
                     <Link href={`/products/${product.slug}`} className="text-sm font-medium text-accent underline underline-offset-2">
-                      View full details →
+                      {t("pdp.view_details")}
                     </Link>
                   </div>
                 </>

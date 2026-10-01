@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useT } from "@/lib/i18n/LangProvider";
 import { useIsAuthenticated } from "@/lib/auth/tokens";
 
 /** Header's "Sign in" / "Account" link.
@@ -13,11 +14,12 @@ import { useIsAuthenticated } from "@/lib/auth/tokens";
  * during hydration is correct, and keeps the link reactive to a logout
  * later in the session. */
 export function AccountLink() {
+  const t = useT();
   const loggedIn = useIsAuthenticated("customer");
 
   return (
     <Link href={loggedIn ? "/account" : "/login"} className="text-sm font-medium text-ink hover:text-accent">
-      {loggedIn ? "Account" : "Sign in"}
+      {loggedIn ? t("account.link_account") : t("account.link_signin")}
     </Link>
   );
 }

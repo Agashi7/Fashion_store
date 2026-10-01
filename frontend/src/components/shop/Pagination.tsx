@@ -1,12 +1,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { getT } from "@/lib/i18n/server";
 
 /** Numbered pages (design's "1 2 3 … 10") rather than the old Prev/Next —
  * `total`/`limit`/`offset` are all real values `ProductListOut` already
  * returns, so the page count itself is exact, not estimated. Collapses
  * with an ellipsis once there are more than a handful of pages so this
  * never turns into a wall of numbers on a large catalog. */
-export function Pagination({
+export async function Pagination({
   total,
   limit,
   offset,
@@ -19,13 +20,14 @@ export function Pagination({
 }) {
   const pageCount = Math.ceil(total / limit);
   if (pageCount <= 1) return null;
+  const { t } = await getT();
 
   const current = Math.floor(offset / limit) + 1;
   const pages = pageNumbers(current, pageCount);
 
   return (
-    <nav aria-label="Pagination" className="flex items-center justify-center gap-1 pt-4 text-sm">
-      <PageLink page={current - 1} disabled={current === 1} buildHref={buildHref} label="Previous page">
+    <nav aria-label={t("common.pagination")} className="flex items-center justify-center gap-1 pt-4 text-sm">
+      <PageLink page={current - 1} disabled={current === 1} buildHref={buildHref} label={t("common.prev_page")}>
         ‹
       </PageLink>
       {pages.map((page, index) =>
@@ -46,7 +48,7 @@ export function Pagination({
           </Link>
         ),
       )}
-      <PageLink page={current + 1} disabled={current === pageCount} buildHref={buildHref} label="Next page">
+      <PageLink page={current + 1} disabled={current === pageCount} buildHref={buildHref} label={t("common.next_page")}>
         ›
       </PageLink>
     </nav>

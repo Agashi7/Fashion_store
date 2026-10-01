@@ -1,14 +1,16 @@
 "use client";
 
+import { useT } from "@/lib/i18n/LangProvider";
 import { INDIAN_STATES } from "@/lib/shop/indian-states";
 import type { Checkout } from "./useCheckout";
 
 /** Saved-address picker or the inline address form, plus the delivery check. */
 export function AddressSection({ checkout }: { checkout: Checkout }) {
+  const t = useT();
   const { loggedIn, savedAddresses, selectedAddressId, setSelectedAddressId, useInlineForm, setUseInlineForm, address, updateAddress, setQuote, quoteError, isQuoting, handleGetQuote, isUsingInlineAddress, canQuoteInline } = checkout;
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
-      <h2 className="text-sm font-semibold text-ink">Delivery address</h2>
+      <h2 className="text-sm font-semibold text-ink">{t("co.delivery_address")}</h2>
 
       {loggedIn && savedAddresses !== undefined && savedAddresses.length > 0 && !useInlineForm && (
         <div className="flex flex-col gap-2">
@@ -31,7 +33,7 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
                   {saved.label}
                   {saved.is_default && (
                     <span className="rounded bg-line px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-soft">
-                      Default
+                      {t("co.default")}
                     </span>
                   )}
                 </span>
@@ -51,7 +53,7 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
             }}
             className="w-fit text-sm font-medium text-accent hover:underline"
           >
-            + Use a new address
+            {t("co.use_new_address")}
           </button>
         </div>
       )}
@@ -68,36 +70,40 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
               }}
               className="w-fit text-sm font-medium text-accent hover:underline"
             >
-              ← Use a saved address
+              {t("co.use_saved_address")}
             </button>
           )}
           <input
             value={address.line1}
             onChange={(e) => updateAddress("line1", e.target.value)}
-            placeholder="Address line 1"
+            placeholder={t("co.line1")}
+            aria-label={t("co.line1")}
             className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
           />
           <input
             value={address.line2 ?? ""}
             onChange={(e) => updateAddress("line2", e.target.value)}
-            placeholder="Address line 2 (optional)"
+            placeholder={t("co.line2")}
+            aria-label={t("co.line2")}
             className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
           />
           <input
             value={address.landmark ?? ""}
             onChange={(e) => updateAddress("landmark", e.target.value)}
-            placeholder="Landmark"
+            placeholder={t("co.landmark")}
+            aria-label={t("co.landmark")}
             className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
           />
           <div className="flex gap-3">
             <input
               value={address.city}
               onChange={(e) => updateAddress("city", e.target.value)}
-              placeholder="City"
+              placeholder={t("co.city")}
+              aria-label={t("co.city")}
               className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
             />
             <select
-              aria-label="State"
+              aria-label={t("co.state")}
               value={address.state}
               onChange={(e) => updateAddress("state", e.target.value)}
               className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
@@ -112,7 +118,8 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
           <input
             value={address.pincode}
             onChange={(e) => updateAddress("pincode", e.target.value.replace(/\D/g, "").slice(0, 6))}
-            placeholder="Pincode"
+            placeholder={t("co.pincode")}
+            aria-label={t("co.pincode")}
             className="w-32 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
           />
 
@@ -122,12 +129,12 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
             disabled={isQuoting || !canQuoteInline}
             className="self-start rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {isQuoting ? "Checking…" : "Check delivery & get total"}
+            {isQuoting ? t("co.checking") : t("co.check_delivery")}
           </button>
         </>
       )}
       {quoteError && <p className="text-sm text-danger">{quoteError}</p>}
-      {isQuoting && !isUsingInlineAddress && <p className="text-sm text-ink-soft">Checking delivery…</p>}
+      {isQuoting && !isUsingInlineAddress && <p className="text-sm text-ink-soft">{t("co.checking_delivery")}</p>}
     </div>
   );
 }

@@ -37,8 +37,8 @@ async function getJson<T>(path: string, searchParams?: Record<string, string | n
   return res.json() as Promise<T>;
 }
 
-export function getCategoryTree(): Promise<CategoryTreeNode[]> {
-  return getJson<CategoryTreeNode[]>("/categories/tree");
+export function getCategoryTree(lang: "en" | "ta" = "en"): Promise<CategoryTreeNode[]> {
+  return getJson<CategoryTreeNode[]>("/categories/tree", { lang: lang === "ta" ? "ta" : undefined });
 }
 
 export interface ListProductsParams {
@@ -53,6 +53,8 @@ export interface ListProductsParams {
   sort?: SortOption;
   limit?: number;
   offset?: number;
+  /** Tamil product names in the listing (the backend falls back to English per product). */
+  lang?: "en" | "ta";
 }
 
 export function listProducts(params: ListProductsParams): Promise<ProductListResult> {
@@ -68,11 +70,12 @@ export function listProducts(params: ListProductsParams): Promise<ProductListRes
     sort: params.sort,
     limit: params.limit,
     offset: params.offset,
+    lang: params.lang === "ta" ? "ta" : undefined,
   });
 }
 
-export function searchProducts(query: string): Promise<SearchResult> {
-  return getJson<SearchResult>("/search", { q: query });
+export function searchProducts(query: string, lang: "en" | "ta" = "en"): Promise<SearchResult> {
+  return getJson<SearchResult>("/search", { q: query, lang: lang === "ta" ? "ta" : undefined });
 }
 
 export interface ProductFacetsParams {

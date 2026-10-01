@@ -4,22 +4,26 @@ import { useEffect, useState } from "react";
 import { cancelDataRequest, createDataRequest, downloadMyExport, listMyDataRequests } from "@/lib/api/compliance";
 import type { DataRequest, DataRequestType } from "@/lib/api/compliance";
 import { errorMessage } from "@/lib/api/error-message";
+import { LOCALE } from "@/lib/i18n/lang";
+import { useLang, useT } from "@/lib/i18n/LangProvider";
+import type { MessageKey } from "@/lib/i18n/translate";
 
-const TYPE_LABEL: Record<DataRequestType, string> = {
-  export: "Export my data",
-  deletion: "Delete my account & data",
+const TYPE_LABEL: Record<DataRequestType, MessageKey> = {
+  export: "priv.type_export",
+  deletion: "priv.type_deletion",
 };
 
-const STATUS_LABEL: Record<DataRequest["status"], string> = {
-  pending: "Pending",
-  completed: "Completed",
-  rejected: "Rejected",
+const STATUS_LABEL: Record<DataRequest["status"], MessageKey> = {
+  pending: "priv.status_pending",
+  completed: "priv.status_completed",
+  rejected: "priv.status_rejected",
 };
 
 // DPDP (Digital Personal Data Protection Act) self-service — Module 5.4.
 // The backend enforces a due-by date (`due_at`) and only staff resolve a
 // request; this page just lets a shopper file one and see its status.
 export default function DataRequestPage() {
+  const t = useT();
   const [requests, setRequests] = useState<DataRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<DataRequestType | null>(null);
@@ -47,7 +51,7 @@ export default function DataRequestPage() {
       await createDataRequest(type);
       await load();
     } catch (err) {
-      setError(errorMessage(err, "Could not submit this request — you may already have one pending."));
+      setError(errorMessage(err, t("priv.err_submit")));
     } finally {
       setIsSubmitting(null);
     }
@@ -57,10 +61,9 @@ export default function DataRequestPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-5">
-      <h1 className="font-serif text-xl font-semibold text-ink">Data &amp; Privacy</h1>
+      <h1 className="font-serif text-xl font-semibold text-ink">{t("priv.title")}</h1>
       <p className="text-sm text-ink-soft">
-        Under India&rsquo;s Digital Personal Data Protection Act, you can request a copy of your data or ask us to delete
-        your account. We respond by the due date shown on your request.
+        {t("priv.blurb")}
       </p>
 
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -70,7 +73,7 @@ export default function DataRequestPage() {
           disabled={isSubmitting !== null || hasPending("export")}
           className="flex-1 rounded-md border border-accent px-4 py-2 text-sm font-medium text-accent disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {isSubmitting === "export" ? "Submitting…" : hasPending("export") ? "Export request pending" : "Request data export"}
+          {isSubmitting === "export" ? t("acct.submitting") : hasPending("export") ? t("priv.export_pending") : t("priv.export_request")}
         </button>
         <button
           type="button"
@@ -78,16 +81,16 @@ export default function DataRequestPage() {
           disabled={isSubmitting !== null || hasPending("deletion")}
           className="flex-1 rounded-md border border-danger px-4 py-2 text-sm font-medium text-danger disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {isSubmitting === "deletion" ? "Submitting…" : hasPending("deletion") ? "Deletion request pending" : "Request account deletion"}
+          {isSubmitting === "deletion" ? t("acct.submitting") : hasPending("deletion") ? t("priv.delete_pending") : t("priv.delete_request")}
         </button>
       </div>
 
       {error && <p className="text-sm text-danger">{error}</p>}
 
       <div className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-ink">Your requests</h2>
-        {requests === null && !error && <p className="text-sm text-ink-soft">Loading…</p>}
-        {requests?.length === 0 && <p className="text-sm text-ink-soft">No requests filed yet.</p>}
+        <h2 className="text-sm font-medium text-ink">{t("priv.your_requests")}</h2>
+        {requests === null && !error && <p className="text-sm text-ink-soft">{t("common.loading")}</p>}
+        {requests?.length === 0 && <p className="text-sm text-ink-soft">{t("priv.none")}</p>}
         <ul className="flex flex-col gap-2">
           {requests?.map((r) => (
             <RequestRow key={r.id} request={r} onChanged={load} />
@@ -99,6 +102,10 @@ export default function DataRequestPage() {
 }
 
 function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged: () => Promise<void> }) {
+  const t = useT();
+  const lang = useLang();
+  const dateFormat = (iso: string) =>
+    new Date(iso).toLocaleDateString(LOCALE[lang], { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
   const [busy, setBusy] = useState<"cancel" | "download" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,7 +116,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
       await cancelDataRequest(r.id);
       await onChanged();
     } catch (err) {
-      setError(errorMessage(err, "Could not cancel this request."));
+      setError(errorMessage(err, t("priv.err_cancel")));
     } finally {
       setBusy(null);
     }
@@ -126,7 +133,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
       window.open(url, "_blank");
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
-      setError(errorMessage(err, "Could not download your data."));
+      setError(errorMessage(err, t("priv.err_download")));
     } finally {
       setBusy(null);
     }
@@ -136,18 +143,17 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
     <li className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <span className="text-ink">{TYPE_LABEL[r.type]}</span>
+          <span className="text-ink">{t(TYPE_LABEL[r.type])}</span>
           <span className="text-xs text-ink-soft">
-            Filed {new Date(r.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · Due{" "}
-            {new Date(r.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-            {r.is_overdue && r.status === "pending" ? " · Overdue" : ""}
+            {t("priv.filed_due", { filed: dateFormat(r.requested_at), due: dateFormat(r.due_at) })}
+            {r.is_overdue && r.status === "pending" ? t("priv.overdue") : ""}
           </span>
           {/* A pentest pass found the API already returns why a
               request was rejected (resolution_note) but this page
               never rendered it — a shopper had no way to know
               without contacting support. */}
           {r.status === "rejected" && r.resolution_note && (
-            <span className="text-xs text-danger">Reason: {r.resolution_note}</span>
+            <span className="text-xs text-danger">{t("priv.reason", { reason: r.resolution_note })}</span>
           )}
         </div>
         <span
@@ -159,7 +165,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
                 : "border-line text-ink-soft"
           }`}
         >
-          {STATUS_LABEL[r.status]}
+          {t(STATUS_LABEL[r.status])}
         </span>
       </div>
 
@@ -170,7 +176,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
           disabled={busy !== null}
           className="self-start text-xs text-ink-soft underline disabled:opacity-50"
         >
-          {busy === "cancel" ? "Cancelling…" : "Cancel this request"}
+          {busy === "cancel" ? t("acct.cancelling") : t("priv.cancel_request")}
         </button>
       )}
       {r.status === "completed" && r.type === "export" && (
@@ -180,7 +186,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
           disabled={busy !== null}
           className="self-start rounded-md border border-accent px-3 py-1.5 text-xs font-medium text-accent disabled:opacity-50"
         >
-          {busy === "download" ? "Downloading…" : "Download my data"}
+          {busy === "download" ? t("priv.downloading") : t("priv.download")}
         </button>
       )}
       {error && <p className="text-xs text-danger">{error}</p>}
