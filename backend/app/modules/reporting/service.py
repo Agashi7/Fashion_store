@@ -24,6 +24,7 @@ from app.core.export_safety import sanitize_export_cell
 from app.core.stats import percent_change
 from app.core.time import ist_date_to_utc_bounds, ist_last_n_days_utc_bounds, ist_today_utc_bounds, utcnow
 from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
+from app.modules.cms.models import ContactMessage
 from app.modules.customers.models import Address, Customer
 from app.modules.orders import service as orders_service
 from app.modules.orders.models import Order, OrderItem, OrderStatus
@@ -39,11 +40,13 @@ from app.modules.reporting.schemas import (
     ReturnsReportRowOut,
     SalesReportOut,
     SalesReportRowOut,
+    StaffWorkloadOut,
     StateSalesOut,
     TopSellingProductOut,
 )
 from app.modules.returns.models import Return, ReturnStatus
 from app.modules.returns.service import line_refund_amount
+from app.modules.reviews.models import Review, ReviewStatus
 
 # Cancelled orders never generated real revenue or a real sale — every
 # aggregation below excludes them explicitly rather than counting them and
@@ -61,6 +64,60 @@ from app.modules.returns.service import line_refund_amount
 # the Returns & Refunds report below is where that money gets
 # reconciled back out, not here.
 _COUNTS_AS_SALE = Order.status.notin_((OrderStatus.PLACED, OrderStatus.CANCELLED))
+
+
+def _low_stock_variants(db: Session, limit: int) -> list[LowStockVariantOut]:
+    stmt = (
+        select(ProductVariant, Product)
+        .join(Product, ProductVariant.product_id == Product.id)
+        .where(
+            ProductVariant.is_active.is_(True),
+            ProductVariant.stock_qty > 0,
+            ProductVariant.stock_qty <= Product.low_stock_threshold,
+        )
+        .order_by(ProductVariant.stock_qty)
+        .limit(limit)
+    )
+    return [
+        LowStockVariantOut(
+            product_id=product.id, product_name=product.name, variant_id=variant.id,
+            size=variant.size, color=variant.color, stock_qty=variant.stock_qty,
+            low_stock_threshold=product.low_stock_threshold,
+        )
+        for variant, product in db.execute(stmt).all()
+    ]
+
+
+def get_staff_workload(db: Session, *, low_stock_limit: int = 8) -> StaffWorkloadOut:
+    """F80 — the non-financial counterpart of the owner dashboard."""
+
+    def count_orders(order_status: OrderStatus) -> int:
+        return db.scalar(select(func.count()).select_from(Order).where(Order.status == order_status)) or 0
+
+    pending_returns = db.scalar(
+        select(func.count()).select_from(Return).where(Return.status == ReturnStatus.REQUESTED)
+    ) or 0
+    pending_reviews = db.scalar(
+        select(func.count()).select_from(Review).where(Review.status == ReviewStatus.PENDING)
+    ) or 0
+    unread_messages = db.scalar(
+        select(func.count()).select_from(ContactMessage).where(ContactMessage.is_read.is_(False))
+    ) or 0
+    out_of_stock = db.scalar(
+        select(func.count())
+        .select_from(ProductVariant)
+        .where(ProductVariant.is_active.is_(True), ProductVariant.stock_qty <= 0)
+    ) or 0
+    return StaffWorkloadOut(
+        to_pack_count=count_orders(OrderStatus.CONFIRMED),
+        packed_count=count_orders(OrderStatus.PACKED),
+        out_for_delivery_count=count_orders(OrderStatus.OUT_FOR_DELIVERY),
+        pending_returns_count=pending_returns,
+        pending_reviews_count=pending_reviews,
+        unread_messages_count=unread_messages,
+        out_of_stock_count=out_of_stock,
+        low_stock_variants=_low_stock_variants(db, low_stock_limit),
+    )
 
 
 def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_products_limit: int = 5) -> DashboardSummaryOut:

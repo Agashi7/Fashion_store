@@ -8,11 +8,15 @@ import Link from "next/link";
 export function StatCard({
   label,
   value,
+  hint,
   href,
   changePercent,
 }: {
   label: string;
   value: string;
+  // A short qualifier under the figure ("incl. GST") so a number never has
+  // to be guessed at — Dashboard and Reports once disagreed on "revenue".
+  hint?: string;
   href?: string;
   // Real period-over-period change from the backend. `null`/`undefined`
   // means no real baseline to compare against, not "no change" — so
@@ -26,6 +30,7 @@ export function StatCard({
         <span className="text-2xl font-semibold text-ink">{value}</span>
         {changePercent != null && <TrendBadge percent={changePercent} />}
       </div>
+      {hint && <span className="text-[11px] text-ink-soft">{hint}</span>}
     </div>
   );
   return href ? (

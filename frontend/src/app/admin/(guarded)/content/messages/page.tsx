@@ -5,6 +5,7 @@ import { ContentSubNav } from "@/components/admin/ContentSubNav";
 import { deleteContactMessage, getContactUnreadCount, listContactMessagesAdmin, setContactMessageRead } from "@/lib/api/admin-cms";
 import type { ContactMessage } from "@/lib/api/admin-cms";
 import { errorMessage } from "@/lib/api/error-message";
+import { formatDateTime } from "@/lib/format";
 
 const PAGE_SIZE = 50;
 
@@ -102,7 +103,7 @@ export default function ContactMessagesPage() {
                 <span className="text-xs text-ink-soft">
                   {message.email}
                   {message.phone ? ` · ${message.phone}` : ""} ·{" "}
-                  {new Date(message.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                  {formatDateTime(message.created_at)}
                 </span>
               </div>
               <div className="flex items-center gap-2">

@@ -6,22 +6,24 @@ import { NotificationBell } from "@/components/admin/NotificationBell";
 import { StaffAvatar } from "@/components/admin/StaffAvatar";
 import { ThemeToggle } from "@/components/admin/ThemeToggle";
 import type { Staff } from "@/lib/api/staff";
-import { getPageTitle } from "@/lib/admin/nav";
+import { getPageTitle, getSearchTarget } from "@/lib/admin/nav";
 
-/** The design's "Search data, users, or reports" is a template
- * placeholder with nothing behind it — this app has no cross-entity
- * search. Wired to the one real, closely-related search that exists
- * instead: the Customers list's own `search` param. */
+/** The search follows the page: on Orders it searches orders, on Customers
+ * customers, on the catalogue products — the placeholder says which — and
+ * anywhere else it searches orders. It hands the text to that list page as
+ * `?q=`, which the page applies to its own filter. */
 export function AdminTopBar({ staff, onOpenMenu }: { staff: Staff | null; onOpenMenu: () => void }) {
   const router = useRouter();
   const pathname = usePathname();
   const title = getPageTitle(pathname);
+  const target = getSearchTarget(pathname);
   const [query, setQuery] = useState("");
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!query.trim()) return;
-    router.push(`/admin/customers?search=${encodeURIComponent(query.trim())}`);
+    const q = query.trim();
+    if (!q) return;
+    router.push(`${target.href}?q=${encodeURIComponent(q)}`);
   }
 
   return (
@@ -38,7 +40,7 @@ export function AdminTopBar({ staff, onOpenMenu }: { staff: Staff | null; onOpen
       </button>
       <h1 className="text-lg font-semibold text-ink">{title}</h1>
 
-      <form onSubmit={handleSearch} className="ml-auto flex min-w-[180px] max-w-sm flex-1 items-center">
+      <form onSubmit={handleSearch} className="order-last flex basis-full items-center sm:order-none sm:ml-auto sm:min-w-[180px] sm:max-w-sm sm:flex-1 sm:basis-auto">
         <div className="relative w-full">
           <svg
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft"
@@ -49,13 +51,15 @@ export function AdminTopBar({ staff, onOpenMenu }: { staff: Staff | null; onOpen
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search customers…"
-            className="w-full rounded-full border border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            type="search"
+            aria-label={target.placeholder.replace("…", "")}
+            placeholder={target.placeholder}
+            className="w-full rounded-full border border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
           />
         </div>
       </form>
 
-      <div className="flex items-center gap-3">
+      <div className="ml-auto flex items-center gap-3 sm:ml-0">
         <NotificationBell />
         <ThemeToggle />
         <StaffAvatar name={staff?.name} size={32} />

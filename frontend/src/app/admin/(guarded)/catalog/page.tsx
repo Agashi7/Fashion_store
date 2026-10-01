@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useUrlSearch } from "@/lib/admin/use-url-search";
 import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
 import { Thumb } from "@/components/admin/Thumb";
@@ -19,12 +20,21 @@ import { formatInr } from "@/lib/format";
 
 const PAGE_SIZE = 20;
 
+// useSearchParams() (the topbar's ?q=) needs a Suspense boundary.
 export default function CatalogPage() {
+  return (
+    <Suspense fallback={null}>
+      <Catalog />
+    </Suspense>
+  );
+}
+
+function Catalog() {
   const router = useRouter();
   const [categories, setCategories] = useState<CategoryTree[]>([]);
   const [categoryId, setCategoryId] = useState("");
   const [activeFilter, setActiveFilter] = useState<"" | "true" | "false">("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useUrlSearch();
   const [page, setPage] = useState(0);
 
   const [products, setProducts] = useState<ProductAdmin[] | null>(null);

@@ -7,6 +7,7 @@ import { CouponRowMenu } from "./CouponRowMenu";
 import { INR, PAGE_SIZE, STATUS_FILTER_OPTIONS, STATUS_LABEL, STATUS_STYLE, deriveStatus, discountLabel, type DerivedStatus } from "./coupon-utils";
 import { DownloadIcon, FilterIcon } from "./icons";
 import { UsageCell } from "./UsageCell";
+import { formatDate } from "@/lib/format";
 
 /** Search, export, status filter, the table (cards below `sm`) and paging. */
 export function CouponsTable({
@@ -136,10 +137,10 @@ export function CouponsTable({
                         <UsageCell coupon={coupon} />
                       </td>
                       <td className="px-4 py-3 text-ink-soft">
-                        {coupon.expires_at ? new Date(coupon.expires_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "No expiry"}
+                        {coupon.expires_at ? formatDate(coupon.expires_at) : "No expiry"}
                       </td>
                       <td className="px-4 py-3 text-ink-soft">
-                        {new Date(coupon.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        {formatDate(coupon.created_at)}
                       </td>
                       <td className="px-4 py-3">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[status]}`}>

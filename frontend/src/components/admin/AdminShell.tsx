@@ -4,6 +4,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { AdminSidebar } from "@/components/admin/AdminSidebar";
 import { AdminTopBar } from "@/components/admin/AdminTopBar";
+import { OwnerOnlyNotice } from "@/components/admin/OwnerOnlyNotice";
+import { getPageTitle, isOwnerOnlyPath } from "@/lib/admin/nav";
 import type { Staff } from "@/lib/api/staff";
 import { isAuthenticated, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useStaffStore } from "@/store/staff-store";
@@ -40,6 +42,12 @@ export function AdminShell({ children, initialStaff = null }: { children: ReactN
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  // F80: a staff (non-owner) account on an owner-only route gets an
+  // explanation instead of the page. Children are not rendered at all, so no
+  // owner-only request is made just to be refused. While the profile is still
+  // unknown we render the page as before; the API enforces the role either way.
+  const blocked = staff !== null && staff.role !== "owner" && isOwnerOnlyPath(pathname);
+
   return (
     <div className="flex min-h-screen bg-bg">
       <a href="#main-content" className="skip-link">
@@ -53,7 +61,9 @@ export function AdminShell({ children, initialStaff = null }: { children: ReactN
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <AdminTopBar staff={staff} onOpenMenu={() => setMobileNavOpen(true)} />
-        <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6">
+          {blocked ? <OwnerOnlyNotice section={getPageTitle(pathname)} /> : children}
+        </main>
       </div>
     </div>
   );

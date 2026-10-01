@@ -5871,6 +5871,66 @@ screenshots and the full 53-spec e2e suite (axe included). A review of this
 kind uses seeded sample data; real photography will matter more than any of
 these changes.
 
+## Architecture notes (Phase F80 — Admin and staff UI pass, plus the storefront's remaining screens)
+
+Driven by a second screenshot review (admin owner + staff, then cart/checkout/
+contact/product list on desktop and phone).
+
+- **Staff no longer lands on errors.** `AdminShell` shows `OwnerOnlyNotice`
+  instead of an owner-only page (`isOwnerOnlyPath` in `lib/admin/nav.ts`, the
+  same list the sidebar hides), so no owner-only request is made just to be
+  refused. The API's `require_owner` is unchanged and still the real gate.
+- **A real staff dashboard.** New `GET /staff/workload` (any staff;
+  `StaffWorkloadOut`): orders to pack / packed / out for delivery, pending
+  returns, reviews to moderate, unread messages, out-of-stock count and the
+  low-stock list. Counts and stock only — a test asserts no revenue/amount key
+  can appear. Server-rendered like the owner dashboard.
+- **One way to show money and dates.** `formatInr` shows whole rupees cleanly
+  and always two decimals for paise (no more `₹18,893.7`); `formatDate`,
+  `formatDayMonth`, `formatDateTime` are pinned to Asia/Kolkata and replace ~25
+  ad-hoc `toLocale*` calls across the admin; `paymentTypeLabel` replaces raw
+  `cod`.
+- **Revenue is labelled, not reconciled away.** The dashboard and the monthly
+  chart use order totals (incl. GST); the Reports headline, average order value
+  and category donut use product sales (excl. GST). Both are legitimate; each
+  figure now says which it is (`StatCard` gained a `hint`). "Top selling" is
+  marked all-time.
+- **Topbar search searches the page you are on** (orders / customers /
+  products, placeholder says which) via `?q=`; before, it pushed
+  `/admin/customers?search=` which that page never read, so it did nothing.
+  Orders, Customers and Catalog read `?q=` through `useUrlSearch`.
+- **Charts** draw at their real width (they were a fixed 640-unit SVG scaled to
+  ~6px labels on a phone), have gridlines and a value axis, ₹ tooltips, touch
+  support, and use the brand colour. Axis labels use `compactNumber` (k / L /
+  Cr): `Intl` compact notation prints en-IN thousands as "T".
+- **Orders month filter** is a list of the last 12 months (the native month
+  input shows `----- ----`). `monthBounds` was also wrong for anyone east of UTC
+  (built dates through `toISOString`, so October began on 09-30); it is now
+  built from calendar numbers and unit-tested.
+- **Order detail** is two columns on wide screens, shows the CGST/SGST (or IGST
+  for `inter_state`) split, "Guest customer" instead of the phone twice, and
+  a humanised payment line. **New product** and **product edit** use the width.
+  Product image tiles no longer overlap "Primary" with "Remove".
+- **Native controls**: `color-scheme` follows the theme (date pickers, scroll
+  bars), the file input's button is styled, uploads are a dashed drop area.
+- **Admin sign-in** matches the storefront login (brand panel, show/hide
+  password, Enter submits — it previously could not).
+- **Storefront, from the phone screenshots**: the product-list filters took the
+  first screen on a phone — they now collapse behind a "Filters (n)" button
+  (`FiltersDisclosure`; Tamil strings added); the checkout State `<select>`
+  made the whole page scroll sideways; the Contact form's required `*` sat on
+  its own line.
+
+Tests: backend +2 (919); unit +12 (format, nav, months; 76 total); e2e +13
+(66 total): staff dashboard and owner-only notices, topbar search per page,
+phone-width no-sideways-scroll on storefront/checkout/admin, filters collapse
+on phone and stay open on desktop, axe on the new screens. `e2e_seed` now also
+creates `e2e-staff@example.com` (same password as the owner).
+
+Still not "10": real product photography (the screenshots use generated
+swatches), a native-speaker review of the Tamil strings, and testing on real
+phones and Safari are not things code can supply.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7811,3 +7871,4 @@ these changes.
       66 unit tests, 53 e2e specs. The "still not" lists in each section above
       are the real remaining work.
 - [x] **F79 — UI polish**: adaptive hero, placeholders, disabled buttons, Tamil typography, mobile header, product-page assurances, chart empty state.
+- [x] **F80 — Admin/staff UI pass**: owner-only notice, staff workload dashboard, consistent money/dates and labelled revenue, working topbar search, responsive charts, order detail/new product layouts, admin sign-in redesign, phone fixes (filters, checkout overflow). 919 backend tests, 76 unit tests, 66 e2e specs.

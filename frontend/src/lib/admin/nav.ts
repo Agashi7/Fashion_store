@@ -46,3 +46,28 @@ export function getPageTitle(pathname: string): string {
   }
   return best?.label ?? "Admin";
 }
+
+/** Routes the API restricts to the owner (`require_owner`) — the sidebar already
+ * hides them from staff, but a typed or bookmarked URL used to land on a page
+ * full of raw 403 messages. The shell shows a proper notice for these instead. */
+export function isOwnerOnlyPath(pathname: string): boolean {
+  return OWNER_MENU.some(({ href }) => pathname === href || pathname.startsWith(`${href}/`));
+}
+
+/** Where the topbar search goes from the current page: it searches the thing
+ * you are looking at, and says so in its placeholder. Pages without a list of
+ * their own fall back to orders — what staff look up most. */
+export interface SearchTarget {
+  href: string;
+  placeholder: string;
+}
+
+const ORDERS_TARGET: SearchTarget = { href: "/admin/orders", placeholder: "Search orders, customers, products…" };
+const CUSTOMERS_TARGET: SearchTarget = { href: "/admin/customers", placeholder: "Search customers by name or phone…" };
+const PRODUCTS_TARGET: SearchTarget = { href: "/admin/catalog", placeholder: "Search products by name…" };
+
+export function getSearchTarget(pathname: string): SearchTarget {
+  if (pathname === "/admin/customers" || pathname.startsWith("/admin/customers/")) return CUSTOMERS_TARGET;
+  if (pathname === "/admin/catalog" || pathname.startsWith("/admin/catalog/products")) return PRODUCTS_TARGET;
+  return ORDERS_TARGET;
+}

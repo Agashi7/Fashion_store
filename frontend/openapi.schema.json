@@ -323,11 +323,18 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/StaffRefreshRequest"
+                                "anyOf": [
+                                    {
+                                        "$ref": "#/components/schemas/StaffRefreshRequest"
+                                    },
+                                    {
+                                        "type": "null"
+                                    }
+                                ],
+                                "title": "Payload"
                             }
                         }
-                    },
-                    "required": true
+                    }
                 },
                 "responses": {
                     "200": {
@@ -413,6 +420,33 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/StaffOut"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/staff/workload": {
+            "get": {
+                "tags": [
+                    "staff"
+                ],
+                "summary": "Workload",
+                "description": "F80 \u2014 the staff dashboard's data: what needs doing, never revenue\n(that stays owner-only under /reporting).",
+                "operationId": "workload_api_v1_staff_workload_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StaffWorkloadOut"
                                 }
                             }
                         }
@@ -1129,16 +1163,24 @@
                     "customers"
                 ],
                 "summary": "Refresh Token",
+                "description": "Body token (API clients) or, in cookie mode, the httpOnly refresh cookie.\nA failed cookie refresh also clears the session cookies so the browser\nstops presenting a dead session.",
                 "operationId": "refresh_token_api_v1_customers_token_refresh_post",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/CustomerRefreshIn"
+                                "anyOf": [
+                                    {
+                                        "$ref": "#/components/schemas/CustomerRefreshIn"
+                                    },
+                                    {
+                                        "type": "null"
+                                    }
+                                ],
+                                "title": "Payload"
                             }
                         }
-                    },
-                    "required": true
+                    }
                 },
                 "responses": {
                     "200": {
@@ -1170,7 +1212,7 @@
                     "customers"
                 ],
                 "summary": "Logout",
-                "description": "Revokes the presented access token and, when supplied, its refresh\ntoken \u2014 until now a customer's only \"logout\" was deleting local\nstorage, leaving a copied token valid for its full lifetime.",
+                "description": "Revokes the presented access token and, when supplied, its refresh\ntoken \u2014 until now a customer's only \"logout\" was deleting local\nstorage, leaving a copied token valid for its full lifetime. In cookie\nmode both tokens come from the cookies, and the cookies are cleared even\nif the tokens turn out to be dead already.",
                 "operationId": "logout_api_v1_customers_logout_post",
                 "requestBody": {
                     "content": {
@@ -2034,6 +2076,20 @@
                             "default": 0,
                             "title": "Offset"
                         }
+                    },
+                    {
+                        "name": "lang",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "enum": [
+                                "en",
+                                "ta"
+                            ],
+                            "type": "string",
+                            "default": "en",
+                            "title": "Lang"
+                        }
                     }
                 ],
                 "responses": {
@@ -2497,6 +2553,20 @@
                             "type": "string",
                             "minLength": 1,
                             "title": "Q"
+                        }
+                    },
+                    {
+                        "name": "lang",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "enum": [
+                                "en",
+                                "ta"
+                            ],
+                            "type": "string",
+                            "default": "en",
+                            "title": "Lang"
                         }
                     }
                 ],
@@ -7336,7 +7406,7 @@
                     "health"
                 ],
                 "summary": "Health",
-                "description": "Liveness/readiness probe. Polled by the deploy pipeline (Master Plan\n\u00a79) and the production uptime cron (Reconciled Spec, Logging &\nObservability).",
+                "description": "Process liveness only. Deployment/traffic checks must use /ready.",
                 "operationId": "health_health_get",
                 "responses": {
                     "200": {
@@ -7347,6 +7417,26 @@
                                     "type": "object",
                                     "title": "Response Health Health Get"
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/ready": {
+            "get": {
+                "tags": [
+                    "health"
+                ],
+                "summary": "Ready",
+                "description": "Check mandatory dependencies without disclosing connection details.",
+                "operationId": "ready_ready_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
                             }
                         }
                     }
@@ -8051,7 +8141,7 @@
                 "properties": {
                     "file": {
                         "type": "string",
-                        "format": "binary",
+                        "contentMediaType": "application/octet-stream",
                         "title": "File"
                     }
                 },
@@ -8074,7 +8164,7 @@
                         "anyOf": [
                             {
                                 "type": "string",
-                                "format": "binary"
+                                "contentMediaType": "application/octet-stream"
                             },
                             {
                                 "type": "null"
@@ -8122,7 +8212,7 @@
                         "anyOf": [
                             {
                                 "type": "string",
-                                "format": "binary"
+                                "contentMediaType": "application/octet-stream"
                             },
                             {
                                 "type": "null"
@@ -8143,7 +8233,7 @@
                 "properties": {
                     "file": {
                         "type": "string",
-                        "format": "binary",
+                        "contentMediaType": "application/octet-stream",
                         "title": "File"
                     }
                 },
@@ -8157,7 +8247,7 @@
                 "properties": {
                     "file": {
                         "type": "string",
-                        "format": "binary",
+                        "contentMediaType": "application/octet-stream",
                         "title": "File"
                     }
                 },
@@ -13704,6 +13794,58 @@
                 "type": "object",
                 "title": "StaffUpdateRequest"
             },
+            "StaffWorkloadOut": {
+                "properties": {
+                    "to_pack_count": {
+                        "type": "integer",
+                        "title": "To Pack Count"
+                    },
+                    "packed_count": {
+                        "type": "integer",
+                        "title": "Packed Count"
+                    },
+                    "out_for_delivery_count": {
+                        "type": "integer",
+                        "title": "Out For Delivery Count"
+                    },
+                    "pending_returns_count": {
+                        "type": "integer",
+                        "title": "Pending Returns Count"
+                    },
+                    "pending_reviews_count": {
+                        "type": "integer",
+                        "title": "Pending Reviews Count"
+                    },
+                    "unread_messages_count": {
+                        "type": "integer",
+                        "title": "Unread Messages Count"
+                    },
+                    "out_of_stock_count": {
+                        "type": "integer",
+                        "title": "Out Of Stock Count"
+                    },
+                    "low_stock_variants": {
+                        "items": {
+                            "$ref": "#/components/schemas/LowStockVariantOut"
+                        },
+                        "type": "array",
+                        "title": "Low Stock Variants"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "to_pack_count",
+                    "packed_count",
+                    "out_for_delivery_count",
+                    "pending_returns_count",
+                    "pending_reviews_count",
+                    "unread_messages_count",
+                    "out_of_stock_count",
+                    "low_stock_variants"
+                ],
+                "title": "StaffWorkloadOut",
+                "description": "F80 \u2014 what a (non-owner) staff member can act on today. Strictly\ncounts and stock levels: revenue stays owner-only (Module 13.1), so\nnothing here carries an amount."
+            },
             "StateSalesOut": {
                 "properties": {
                     "state": {
@@ -14101,6 +14243,13 @@
                     "type": {
                         "type": "string",
                         "title": "Error Type"
+                    },
+                    "input": {
+                        "title": "Input"
+                    },
+                    "ctx": {
+                        "type": "object",
+                        "title": "Context"
                     }
                 },
                 "type": "object",

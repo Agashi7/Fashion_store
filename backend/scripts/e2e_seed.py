@@ -9,7 +9,8 @@ ENVIRONMENT=staging/production. Idempotent — safe to run repeatedly.
 Creates: serviceable pincodes (COD enabled), one category, one in-stock
 product with a single variant, and — only if no staff exist yet — an Owner
 with phone +919000000001 / email e2e-owner@example.com and the password
-from E2E_OWNER_PASSWORD.
+from E2E_OWNER_PASSWORD — plus, alongside it, a non-owner Staff account
+(e2e-staff@example.com, same password) for the role-specific specs.
 """
 import os
 import sys
@@ -65,6 +66,16 @@ def seed() -> None:
                     email="e2e-owner@example.com",
                     password_hash=hash_password(password),
                     role=StaffRole.OWNER,
+                )
+            )
+        if db.query(Staff).filter(Staff.email == "e2e-staff@example.com").first() is None:
+            db.add(
+                Staff(
+                    name="E2E Staff",
+                    phone="+919000000002",
+                    email="e2e-staff@example.com",
+                    password_hash=hash_password(password),
+                    role=StaffRole.STAFF,
                 )
             )
         db.commit()

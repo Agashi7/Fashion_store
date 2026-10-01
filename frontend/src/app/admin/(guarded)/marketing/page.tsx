@@ -7,6 +7,7 @@ import { MARKETING_TEMPLATES, cancelBroadcast, createBroadcast, listBroadcasts, 
 import type { Broadcast, BroadcastStatus } from "@/lib/api/admin-marketing";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
+import { formatDate } from "@/lib/format";
 
 // Design reference: a user-provided screenshot of "Murpati", a WhatsApp
 // campaign-blasting admin tool — a real match for this store's own
@@ -334,7 +335,7 @@ export default function MarketingPage() {
                         <CompletionCell broadcast={b} />
                       </td>
                       <td className="px-4 py-3 text-ink-soft">
-                        {new Date(b.scheduled_at ?? b.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        {formatDate(b.scheduled_at ?? b.created_at)}
                       </td>
                       <td className="px-4 py-3">
                         {b.status === "draft" && (
@@ -408,7 +409,7 @@ function CampaignCard({
       <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
         <span>All opted-in customers</span>
         <span>{broadcast.target_count != null ? `${broadcast.target_count} targeted · ${broadcast.sent_count} sent` : "Not yet sent"}</span>
-        <span>{new Date(broadcast.scheduled_at ?? broadcast.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
+        <span>{formatDate(broadcast.scheduled_at ?? broadcast.created_at)}</span>
       </div>
       {broadcast.status === "draft" && (
         <button

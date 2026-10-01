@@ -41,11 +41,17 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   if (!product) return <p className="text-sm text-ink-soft">Loading…</p>;
 
   return (
-    <div className="flex max-w-3xl flex-col gap-5">
-      <h1 className="text-lg font-semibold text-ink">{product.name}</h1>
-      <ProductForm product={product} categories={categories} onSaved={reload} />
-      <VariantsSection product={product} onSaved={reload} />
-      <ImagesSection product={product} onSaved={reload} />
+    <div className="flex max-w-6xl flex-col gap-5">
+      <h2 className="text-lg font-semibold text-ink">{product.name}</h2>
+      {/* Wide screens: the photos sit beside the editable fields instead of
+          leaving the right half of the page empty. */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+        <div className="flex flex-col gap-5">
+          <ProductForm product={product} categories={categories} onSaved={reload} />
+          <VariantsSection product={product} onSaved={reload} />
+        </div>
+        <ImagesSection product={product} onSaved={reload} />
+      </div>
     </div>
   );
 }
@@ -362,18 +368,29 @@ function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: (
             // admin tool showing a Cloudinary-hosted thumbnail; not worth
             // the fixed-dimension ceremony next/image wants for a small
             // uncropped preview grid.
-            <div key={img.id} className="relative">
+            <div key={img.id} className="group relative h-28 w-28 overflow-hidden rounded-lg border border-line bg-bg">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={img.url} alt="" className="h-24 w-24 rounded-md border border-line object-cover" />
-              {img.is_primary && <span className="absolute left-1 top-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">Primary</span>}
+              <img src={img.url} alt="" className="h-full w-full object-cover" />
+              {img.is_primary && (
+                <span className="absolute bottom-1.5 left-1.5 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink shadow-sm">
+                  Primary
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => handleDelete(img.id)}
                 disabled={deletingId !== null}
                 aria-label="Remove image"
-                className="absolute right-1 top-1 rounded bg-surface/90 px-1.5 py-0.5 text-[10px] font-semibold text-danger disabled:opacity-50"
+                title="Remove image"
+                className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-surface/95 text-danger shadow-sm hover:bg-danger hover:text-white disabled:opacity-50"
               >
-                {deletingId === img.id ? "…" : "Remove"}
+                {deletingId === img.id ? (
+                  <span aria-hidden="true">…</span>
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                    <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+                  </svg>
+                )}
               </button>
             </div>
           ))}
@@ -383,13 +400,21 @@ function ImagesSection({ product, onSaved }: { product: ProductAdmin; onSaved: (
         <input type="checkbox" checked={isPrimary} onChange={(e) => setIsPrimary(e.target.checked)} />
         Set as primary image
       </label>
-      <input
-        type="file"
-        accept="image/*"
-        onChange={(e) => e.target.files?.[0] && handleUpload(e.target.files[0])}
-        disabled={isUploading}
-        className="text-xs text-ink-soft"
-      />
+      <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed border-line px-4 py-5 text-center text-sm text-ink-soft focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30 hover:border-accent">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <span className="font-medium text-ink">{isUploading ? "Uploading…" : "Upload a photo"}</span>
+        <span className="text-xs">JPG, PNG or WebP</span>
+        <input
+          type="file"
+          accept="image/*"
+          aria-label="Upload product image"
+          onChange={(e) => e.target.files?.[0] && handleUpload(e.target.files[0])}
+          disabled={isUploading}
+          className="sr-only"
+        />
+      </label>
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );

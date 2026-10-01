@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useUrlSearch } from "@/lib/admin/use-url-search";
 import { Pagination } from "@/components/admin/Pagination";
 import { StatCard } from "@/components/admin/StatCard";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
@@ -25,8 +26,17 @@ function customerStatus(c: CustomerListItem): { label: string; className: string
   return { label: "Inactive", className: "text-danger" };
 }
 
+// useSearchParams() (the topbar's ?q=) needs a Suspense boundary.
 export default function CustomersPage() {
-  const [search, setSearch] = useState("");
+  return (
+    <Suspense fallback={null}>
+      <Customers />
+    </Suspense>
+  );
+}
+
+function Customers() {
+  const [search, setSearch] = useUrlSearch();
   const [page, setPage] = useState(0);
   const [customers, setCustomers] = useState<CustomerListItem[] | null>(null);
   const [total, setTotal] = useState(0);

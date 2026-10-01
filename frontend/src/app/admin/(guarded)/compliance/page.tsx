@@ -8,6 +8,7 @@ import type { DataRequest, DataRequestStatus } from "@/lib/api/admin-compliance"
 import { getCustomer } from "@/lib/api/admin-customers";
 import type { CustomerDetail } from "@/lib/api/admin-customers";
 import { errorMessage } from "@/lib/api/error-message";
+import { formatDate } from "@/lib/format";
 
 const STATUS_LABEL: Record<DataRequestStatus, string> = { pending: "Pending", completed: "Completed", rejected: "Rejected" };
 // Same semantic-color convention as every other admin status pill:
@@ -266,9 +267,9 @@ function RequestRow({
       </div>
 
       <div className="flex flex-wrap gap-3 text-xs text-ink-soft">
-        <span>Requested {new Date(request.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
+        <span>Requested {formatDate(request.requested_at)}</span>
         <span className={request.is_overdue && request.status === "pending" ? "font-medium text-danger" : ""}>
-          Due {new Date(request.due_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+          Due {formatDate(request.due_at)}
         </span>
       </div>
 

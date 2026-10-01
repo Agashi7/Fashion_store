@@ -101,3 +101,14 @@ export async function stubRazorpayCheckout(page: Page) {
     }),
   );
 }
+
+export const STAFF_IDENTIFIER = process.env.E2E_STAFF_IDENTIFIER ?? "e2e-staff@example.com";
+
+/** Signs in through the admin login page (owner by default). */
+export async function adminLogin(page: Page, identifier = ADMIN_IDENTIFIER, password = ADMIN_PASSWORD!) {
+  await page.goto("/admin/login");
+  await page.getByLabel("Phone or email").fill(identifier);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign In" }).click();
+  await expect(page).not.toHaveURL(/\/admin\/login/);
+}

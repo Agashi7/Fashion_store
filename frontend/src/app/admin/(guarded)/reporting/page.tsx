@@ -12,6 +12,7 @@ import type { Category, ProductAdmin } from "@/lib/api/admin-catalog";
 import { exportReportUrl, getReturnsReport, getSalesReport } from "@/lib/api/admin-reporting";
 import type { ReturnsReport, SalesReport } from "@/lib/api/admin-reporting";
 import { errorMessage } from "@/lib/api/error-message";
+import { compactInr, formatDate, formatInr } from "@/lib/format";
 
 // Design reference: a user-provided screenshot of a "Black Circle"
 // admin dashboard — KPI row with real trend badges, a yearly revenue
@@ -30,9 +31,10 @@ import { errorMessage } from "@/lib/api/error-message";
 //   - The Returns tab (this page's own pre-existing second report,
 //     which the reference has no equivalent of) is kept exactly as it
 //     was — nothing in the screenshot conflicts with or replaces it.
-const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-const DATE = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const MONTH_LABEL = (yyyyMm: string) => new Date(`${yyyyMm}-01T00:00:00`).toLocaleDateString("en-IN", { month: "short" });
+// Fixed three-letter names: en-IN's own short form is "Sept", which crowds the
+// axis on a phone.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_LABEL = (yyyyMm: string) => MONTHS[Number(yyyyMm.slice(5, 7)) - 1] ?? yyyyMm;
 const DONUT_PALETTE = ["var(--color-accent)", "var(--color-good)", "var(--color-warn)", "var(--color-danger)", "var(--color-ink-soft)"];
 const ORDERS_PAGE_SIZE = 8;
 
@@ -202,8 +204,8 @@ export default function ReportingPage() {
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <StatCard label="Sales total" value={INR.format(sales.total_revenue)} changePercent={sales.revenue_change_percent} />
-              <StatCard label="Average order value" value={INR.format(sales.average_order_value)} changePercent={sales.average_order_value_change_percent} />
+              <StatCard label="Sales total" value={formatInr(sales.total_revenue)} hint="Product sales, excl. GST" changePercent={sales.revenue_change_percent} />
+              <StatCard label="Average order value" value={formatInr(sales.average_order_value)} hint="Product sales, excl. GST" changePercent={sales.average_order_value_change_percent} />
               <StatCard label="Total orders" value={String(sales.total_orders)} changePercent={sales.orders_change_percent} />
             </div>
 
@@ -211,13 +213,16 @@ export default function ReportingPage() {
               <div className="rounded-lg border border-line bg-surface p-4">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-medium text-ink">Revenue analytics</h2>
-                  <span className="text-xs text-ink-soft">Yearly ({new Date().getFullYear()})</span>
+                  <span className="text-xs text-ink-soft">Order totals incl. GST · {new Date().getFullYear()}</span>
                 </div>
-                <BarChart points={sales.monthly_revenue.map((m) => ({ label: MONTH_LABEL(m.month), value: m.revenue }))} />
+                <BarChart points={sales.monthly_revenue.map((m) => ({ label: MONTH_LABEL(m.month), value: m.revenue }))} formatValue={formatInr} formatAxis={compactInr} />
               </div>
 
               <div className="rounded-lg border border-line bg-surface p-4">
-                <h2 className="mb-4 text-sm font-medium text-ink">Sales by categories</h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-medium text-ink">Sales by categories</h2>
+                  <span className="text-xs text-ink-soft">Product sales, excl. GST</span>
+                </div>
                 {sales.revenue_by_category.length === 0 ? (
                   <p className="text-sm text-ink-soft">No sales yet this year.</p>
                 ) : (
@@ -239,7 +244,7 @@ export default function ReportingPage() {
                               {c.category_name}
                             </span>
                             <span className="text-right text-ink-soft">{c.order_count}</span>
-                            <span className="text-right font-medium text-ink">{INR.format(c.revenue)}</span>
+                            <span className="text-right font-medium text-ink">{formatInr(c.revenue)}</span>
                           </div>
                         ))}
                       </div>
@@ -271,7 +276,7 @@ export default function ReportingPage() {
                             <OrderStatusPill status={row.status} />
                           </div>
                           <span className="text-ink">{row.productSummary}</span>
-                          <span className="font-semibold text-ink">{INR.format(row.priceSum)}</span>
+                          <span className="font-semibold text-ink">{formatInr(row.priceSum)}</span>
                         </Link>
                       </li>
                     ))}
@@ -293,7 +298,7 @@ export default function ReportingPage() {
                           <tr key={row.orderId} className="border-b border-line last:border-0">
                             <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{row.orderId.slice(0, 8).toUpperCase()}</td>
                             <td className="px-4 py-3 text-ink">{row.productSummary}</td>
-                            <td className="px-4 py-3 text-ink">{INR.format(row.priceSum)}</td>
+                            <td className="px-4 py-3 text-ink">{formatInr(row.priceSum)}</td>
                             <td className="px-4 py-3">
                               <OrderStatusPill status={row.status} />
                             </td>
@@ -331,7 +336,7 @@ function ReturnsReportView({ report }: { report: ReturnsReport | null }) {
         </div>
         <div>
           <div className="text-xs text-ink-soft">Refunded</div>
-          <div className="text-lg font-semibold text-ink">{INR.format(report.total_refunded_amount)}</div>
+          <div className="text-lg font-semibold text-ink">{formatInr(report.total_refunded_amount)}</div>
         </div>
         {Object.entries(report.requests_by_reason).map(([reason, count]) => (
           <div key={reason}>
@@ -358,13 +363,13 @@ function ReturnsReportView({ report }: { report: ReturnsReport | null }) {
             <tbody>
               {report.rows.map((row) => (
                 <tr key={row.return_id} className="border-t border-line">
-                  <td className="px-3 py-2 text-ink-soft">{DATE(row.requested_at)}</td>
+                  <td className="px-3 py-2 text-ink-soft">{formatDate(row.requested_at)}</td>
                   <td className="px-3 py-2 text-ink">
                     {row.product_name} <span className="text-ink-soft">({row.size} / {row.color})</span>
                   </td>
                   <td className="px-3 py-2 text-ink-soft capitalize">{row.reason.replace(/_/g, " ")}</td>
                   <td className="px-3 py-2 text-ink-soft capitalize">{row.status}</td>
-                  <td className="px-3 py-2 text-ink">{row.refund_amount != null ? INR.format(row.refund_amount) : "—"}</td>
+                  <td className="px-3 py-2 text-ink">{row.refund_amount != null ? formatInr(row.refund_amount) : "—"}</td>
                 </tr>
               ))}
             </tbody>

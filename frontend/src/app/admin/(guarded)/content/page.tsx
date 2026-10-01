@@ -7,6 +7,7 @@ import { Thumb } from "@/components/admin/Thumb";
 import { createBanner, deleteBanner, listBannersAdmin, updateBanner } from "@/lib/api/admin-cms";
 import type { Banner, BannerCreateInput, BannerUpdateInput } from "@/lib/api/admin-cms";
 import { errorMessage } from "@/lib/api/error-message";
+import { formatDate } from "@/lib/format";
 
 // Design reference: a user-provided screenshot of Shopify's visual
 // theme editor — a drag-and-drop section/block builder with a live
@@ -27,7 +28,6 @@ function toLocalInputValue(iso: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-const DATE = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 type BannerForm = { title: string; image_url: string; link_url: string; start_date: string; end_date: string; is_active: boolean };
 
@@ -113,7 +113,7 @@ export default function ContentBannersPage() {
                       <div className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate text-ink">{banner.title}</span>
                         <span className="text-xs text-ink-soft">
-                          {DATE(banner.start_date)} – {DATE(banner.end_date)}
+                          {formatDate(banner.start_date)} – {formatDate(banner.end_date)}
                         </span>
                       </div>
                       <span className={`h-2 w-2 shrink-0 rounded-full ${banner.is_active ? "bg-good" : "bg-danger"}`} title={banner.is_active ? "Active" : "Disabled"} />

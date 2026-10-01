@@ -168,6 +168,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/workload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workload
+         * @description F80 — the staff dashboard's data: what needs doing, never revenue
+         *     (that stays owner-only under /reporting).
+         */
+        get: operations["workload_api_v1_staff_workload_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me/password": {
         parameters: {
             query?: never;
@@ -408,7 +429,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Refresh Token */
+        /**
+         * Refresh Token
+         * @description Body token (API clients) or, in cookie mode, the httpOnly refresh cookie.
+         *     A failed cookie refresh also clears the session cookies so the browser
+         *     stops presenting a dead session.
+         */
         post: operations["refresh_token_api_v1_customers_token_refresh_post"];
         delete?: never;
         options?: never;
@@ -429,7 +455,9 @@ export interface paths {
          * Logout
          * @description Revokes the presented access token and, when supplied, its refresh
          *     token — until now a customer's only "logout" was deleting local
-         *     storage, leaving a copied token valid for its full lifetime.
+         *     storage, leaving a copied token valid for its full lifetime. In cookie
+         *     mode both tokens come from the cookies, and the cookies are cleared even
+         *     if the tokens turn out to be dead already.
          */
         post: operations["logout_api_v1_customers_logout_post"];
         delete?: never;
@@ -2218,11 +2246,29 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness/readiness probe. Polled by the deploy pipeline (Master Plan
-         *     §9) and the production uptime cron (Reconciled Spec, Logging &
-         *     Observability).
+         * @description Process liveness only. Deployment/traffic checks must use /ready.
          */
         get: operations["health_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready
+         * @description Check mandatory dependencies without disclosing connection details.
+         */
+        get: operations["ready_ready_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2466,10 +2512,7 @@ export interface components {
         };
         /** Body_import_catalog_api_v1_products_admin_import_post */
         Body_import_catalog_api_v1_products_admin_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_request_return_api_v1_orders__order_id__return_post */
@@ -2494,18 +2537,12 @@ export interface components {
         };
         /** Body_upload_avatar_api_v1_customers_me_avatar_post */
         Body_upload_avatar_api_v1_customers_me_avatar_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_upload_product_image_api_v1_products_admin__product_id__images_post */
         Body_upload_product_image_api_v1_products_admin__product_id__images_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** BroadcastCreateIn */
@@ -4287,6 +4324,30 @@ export interface components {
             is_active?: boolean | null;
         };
         /**
+         * StaffWorkloadOut
+         * @description F80 — what a (non-owner) staff member can act on today. Strictly
+         *     counts and stock levels: revenue stays owner-only (Module 13.1), so
+         *     nothing here carries an amount.
+         */
+        StaffWorkloadOut: {
+            /** To Pack Count */
+            to_pack_count: number;
+            /** Packed Count */
+            packed_count: number;
+            /** Out For Delivery Count */
+            out_for_delivery_count: number;
+            /** Pending Returns Count */
+            pending_returns_count: number;
+            /** Pending Reviews Count */
+            pending_reviews_count: number;
+            /** Unread Messages Count */
+            unread_messages_count: number;
+            /** Out Of Stock Count */
+            out_of_stock_count: number;
+            /** Low Stock Variants */
+            low_stock_variants: components["schemas"]["LowStockVariantOut"][];
+        };
+        /**
          * StateSalesOut
          * @description F21 — the reference dashboard's "Sales by Country" tile, adapted
          *     honestly: this store ships only within India, so there's no real
@@ -4409,6 +4470,10 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
         };
         /** VariantIn */
         VariantIn: {
@@ -4841,9 +4906,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["StaffRefreshRequest"];
+                "application/json": components["schemas"]["StaffRefreshRequest"] | null;
             };
         };
         responses: {
@@ -4914,6 +4979,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffOut"];
+                };
+            };
+        };
+    };
+    workload_api_v1_staff_workload_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffWorkloadOut"];
                 };
             };
         };
@@ -5355,9 +5440,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["CustomerRefreshIn"];
+                "application/json": components["schemas"]["CustomerRefreshIn"] | null;
             };
         };
         responses: {
@@ -5866,6 +5951,7 @@ export interface operations {
                 sort?: components["schemas"]["SortOption"];
                 limit?: number;
                 offset?: number;
+                lang?: "en" | "ta";
             };
             header?: never;
             path?: never;
@@ -6069,6 +6155,7 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
+                lang?: "en" | "ta";
             };
             header?: never;
             path?: never;
@@ -8972,6 +9059,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ready_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

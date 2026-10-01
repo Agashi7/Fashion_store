@@ -10,7 +10,8 @@ import {
 } from "@/lib/api/admin-orders";
 import type { AdminDocument, CourierAssignInput, Order, OrderStatus } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
-import { formatInr } from "@/lib/format";
+import { OrderStatusPill } from "@/components/admin/OrderStatusPill";
+import { formatDateTime, formatInr, paymentTypeLabel } from "@/lib/format";
 
 const STATUS_LABEL: Record<string, string> = {
   placed: "Placed",
@@ -49,90 +50,113 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
   if (order === null) return <p className="text-sm text-ink-soft">Loading…</p>;
   if (order === undefined) return <p className="text-sm text-danger">Order not found.</p>;
 
+  // A guest's "name" is their phone number (the API falls back to it), which
+  // used to print twice — as the heading and again as the contact line.
+  const nameIsPhone = /^[+\d\s()-]+$/.test(order.customer_name);
+  const taxLines =
+    order.tax_type === "inter_state"
+      ? [["IGST", order.igst_amount]]
+      : [["CGST", order.cgst_amount], ["SGST", order.sgst_amount]];
+
   return (
-    <div className="flex max-w-3xl flex-col gap-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-ink">
-          Order <span className="font-mono">{order.id.slice(0, 8)}</span>
-        </h1>
-        <span className="rounded-full border border-line px-2.5 py-1 text-xs text-ink-soft">
-          {STATUS_LABEL[order.status] ?? order.status}
-        </span>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-lg font-semibold text-ink">
+            Order <span className="font-mono">{order.id.slice(0, 8)}</span>
+          </h2>
+          <span className="text-xs text-ink-soft">Placed {formatDateTime(order.created_at)}</span>
+        </div>
+        <OrderStatusPill status={order.status} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="rounded-lg border border-line bg-surface p-4 text-sm">
-          <h2 className="mb-2 font-medium text-ink">Customer</h2>
-          <p className="text-ink">{order.customer_name}</p>
-          <p className="text-ink-soft">{order.customer_phone ?? "No phone on file"}</p>
-        </div>
-        <div className="rounded-lg border border-line bg-surface p-4 text-sm">
-          <h2 className="mb-2 font-medium text-ink">Ship to</h2>
-          <p className="text-ink-soft">
-            {order.shipping_address.line1}
-            {order.shipping_address.line2 ? `, ${order.shipping_address.line2}` : ""}
-            {order.shipping_address.landmark ? ` (near ${order.shipping_address.landmark})` : ""}, {order.shipping_address.city},{" "}
-            {order.shipping_address.state} — {order.shipping_address.pincode}
-          </p>
-        </div>
-      </div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="flex flex-col gap-5">
+          <ul className="flex flex-col gap-2">
+            {order.items.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface p-4 text-sm">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-ink">{item.product_name}</span>
+                  <span className="text-xs text-ink-soft">
+                    {item.size} / {item.color} · Qty {item.quantity}
+                  </span>
+                </div>
+                <span className="font-semibold text-ink">{formatInr(item.line_total)}</span>
+              </li>
+            ))}
+          </ul>
 
-      <ul className="flex flex-col gap-2">
-        {order.items.map((item) => (
-          <li key={item.id} className="flex items-center justify-between rounded-lg border border-line bg-surface p-4 text-sm">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-ink">{item.product_name}</span>
-              <span className="text-xs text-ink-soft">
-                {item.size} / {item.color} · Qty {item.quantity}
+          <div className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-4 text-sm">
+            <div className="flex justify-between text-ink-soft">
+              <span>Subtotal</span>
+              <span>{formatInr(order.subtotal)}</span>
+            </div>
+            {order.discount > 0 && (
+              <div className="flex justify-between text-good">
+                <span>Discount{order.coupon_code ? ` (${order.coupon_code})` : ""}</span>
+                <span>−{formatInr(order.discount)}</span>
+              </div>
+            )}
+            {taxLines.map(([label, amount]) => (
+              <div key={label as string} className="flex justify-between text-ink-soft">
+                <span>{label}</span>
+                <span>{formatInr(amount as number)}</span>
+              </div>
+            ))}
+            <div className="mt-1 flex justify-between border-t border-line pt-2 text-base font-semibold text-ink">
+              <span>Total</span>
+              <span>{formatInr(order.total)}</span>
+            </div>
+            {order.wallet_amount_used > 0 && (
+              <div className="flex justify-between text-xs text-ink-soft">
+                <span>Paid from wallet</span>
+                <span>−{formatInr(order.wallet_amount_used)}</span>
+              </div>
+            )}
+            <div className="mt-1 flex justify-between text-xs text-ink-soft">
+              <span>Payment</span>
+              <span>
+                {order.payment_type ? paymentTypeLabel(order.payment_type) : "—"}
+                {order.payment_status ? ` · ${order.payment_status.replace(/_/g, " ")}` : ""}
               </span>
             </div>
-            <span className="font-semibold text-ink">{formatInr(item.line_total)}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-4 text-sm">
-        <div className="flex justify-between text-ink-soft">
-          <span>Subtotal</span>
-          <span>{formatInr(order.subtotal)}</span>
-        </div>
-        {order.discount > 0 && (
-          <div className="flex justify-between text-good">
-            <span>Discount{order.coupon_code ? ` (${order.coupon_code})` : ""}</span>
-            <span>−{formatInr(order.discount)}</span>
           </div>
-        )}
-        <div className="flex justify-between text-ink-soft">
-          <span>Tax</span>
-          <span>{formatInr(order.cgst_amount + order.sgst_amount + order.igst_amount)}</span>
-        </div>
-        <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
-          <span>Total</span>
-          <span>{formatInr(order.total)}</span>
-        </div>
-        <div className="mt-1 flex justify-between text-xs text-ink-soft">
-          <span>Payment</span>
-          <span>{order.payment_type ?? "—"}</span>
-        </div>
-      </div>
 
-      <StatusUpdateForm order={order} onUpdated={reload} />
-      <CourierForm order={order} onUpdated={reload} />
-      <DocumentDownloads orderId={order.id} />
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4 text-sm">
+            <h3 className="font-medium text-ink">Status history</h3>
+            <ul className="flex flex-col gap-1 text-ink-soft">
+              {order.status_history.map((log, i) => (
+                <li key={i} className="flex justify-between gap-3">
+                  <span>
+                    {STATUS_LABEL[log.status] ?? log.status}
+                    {log.note ? ` — ${log.note}` : ""}
+                  </span>
+                  <span className="shrink-0">{formatDateTime(log.changed_at)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
 
-      <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4 text-sm">
-        <h2 className="font-medium text-ink">Status history</h2>
-        <ul className="flex flex-col gap-1 text-ink-soft">
-          {order.status_history.map((log, i) => (
-            <li key={i} className="flex justify-between">
-              <span>
-                {STATUS_LABEL[log.status] ?? log.status}
-                {log.note ? ` — ${log.note}` : ""}
-              </span>
-              <span>{new Date(log.changed_at).toLocaleString("en-IN")}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-5">
+          <div className="rounded-lg border border-line bg-surface p-4 text-sm">
+            <h3 className="mb-2 font-medium text-ink">Customer</h3>
+            <p className="text-ink">{nameIsPhone ? "Guest customer" : order.customer_name}</p>
+            <p className="text-ink-soft">{order.customer_phone ?? "No phone on file"}</p>
+          </div>
+          <div className="rounded-lg border border-line bg-surface p-4 text-sm">
+            <h3 className="mb-2 font-medium text-ink">Ship to</h3>
+            <p className="text-ink-soft">
+              {order.shipping_address.line1}
+              {order.shipping_address.line2 ? `, ${order.shipping_address.line2}` : ""}
+              {order.shipping_address.landmark ? ` (near ${order.shipping_address.landmark})` : ""}, {order.shipping_address.city},{" "}
+              {order.shipping_address.state} — {order.shipping_address.pincode}
+            </p>
+          </div>
+          <StatusUpdateForm order={order} onUpdated={reload} />
+          <CourierForm order={order} onUpdated={reload} />
+          <DocumentDownloads orderId={order.id} />
+        </div>
       </div>
     </div>
   );

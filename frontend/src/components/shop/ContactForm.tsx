@@ -43,7 +43,7 @@ export function ContactForm() {
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <label className="flex flex-col gap-1.5 text-sm text-ink">
-        {t("contact.name")}<span className="text-danger"> *</span>
+        <span>{t("contact.name")}<span className="text-danger" aria-hidden="true"> *</span></span>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -64,7 +64,7 @@ export function ContactForm() {
           />
         </label>
         <label className="flex flex-col gap-1.5 text-sm text-ink">
-          {t("contact.email")}<span className="text-danger"> *</span>
+          <span>{t("contact.email")}<span className="text-danger" aria-hidden="true"> *</span></span>
           <input
             type="email"
             value={email}
@@ -76,7 +76,7 @@ export function ContactForm() {
       </div>
 
       <label className="flex flex-col gap-1.5 text-sm text-ink">
-        {t("contact.message")}<span className="text-danger"> *</span>
+        <span>{t("contact.message")}<span className="text-danger" aria-hidden="true"> *</span></span>
         <textarea
           value={message}
           onChange={(e) => setMessage(e.target.value)}

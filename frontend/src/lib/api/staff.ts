@@ -31,3 +31,12 @@ export async function updateStaff(staffId: string, input: StaffUpdateInput): Pro
   const { data } = await staffApi.patch<Staff>(`/staff/${staffId}`, input);
   return data;
 }
+
+export type StaffWorkload = ApiComponents["schemas"]["StaffWorkloadOut"];
+
+/** What needs doing today — counts and stock levels only. Any staff member can
+ * read it; revenue stays owner-only under /reporting. */
+export async function getStaffWorkload(): Promise<StaffWorkload> {
+  const { data } = await staffApi.get<StaffWorkload>("/staff/workload");
+  return data;
+}

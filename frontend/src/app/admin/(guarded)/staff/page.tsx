@@ -10,6 +10,7 @@ import { createStaff, getMe, listStaff, updateStaff } from "@/lib/api/staff";
 import type { Staff, StaffCreateInput, StaffRole } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
+import { formatDate } from "@/lib/format";
 
 // Design reference: a search result for a generic Next.js admin
 // template's "Manage Team" page (search → live demo, not a Figma file —
@@ -41,9 +42,8 @@ const ROLE_LABEL: Record<StaffRole, string> = { owner: "Owner", staff: "Staff" }
 const PAGE_SIZE = 10;
 const EMPTY_CREATE: StaffCreateInput = { name: "", phone: "", email: null, password: "", role: "staff" };
 
-function formatDate(value: string | null): string {
-  if (!value) return "Never";
-  return new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+function dateOrNever(value: string | null): string {
+  return value ? formatDate(value) : "Never";
 }
 
 export default function StaffPage() {
@@ -280,7 +280,7 @@ export default function StaffPage() {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
                   <span>{ROLE_LABEL[s.role]} · Joined {formatDate(s.created_at)}</span>
-                  <span>Last active {formatDate(s.last_login_at)}</span>
+                  <span>Last active {dateOrNever(s.last_login_at)}</span>
                 </div>
                 <StaffRowMenu staff={s} isSelf={me?.id === s.id} onSaved={handleSaved} variant="card" />
               </li>
@@ -323,7 +323,7 @@ export default function StaffPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-ink-soft">{formatDate(s.created_at)}</td>
-                    <td className="px-4 py-3 text-ink-soft">{formatDate(s.last_login_at)}</td>
+                    <td className="px-4 py-3 text-ink-soft">{dateOrNever(s.last_login_at)}</td>
                     <td className="px-4 py-3">
                       <StaffRowMenu staff={s} isSelf={me?.id === s.id} onSaved={handleSaved} variant="menu" />
                     </td>

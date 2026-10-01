@@ -10,7 +10,7 @@ import type { RefundType, Return, ReturnStatus } from "@/lib/api/admin-returns";
 import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
-import { formatInr } from "@/lib/format";
+import { formatDate, formatInr } from "@/lib/format";
 
 const STATUS_LABEL: Record<ReturnStatus, string> = {
   requested: "Requested",
@@ -219,7 +219,7 @@ function ReturnRow({ ret, order, onSaved }: { ret: Return; order: Order | undefi
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
         <span>Reason: {REASON_LABEL[ret.reason] ?? ret.reason}</span>
-        <span>Requested {new Date(ret.requested_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
+        <span>Requested {formatDate(ret.requested_at)}</span>
         {ret.status === "refunded" && item && <span className="font-medium text-good">Refunded {formatInr(item.line_total)}</span>}
         {ret.photo_url && (
           <a href={ret.photo_url} target="_blank" rel="noreferrer" className="text-accent underline">

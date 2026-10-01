@@ -11,6 +11,7 @@ import { listAdminProducts } from "@/lib/api/admin-catalog";
 import type { ProductAdmin } from "@/lib/api/admin-catalog";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
+import { formatDate, formatDateTime } from "@/lib/format";
 
 // Design reference: a user-provided screenshot of a "Front" admin
 // template's "Manage reviews" screen — a rating-summary card (average +
@@ -317,7 +318,7 @@ function SummaryCard({ summary }: { summary: Summary | null }) {
           <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-3xl font-semibold text-ink">{summary?.average != null ? summary.average.toFixed(2) : "—"}</span>
             <span className="text-sm text-ink-soft">
-              — of {summary ? summary.count : "…"} review{summary?.count === 1 ? "" : "s"}
+              {summary?.count ? `from ${summary.count} review${summary.count === 1 ? "" : "s"}` : summary ? "No published reviews yet" : "…"}
             </span>
             {summary && summary.newThisWeek > 0 && (
               <span className="rounded-full bg-good-soft px-2 py-0.5 text-xs font-medium text-good">+{summary.newThisWeek} this week</span>
@@ -402,7 +403,7 @@ function ReviewTableRow({
         {review.fit_feedback && <p className="text-[11px] text-ink-soft">{FIT_LABEL[review.fit_feedback]}</p>}
       </td>
       <td className="px-4 py-3 text-xs text-ink-soft">
-        {new Date(review.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
+        {formatDateTime(review.created_at)}
       </td>
       <td className="px-4 py-3">
         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[review.status]}`}>
@@ -436,7 +437,7 @@ function ReviewCard({ review, product, onSaved }: { review: Review; product: Pro
       {review.fit_feedback && <p className="text-xs text-ink-soft">{FIT_LABEL[review.fit_feedback]}</p>}
       <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
         <span className="text-xs text-ink-soft">
-          {new Date(review.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+          {formatDate(review.created_at)}
         </span>
         <ReviewActionsMenu review={review} product={product} onSaved={onSaved} />
       </div>

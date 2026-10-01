@@ -1,6 +1,7 @@
 "use client";
 
 import type { Coupon, CouponAnalytics, CouponCreateInput } from "@/lib/api/admin-coupons";
+import { formatDayMonth } from "@/lib/format";
 
 // Design reference: a user-provided screenshot of a multi-platform
 // loyalty/fintech admin's "Coupon" screen (platforms like "Al Rajhi",
@@ -75,7 +76,7 @@ export function discountLabel(coupon: Coupon): string {
 export function trendPoints(trend: CouponAnalytics["redemption_trend"]): { label: string; value: number }[] {
   const showEvery = trend.length > 10 ? Math.ceil(trend.length / 8) : 1;
   return trend.map((p, i) => ({
-    label: i % showEvery === 0 ? new Date(p.date).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "",
+    label: i % showEvery === 0 ? formatDayMonth(p.date) : "",
     value: p.redemptions,
   }));
 }

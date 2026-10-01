@@ -3,6 +3,7 @@ import Link from "next/link";
 import { CategorySidebar } from "@/components/shop/CategorySidebar";
 import { FacetFilterList } from "@/components/shop/FacetFilterList";
 import { Pagination } from "@/components/shop/Pagination";
+import { FiltersDisclosure } from "@/components/shop/FiltersDisclosure";
 import { PriceRangeFilter } from "@/components/shop/PriceRangeFilter";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SortSelect } from "@/components/shop/SortSelect";
@@ -165,9 +166,19 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     ([key]) => key !== "min_price" && key !== "max_price",
   );
 
+  // Everything the shopper has narrowed by (sort and paging are not filters).
+  const activeFilterCount = ["category_id", "in_stock_only", "on_discount_only", "size", "color", "fabric"].filter(
+    (key) => params[key as keyof typeof params],
+  ).length + (params.min_price || params.max_price ? 1 : 0);
+
   return (
-    <div className="grid gap-8 lg:grid-cols-[220px_1fr]">
-      <aside className="flex flex-col gap-6 lg:border-r lg:border-line lg:pr-6">
+    <div className="grid gap-6 lg:grid-cols-[220px_1fr] lg:gap-8">
+      <FiltersDisclosure
+        activeCount={activeFilterCount}
+        label={t("plp.filters")}
+        activeLabel={t("plp.filters_active", { count: activeFilterCount })}
+        hideLabel={t("plp.hide_filters")}
+      >
         <CategorySidebar categories={categories} activeCategoryId={params.category_id} currentParams={currentParams} />
 
         <PriceRangeFilter minPrice={params.min_price} maxPrice={params.max_price} hiddenParams={priceFormHiddenParams} />
@@ -222,7 +233,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             </Link>
           </div>
         </div>
-      </aside>
+      </FiltersDisclosure>
 
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

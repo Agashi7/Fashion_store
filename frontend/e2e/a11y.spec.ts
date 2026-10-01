@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { ADMIN_IDENTIFIER, ADMIN_PASSWORD, guestCheckoutUntilQuote } from "./support";
+import { ADMIN_IDENTIFIER, ADMIN_PASSWORD, STAFF_IDENTIFIER, adminLogin, guestCheckoutUntilQuote } from "./support";
 
 // WCAG 2.1 A/AA automated checks (axe-core) on every main screen. Automated
 // rules catch roughly a third of real accessibility problems, so a pass here
@@ -60,6 +60,9 @@ test.describe("admin", () => {
     ["orders", "/admin/orders"],
     ["coupons", "/admin/coupons"],
     ["settings", "/admin/settings"],
+    ["reports", "/admin/reporting"],
+    ["order detail", "/admin/orders"],
+    ["new product", "/admin/catalog/products/new"],
   ];
 
   test("login and the main screens have no axe violations", async ({ page }) => {
@@ -73,9 +76,28 @@ test.describe("admin", () => {
     for (const [label, path] of pages) {
       await page.goto(path);
       await page.waitForLoadState("networkidle");
+      if (label === "order detail") {
+        // Open the first order, if any exist yet, instead of the list itself.
+        const first = page.locator("tbody tr").first();
+        if (await first.count()) {
+          await first.click();
+          await expect(page.getByText("Status history")).toBeVisible();
+        }
+      }
       found.push(...(await scan(page, `admin ${label}`)));
     }
     expect(found, "admin axe violations").toEqual([]);
+  });
+
+  test("the staff dashboard and the owner-only notice have no axe violations", async ({ page }) => {
+    await adminLogin(page, STAFF_IDENTIFIER);
+    const found: string[] = [];
+    for (const [label, path] of [["staff dashboard", "/admin"], ["owner-only notice", "/admin/settings"]]) {
+      await page.goto(path);
+      await page.waitForLoadState("networkidle");
+      found.push(...(await scan(page, label)));
+    }
+    expect(found, "staff axe violations").toEqual([]);
   });
 });
 

@@ -2,6 +2,8 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { monthBounds, recentMonths } from "@/lib/admin/months";
+import { useUrlSearch } from "@/lib/admin/use-url-search";
 import { PaymentStatusPill } from "@/components/admin/OrderStatusPill";
 import { Pagination } from "@/components/admin/Pagination";
 import { Thumb } from "@/components/admin/Thumb";
@@ -9,7 +11,7 @@ import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order, OrderStatus, PaymentType } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
-import { formatInr } from "@/lib/format";
+import { formatDate, formatInr } from "@/lib/format";
 
 const PAYMENT_OPTIONS: PaymentType[] = ["cod", "prepaid_full", "cod_token_advance"];
 const PAGE_SIZE = 9;
@@ -52,13 +54,6 @@ type SortKey = "newest" | "oldest" | "price_desc" | "price_asc";
 // order's real id/customer/date alongside its own real product/qty/price.
 type OrderLineRow = { order: Order; item: Order["items"][number] };
 
-function monthBounds(month: string): { dateFrom: string; dateTo: string } {
-  if (!month) return { dateFrom: "", dateTo: "" };
-  const [year, mo] = month.split("-").map(Number);
-  const toIso = (d: Date) => d.toISOString().slice(0, 10);
-  return { dateFrom: toIso(new Date(year, mo - 1, 1)), dateTo: toIso(new Date(year, mo, 0)) };
-}
-
 // useSearchParams() (for the dashboard's `?status=confirmed` deep link)
 // needs a Suspense boundary, same as the login pages.
 export function OrdersView({ initialOrders }: { initialOrders: Order[] | null }) {
@@ -77,7 +72,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
   const [paymentType, setPaymentType] = useState<PaymentType | "">("");
   const [month, setMonth] = useState(""); // "" = all time, real filter either way
   const [pincode, setPincode] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useUrlSearch();
   const [sort, setSort] = useState<SortKey>("newest");
   const [page, setPage] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -209,20 +204,19 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
     // template with no equivalent shared topbar of its own.
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <div className="flex items-center gap-1">
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
-            aria-label="Filter by month"
-          />
-          {month && (
-            <button type="button" onClick={() => setMonth("")} className="text-xs text-ink-soft hover:text-ink" aria-label="Clear month filter">
-              ✕
-            </button>
-          )}
-        </div>
+        <select
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          className="rounded-md border border-line bg-bg px-2 py-1.5 text-sm"
+          aria-label="Filter by month"
+        >
+          <option value="">All time</option>
+          {recentMonths().map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           onClick={handleExport}
@@ -329,7 +323,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                   </span>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-soft">
-                      {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}
+                      {formatDate(order.created_at)}
                     </span>
                     <PaymentStatusPill status={order.payment_status} />
                   </div>
@@ -384,7 +378,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                     <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{order.id.slice(0, 8).toUpperCase()}</td>
                     <td className="px-4 py-3 text-ink">{order.customer_name}</td>
                     <td className="px-4 py-3 text-ink-soft">
-                      {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}
+                      {formatDate(order.created_at)}
                     </td>
                     <td className="px-4 py-3 text-ink-soft">{item.quantity}</td>
                     <td className="px-4 py-3 font-semibold text-ink">{formatInr(item.line_total)}</td>

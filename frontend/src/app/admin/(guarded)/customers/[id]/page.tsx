@@ -5,7 +5,7 @@ import { use, useEffect, useState } from "react";
 import { adjustWallet, getCustomer, getCustomerWallet } from "@/lib/api/admin-customers";
 import type { CustomerDetail, WalletAdjustInput, WalletStatement } from "@/lib/api/admin-customers";
 import { errorMessage } from "@/lib/api/error-message";
-import { formatInr } from "@/lib/format";
+import { formatDate, formatInr } from "@/lib/format";
 import { useStaffStore } from "@/store/staff-store";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -52,7 +52,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
           <p className="text-ink-soft">{customer.phone}</p>
           {customer.email && <p className="text-ink-soft">{customer.email}</p>}
           <p className="mt-1 text-xs text-ink-soft">
-            Joined {new Date(customer.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+            Joined {formatDate(customer.created_at)}
           </p>
         </div>
         <div className="rounded-lg border border-line bg-surface p-4 text-sm">
@@ -72,7 +72,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
               <li key={order.id}>
                 <Link href={`/admin/orders/${order.id}`} className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-bg">
                   <span className="font-mono text-ink">{order.id.slice(0, 8)}</span>
-                  <span className="text-xs text-ink-soft">{new Date(order.created_at).toLocaleDateString("en-IN")}</span>
+                  <span className="text-xs text-ink-soft">{formatDate(order.created_at)}</span>
                   <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink-soft">{STATUS_LABEL[order.status] ?? order.status}</span>
                   <span className="font-semibold text-ink">{formatInr(order.total)}</span>
                 </Link>

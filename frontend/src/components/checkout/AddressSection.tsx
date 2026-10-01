@@ -94,19 +94,19 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
             aria-label={t("co.landmark")}
             className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
           />
-          <div className="flex gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <input
               value={address.city}
               onChange={(e) => updateAddress("city", e.target.value)}
               placeholder={t("co.city")}
               aria-label={t("co.city")}
-              className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              className="min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
             />
             <select
               aria-label={t("co.state")}
               value={address.state}
               onChange={(e) => updateAddress("state", e.target.value)}
-              className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              className="min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
             >
               {INDIAN_STATES.map((state) => (
                 <option key={state} value={state}>

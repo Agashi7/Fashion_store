@@ -2,40 +2,45 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import type { Staff } from "@/lib/api/staff";
+import type { Staff, StaffWorkload } from "@/lib/api/staff";
+import { StaffDashboard } from "./StaffDashboard";
 import { useStaffStore } from "@/store/staff-store";
 import { OrderStatusPill } from "@/components/admin/OrderStatusPill";
 import { StatCard } from "@/components/admin/StatCard";
 import { WeeklyLineChart } from "@/components/admin/WeeklyLineChart";
 import { getDashboardSummary } from "@/lib/api/dashboard";
 import type { DashboardSummary } from "@/lib/api/dashboard";
-import { listAdminOrders } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
-import { formatInr } from "@/lib/format";
+import { compactInr, formatDateTime, formatInr } from "@/lib/format";
 
 // Pinned timezones: these components render on the server too, and a viewer-
 // local format would differ between server and browser (hydration mismatch).
 const DAY_LABEL = new Intl.DateTimeFormat("en-IN", { weekday: "short", timeZone: "UTC" });
-const ORDER_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 // /reporting is require_owner, not require_any_staff (Module 13.1 carves
 // financial reports out of the Staff role explicitly) — so this renders
 // two different dashboards rather than one that 403s for half its
-// audience: the owner gets the real summary, staff gets a fulfillment
-// shortcut with a plain order count they *are* allowed to see.
+// audience: the owner gets the real summary, staff get their workload
+// (StaffDashboard) — counts and stock, never revenue.
 export function DashboardView({
   initialStaff,
   initialSummary,
+  initialWorkload,
 }: {
   initialStaff: Staff | null;
   initialSummary: DashboardSummary | null;
+  initialWorkload: StaffWorkload | null;
 }) {
   const storeStaff = useStaffStore((state) => state.staff);
   const staff = storeStaff ?? initialStaff;
 
   if (!staff) return <p className="text-sm text-ink-soft">Loading…</p>;
 
-  return staff.role === "owner" ? <OwnerDashboard initialSummary={initialSummary} /> : <StaffDashboard />;
+  return staff.role === "owner" ? (
+    <OwnerDashboard initialSummary={initialSummary} />
+  ) : (
+    <StaffDashboard staff={staff} initialWorkload={initialWorkload} />
+  );
 }
 
 type ChartMetric = "revenue" | "orders" | "new_customers";
@@ -81,7 +86,7 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
       {/* The redesigned dashboard's real 7-day headline figures — see
           backend reporting/service.py's F21 block. */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Revenue (7 days)" value={formatInr(summary.revenue_period)} changePercent={summary.revenue_change_percent} />
+        <StatCard label="Revenue (7 days)" value={formatInr(summary.revenue_period)} hint="Order totals, incl. GST" changePercent={summary.revenue_change_percent} />
         <StatCard label="Orders (7 days)" value={String(summary.orders_period)} changePercent={summary.orders_change_percent} />
         <StatCard
           label="Cancelled (7 days)"
@@ -93,8 +98,8 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="Today's orders" value={String(summary.today_orders_count)} />
-        <StatCard label="Today's revenue" value={formatInr(summary.today_revenue)} />
-        <StatCard label="Pending to pack" value={String(summary.pending_to_pack_count)} href="/admin/orders?status=confirmed" />
+        <StatCard label="Today's revenue" value={formatInr(summary.today_revenue)} hint="Order totals, incl. GST" />
+        <StatCard label="Pending to pack" value={String(summary.pending_to_pack_count)} hint="Confirmed orders" href="/admin/orders?status=confirmed" />
       </div>
 
       <div className="rounded-lg border border-line bg-surface p-4">
@@ -115,7 +120,11 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
             ))}
           </div>
         </div>
-        <WeeklyLineChart points={chartPoints} />
+        <WeeklyLineChart
+          points={chartPoints}
+          formatValue={chartMetric === "revenue" ? formatInr : undefined}
+          formatAxis={chartMetric === "revenue" ? compactInr : undefined}
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -123,7 +132,10 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
             this store only ships within India, so a real delivery-state
             breakdown is the equivalent that's actually true here. */}
         <div className="rounded-lg border border-line bg-surface p-4">
-          <h2 className="mb-3 text-sm font-medium text-ink">Sales by state (7 days)</h2>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-medium text-ink">Sales by state</h2>
+            <span className="text-xs text-ink-soft">Last 7 days · order totals, incl. GST</span>
+          </div>
           {summary.sales_by_state.length === 0 ? (
             <p className="text-sm text-ink-soft">No orders in the last 7 days.</p>
           ) : (
@@ -149,7 +161,10 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
         </div>
 
         <div className="rounded-lg border border-line bg-surface p-4">
-          <h2 className="mb-3 text-sm font-medium text-ink">Top selling</h2>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-medium text-ink">Top selling</h2>
+            <span className="text-xs text-ink-soft">All time · product sales, excl. GST</span>
+          </div>
           {summary.top_selling_products.length === 0 ? (
             <p className="text-sm text-ink-soft">No sales yet.</p>
           ) : (
@@ -206,7 +221,7 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
                       <span className="font-semibold text-ink">{formatInr(order.total)}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
-                      <span>{ORDER_DATE.format(new Date(order.created_at))}</span>
+                      <span>{formatDateTime(order.created_at)}</span>
                       <OrderStatusPill status={order.status} />
                     </div>
                   </Link>
@@ -229,7 +244,7 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
                   {summary.recent_orders.map((order) => (
                     <tr key={order.id} className="border-b border-line last:border-0">
                       <td className="px-4 py-3 text-ink">{order.customer_name}</td>
-                      <td className="px-4 py-3 text-ink-soft">{ORDER_DATE.format(new Date(order.created_at))}</td>
+                      <td className="px-4 py-3 text-ink-soft">{formatDateTime(order.created_at)}</td>
                       <td className="px-4 py-3"><OrderStatusPill status={order.status} /></td>
                       <td className="px-4 py-3 text-ink-soft">{formatInr(order.total)}</td>
                       <td className="px-4 py-3 text-right">
@@ -266,32 +281,6 @@ function LiveVisitorsCard({ count }: { count: number }) {
           <span className="relative inline-flex h-2 w-2 rounded-full bg-good" />
         </span>
       </div>
-    </div>
-  );
-}
-
-function StaffDashboard() {
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    listAdminOrders({ status: "confirmed" })
-      .then((orders) => setPendingCount(orders.length))
-      .catch(() => setPendingCount(null));
-  }, []);
-
-  return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold text-ink">Fulfillment</h1>
-      <Link
-        href="/admin/orders?status=confirmed"
-        className="flex max-w-sm flex-col gap-1 rounded-lg border border-line bg-surface p-4 hover:border-accent"
-      >
-        <span className="text-xs font-medium text-ink-soft">Confirmed, ready to pack</span>
-        <span className="text-2xl font-semibold text-ink">{pendingCount ?? "…"}</span>
-      </Link>
-      <Link href="/admin/orders" className="self-start text-sm text-accent underline">
-        View all orders →
-      </Link>
     </div>
   );
 }

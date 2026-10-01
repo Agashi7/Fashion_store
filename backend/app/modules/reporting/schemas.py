@@ -142,3 +142,18 @@ class ReturnsReportOut(BaseModel):
     requests_by_reason: dict[str, int]
     date_from: date | None
     date_to: date | None
+
+
+class StaffWorkloadOut(BaseModel):
+    """F80 — what a (non-owner) staff member can act on today. Strictly
+    counts and stock levels: revenue stays owner-only (Module 13.1), so
+    nothing here carries an amount."""
+
+    to_pack_count: int
+    packed_count: int
+    out_for_delivery_count: int
+    pending_returns_count: int
+    pending_reviews_count: int
+    unread_messages_count: int
+    out_of_stock_count: int
+    low_stock_variants: list[LowStockVariantOut]

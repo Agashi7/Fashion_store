@@ -9,6 +9,7 @@ import { listStaff } from "@/lib/api/staff";
 import type { Staff } from "@/lib/api/staff";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
+import { formatDateTime } from "@/lib/format";
 
 const PAGE_SIZE = 15;
 // The list endpoint caps a single request at 200 rows (le=200) — the
@@ -360,13 +361,7 @@ export default function AuditLogPage() {
                         className={`border-b border-line last:border-0 ${hasDiff ? "cursor-pointer hover:bg-bg" : ""}`}
                       >
                         <td className="px-4 py-3 text-ink-soft">
-                          {new Date(entry.created_at).toLocaleString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {formatDateTime(entry.created_at)}
                         </td>
                         <td className="px-4 py-3 text-ink">{staffNames[entry.staff_id] ?? entry.staff_id}</td>
                         <td className="px-4 py-3">
@@ -442,7 +437,7 @@ function AuditRowCard({
             {staffName} · {entry.entity_type}
           </span>
           <span>
-            {new Date(entry.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+            {formatDateTime(entry.created_at)}
           </span>
         </div>
       </button>

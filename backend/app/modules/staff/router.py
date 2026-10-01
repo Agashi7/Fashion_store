@@ -22,6 +22,8 @@ from app.core.auth_cookies import (
 from app.core.rate_limit import client_ip
 from app.core.security import TokenAudience, decode_token
 from app.modules.audit.service import record_audit
+from app.modules.reporting.schemas import StaffWorkloadOut
+from app.modules.reporting.service import get_staff_workload
 from app.modules.staff import service
 from app.modules.staff.models import Staff
 from app.modules.staff.schemas import (
@@ -127,6 +129,13 @@ def logout(
 @router.get("/me", response_model=StaffOut)
 def me(staff: Staff = Depends(get_current_staff)) -> Staff:
     return staff
+
+
+@router.get("/workload", response_model=StaffWorkloadOut)
+def workload(db: Session = Depends(get_db), _staff: Staff = Depends(get_current_staff)) -> StaffWorkloadOut:
+    """F80 — the staff dashboard's data: what needs doing, never revenue
+    (that stays owner-only under /reporting)."""
+    return get_staff_workload(db)
 
 
 @router.post("/me/password", response_model=StaffOut)

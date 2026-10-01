@@ -647,3 +647,45 @@ def test_reporting_endpoints_handle_extreme_date_via_http(client, db_session):
         "/api/v1/reporting/sales/export.xlsx", params={"date_to": "9999-12-31"}, headers=headers
     )
     assert resp.status_code == 200, resp.text
+
+
+# --- F80: the non-financial staff workload ---------------------------------
+
+
+def test_staff_workload_counts_work_without_any_amounts(client, db_session):
+    from app.modules.cms.models import ContactMessage
+    from app.modules.returns.models import Return, ReturnStatus
+    from app.modules.reviews.models import Review, ReviewStatus
+
+    customer = _make_customer(db_session, phone="+919666600031")
+    _category, product = _seed_category_product(db_session, "workload-saree", 800, stock=2, threshold=5)
+    order = _place_cod_order(db_session, customer, product, qty=1)
+    assert order.status == OrderStatus.CONFIRMED
+    item = order.items[0]
+    db_session.add_all([
+        Review(
+            order_item_id=item.id, customer_id=customer.id, product_id=product.id, rating=4,
+            review_text="Nice", status=ReviewStatus.PENDING,
+        ),
+        Return(order_id=order.id, order_item_id=item.id, reason=ReturnReason.SIZE_FIT, status=ReturnStatus.REQUESTED),
+        ContactMessage(name="A", email="a@example.com", message="Hello"),
+        ContactMessage(name="B", email="b@example.com", message="Seen", is_read=True),
+    ])
+    db_session.commit()
+
+    token = _staff_token(db_session, role=StaffRole.STAFF, phone="+919666600032")
+    resp = client.get("/api/v1/staff/workload", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["to_pack_count"] == 1
+    assert body["pending_returns_count"] == 1
+    assert body["pending_reviews_count"] == 1
+    assert body["unread_messages_count"] == 1
+    # Stock 2 → 1 after the order, below the threshold of 5.
+    assert [v["stock_qty"] for v in body["low_stock_variants"]] == [1]
+    # Revenue is owner-only (Module 13.1): no amount may leak through here.
+    assert not any("revenue" in key or "total" in key or "amount" in key for key in body)
+
+
+def test_staff_workload_requires_a_staff_session(client, db_session):
+    assert client.get("/api/v1/staff/workload").status_code == 401
