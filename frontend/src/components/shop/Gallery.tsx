@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 import type { ProductDetail } from "@/lib/api/catalog";
 import { useT } from "@/lib/i18n/LangProvider";
+import { ImagePlaceholder } from "./ImagePlaceholder";
 
 /** PDP image gallery — large frame with prev/next stepping and a
  * thumbnail strip beneath, matching the F14 design. Arrows only appear
@@ -16,8 +17,8 @@ export function Gallery({ images, alt }: { images: ProductDetail["images"]; alt:
 
   if (!active) {
     return (
-      <div className="flex aspect-[4/5] w-full items-center justify-center rounded-xl bg-line text-sm text-ink-soft">
-        {t("pdp.no_photos")}
+      <div className="aspect-[4/5] w-full overflow-hidden rounded-xl">
+        <ImagePlaceholder label={t("pdp.no_photos")} />
       </div>
     );
   }

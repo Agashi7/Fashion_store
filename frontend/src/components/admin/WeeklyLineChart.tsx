@@ -23,6 +23,7 @@ export function WeeklyLineChart({
   const innerW = width - padding.left - padding.right;
   const innerH = height - padding.top - padding.bottom;
 
+  const isEmpty = points.every((p) => p.value === 0);
   const maxValue = Math.max(1, ...points.map((p) => p.value));
   const stepX = points.length > 1 ? innerW / (points.length - 1) : 0;
 
@@ -49,8 +50,13 @@ export function WeeklyLineChart({
         </linearGradient>
       </defs>
 
-      <path d={areaPath} fill="url(#weekly-chart-fill)" />
-      <path d={linePath} fill="none" stroke={color} strokeWidth="2" />
+      <path d={areaPath} fill="url(#weekly-chart-fill)" opacity={isEmpty ? 0 : 1} />
+      <path d={linePath} fill="none" stroke={isEmpty ? "var(--color-line)" : color} strokeWidth="2" strokeDasharray={isEmpty ? "4 4" : undefined} />
+      {isEmpty && (
+        <text x={width / 2} y={padding.top + innerH / 2 - 8} textAnchor="middle" fontSize="13" fill="var(--color-ink-soft)">
+          Nothing to chart yet this week
+        </text>
+      )}
 
       {coords.map((c, i) => (
         <g key={i}>
@@ -62,7 +68,7 @@ export function WeeklyLineChart({
             fill="transparent"
             onMouseEnter={() => setHoverIndex(i)}
           />
-          {hoverIndex === i && (
+          {hoverIndex === i && !isEmpty && (
             <>
               <line x1={c.x} y1={padding.top} x2={c.x} y2={padding.top + innerH} stroke={color} strokeOpacity="0.3" />
               <circle cx={c.x} cy={c.y} r="4" fill={color} />

@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatInr } from "@/lib/format";
+import { ImagePlaceholder } from "@/components/shop/ImagePlaceholder";
 import { useT } from "@/lib/i18n/LangProvider";
 import { useCartStore } from "@/store/cart-store";
 
@@ -83,7 +84,7 @@ export default function CartPage() {
                   {item.image_url ? (
                     <Image src={item.image_url} alt={item.product_name} fill sizes="72px" className="object-cover" />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-[10px] text-ink-soft">{t("cart.no_image")}</div>
+                    <ImagePlaceholder label={t("cart.no_image")} compact />
                   )}
                 </div>
 

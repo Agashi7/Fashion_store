@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ExpandableText } from "@/components/shop/ExpandableText";
 import { Gallery } from "@/components/shop/Gallery";
+import { PdpAssurances } from "@/components/shop/PdpAssurances";
 import { PurchasePanel } from "@/components/shop/PurchasePanel";
 import { ReviewsSection } from "@/components/shop/ReviewsSection";
 import { SizeChart } from "@/components/shop/SizeChart";
@@ -133,6 +134,8 @@ export default async function ProductPage({ params }: { params: Promise<PdpParam
             variants={product.variants}
             description={product.description ? <ExpandableText text={product.description} /> : undefined}
           />
+
+          <PdpAssurances />
 
           <SizeChart cmJson={product.size_chart_cm_json} inJson={product.size_chart_in_json} />
 

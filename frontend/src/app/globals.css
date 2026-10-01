@@ -150,3 +150,45 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Polish (F79) ------------------------------------------------------------ */
+
+/* A quiet woven texture for decorative panels and image placeholders, so a
+   store with no photos yet still looks designed rather than unfinished. */
+.weave {
+  background-image:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.05) 0 2px, transparent 2px 10px),
+    repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.07) 0 2px, transparent 2px 10px);
+}
+
+/* A disabled primary button reads as "not yet available", not as a faded or
+   muddy version of the live one. */
+button.bg-accent:disabled,
+button.bg-ink:disabled {
+  background: var(--color-line);
+  color: var(--color-ink-soft);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* Tamil typography: wide letter-spacing (for Latin small caps) pulls Tamil
+   letters apart and breaks conjuncts; Tamil has no capitals to space out.
+   Headings use a Tamil serif so the page keeps its character, with more line
+   height because the script has tall marks above and below the line. */
+:lang(ta) .font-serif {
+  /* Latin text (brand names, admin-authored English) keeps Cormorant; Tamil
+     glyphs fall through to the Tamil serif. */
+  font-family: "Cormorant Garamond Variable", "Noto Serif Tamil Variable", "Noto Sans Tamil Variable", Georgia, serif;
+}
+:lang(ta) [class*="tracking-"] {
+  letter-spacing: 0;
+  text-transform: none;
+}
+:lang(ta) :is(h1, h2, h3) {
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+:lang(ta) body {
+  line-height: 1.65;
+}

@@ -124,12 +124,17 @@ function Hero({ banners, categories, t }: { banners: Banner[]; categories: Categ
   const panels = heroPanels(banners, categories);
   const campaign = banners[0] ?? null;
 
+  // The three-column hero only makes sense with two pictures to flank the
+  // copy; with fewer, a half-empty row looks broken, so it adapts.
+  const layout =
+    panels.length >= 2 ? "sm:grid-cols-[1fr_1.15fr_1fr]" : panels.length === 1 ? "sm:grid-cols-[1.15fr_1fr]" : "";
+
   return (
     <section className="pt-4">
-      <div className="grid gap-4 sm:grid-cols-[1fr_1.15fr_1fr]">
-        {panels[0] && <HeroPanelCard panel={panels[0]} tint={PANEL_TINTS[0]} className="hidden sm:block" />}
+      <div className={`grid gap-4 ${layout}`}>
+        {panels.length >= 2 && <HeroPanelCard panel={panels[0]} tint={PANEL_TINTS[0]} className="hidden sm:block" />}
 
-        <div className="flex flex-col items-center justify-center gap-4 px-2 py-10 text-center sm:py-0">
+        <div className={`flex flex-col items-center justify-center gap-4 px-2 py-10 text-center ${panels.length === 0 ? "sm:py-20" : "sm:py-0"}`}>
           <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
             {campaign ? t("home.featured") : t("home.location")}
           </span>
@@ -147,7 +152,8 @@ function Hero({ banners, categories, t }: { banners: Banner[]; categories: Categ
           </Link>
         </div>
 
-        {panels[1] && <HeroPanelCard panel={panels[1]} tint={PANEL_TINTS[1]} className="hidden sm:block" />}
+        {panels.length === 1 && <HeroPanelCard panel={panels[0]} tint={PANEL_TINTS[0]} className="hidden sm:block" />}
+        {panels.length >= 2 && <HeroPanelCard panel={panels[1]} tint={PANEL_TINTS[1]} className="hidden sm:block" />}
       </div>
     </section>
   );
@@ -157,7 +163,7 @@ function HeroPanelCard({ panel, tint, className = "" }: { panel: HeroPanel; tint
   return (
     <Link
       href={panel.href}
-      className={`group relative h-[27.5rem] overflow-hidden rounded-xl bg-gradient-to-br ${tint} ${className}`}
+      className={`weave group relative h-[27.5rem] overflow-hidden rounded-xl bg-gradient-to-br ${tint} ${className}`}
     >
       {/* No fallback node: the panel's own gradient tint is the
           fallback, for a missing URL and now a dead one alike (F40). */}
@@ -191,9 +197,9 @@ function craftClaims(t: TFunction): { icon: ReactNode; label: string }[] {
 function CraftStrip({ t }: { t: TFunction }) {
   return (
     <section className="full-bleed mt-10 border-y border-line bg-surface">
-      <div className={`${BAND_INNER} flex flex-wrap justify-between gap-5 py-5`}>
+      <div className={`${BAND_INNER} grid grid-cols-2 gap-x-6 gap-y-4 py-5 lg:grid-cols-4`}>
         {craftClaims(t).map((claim) => (
-          <div key={claim.label} className="flex items-center gap-2.5">
+          <div key={claim.label} className="flex items-center gap-2.5 lg:justify-center">
             <span className="text-accent">{claim.icon}</span>
             <span className="text-[13px] font-medium text-ink-soft">{claim.label}</span>
           </div>
@@ -299,7 +305,7 @@ function StoryBanner({ hasStoryPage, t }: { hasStoryPage: boolean; t: TFunction 
   return (
     <section>
       <div className="grid overflow-hidden rounded-2xl bg-panel-dark sm:grid-cols-2">
-        <div className="hidden min-h-[21.25rem] bg-gradient-to-br from-[#4A3B2A] to-[#2B2116] sm:block" />
+        <div aria-hidden="true" className="weave hidden min-h-[21.25rem] bg-gradient-to-br from-[#4A3B2A] to-[#2B2116] sm:block" />
         <div className="flex flex-col justify-center gap-4 p-8 sm:p-11">
           <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-on-dark">{t("home.story_eyebrow")}</span>
           <h2 className="font-serif text-3xl font-semibold leading-tight text-white">
@@ -443,7 +449,7 @@ function WhatsAppSignup({ t }: { t: TFunction }) {
   return (
     <section className="pb-16">
       <div className="grid items-center overflow-hidden rounded-2xl bg-warn-soft sm:grid-cols-[1fr_1.3fr_1fr]">
-        <div className="hidden h-[17.5rem] bg-gradient-to-br from-warn to-[#8C6B3B] sm:block" />
+        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-warn to-[#8C6B3B] sm:block" />
         <div className="px-8 py-9 text-center">
           <h2 className="mb-2.5 font-serif text-[1.625rem] font-semibold text-ink">{t("home.signup_title")}</h2>
           <p className="mb-5 text-[13px] text-ink-soft">
@@ -467,7 +473,7 @@ function WhatsAppSignup({ t }: { t: TFunction }) {
             </button>
           </form>
         </div>
-        <div className="hidden h-[17.5rem] bg-gradient-to-br from-[#8F2A22] to-[#6E1B1B] sm:block" />
+        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-[#8F2A22] to-[#6E1B1B] sm:block" />
       </div>
     </section>
   );

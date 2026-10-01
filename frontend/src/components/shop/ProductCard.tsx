@@ -3,6 +3,7 @@ import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { formatInr } from "@/lib/format";
 import { getT } from "@/lib/i18n/server";
 import type { ProductListItem } from "@/lib/api/catalog";
+import { ImagePlaceholder } from "./ImagePlaceholder";
 import { QuickViewButton } from "./QuickViewButton";
 import { WishlistHeartButton } from "./WishlistHeartButton";
 
@@ -26,7 +27,7 @@ export async function ProductCard({ product }: { product: ProductListItem }) {
           fill
           sizes="(min-width: 1024px) 23vw, (min-width: 640px) 45vw, 90vw"
           className="object-cover transition-transform group-hover:scale-[1.03]"
-          fallback={<div className="flex h-full items-center justify-center text-xs text-ink-soft">{t("card.no_image")}</div>}
+          fallback={<ImagePlaceholder label={t("card.no_image")} />}
         />
 
         {!product.in_stock && (

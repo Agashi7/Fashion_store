@@ -11,6 +11,7 @@ import "@fontsource-variable/cormorant-garamond";
 // Tamil glyphs: the Latin faces above have none, and relying on whatever the
 // device falls back to gives uneven results.
 import "@fontsource-variable/noto-sans-tamil";
+import "@fontsource-variable/noto-serif-tamil";
 import "./globals.css";
 
 export const metadata: Metadata = {

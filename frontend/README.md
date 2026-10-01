@@ -5853,6 +5853,24 @@ support. **Honest limit:** automated rules cover only part of WCAG. Not
 verified here: real screen-reader behaviour, focus order in every flow,
 zoom/reflow at 400%, and the Razorpay/Google widgets' own accessibility.
 
+## Architecture notes (Phase F79 — UI polish from a screenshot review)
+
+A review of the running app (desktop, mobile, dark, Tamil, admin) found these
+and they are fixed: the home hero now adapts to how many banners/categories
+exist instead of leaving a half-empty row; decorative panels and missing
+product photos use a quiet woven texture and a garment mark instead of flat
+grey blocks and bare text; disabled primary buttons read as inactive rather
+than faded; Tamil text no longer inherits Latin letter-spacing, uses a Tamil
+serif for headings (Latin text keeps Cormorant) and more line height; the
+mobile header is one tidy row plus a full-width search; the product page has
+an assurances block (cash on delivery, 7-day returns, direct sourcing,
+WhatsApp support) filling the previously empty column; the admin chart shows
+an honest empty state. Two suspected problems (admin sidebar height, a chart
+tooltip) were screenshot artifacts and were left alone. Verified with
+screenshots and the full 53-spec e2e suite (axe included). A review of this
+kind uses seeded sample data; real photography will matter more than any of
+these changes.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7792,3 +7810,4 @@ zoom/reflow at 400%, and the Razorpay/Google widgets' own accessibility.
       split; Tamil interface; axe-driven accessibility pass. 917 backend tests,
       66 unit tests, 53 e2e specs. The "still not" lists in each section above
       are the real remaining work.
+- [x] **F79 — UI polish**: adaptive hero, placeholders, disabled buttons, Tamil typography, mobile header, product-page assurances, chart empty state.

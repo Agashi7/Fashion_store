@@ -53,7 +53,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
               client JS needed, and it composes with the PLP page's own
               searchParams-driven data fetching. Targets /products (F12)
               since / is the marketing home page. */}
-          <form action="/products" className="relative flex min-w-[180px] max-w-md flex-1 items-center">
+          <form action="/products" className="relative order-3 flex w-full basis-full items-center sm:order-2 sm:w-auto sm:min-w-[180px] sm:max-w-md sm:flex-1 sm:basis-auto">
             <svg
               className="pointer-events-none absolute left-3 text-ink-soft"
               width="16"
@@ -75,7 +75,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
               className="w-full rounded-md border border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
           </form>
-          <div className="ml-auto flex items-center gap-5">
+          <div className="order-2 ml-auto flex items-center gap-3 sm:order-3 sm:gap-5">
             <LanguageSwitcher />
             <AccountLink />
             <CartLink />
