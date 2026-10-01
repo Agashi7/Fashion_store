@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("customer login page: titled, noindex, and the OTP step gates on a plausible number", async ({ page }) => {
   await page.goto("/login");

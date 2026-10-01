@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Credentials of the Owner created by backend/scripts/e2e_seed.py.
 const IDENTIFIER = process.env.E2E_ADMIN_IDENTIFIER ?? "e2e-owner@example.com";

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { guestCheckoutUntilQuote } from "./support";
 
 // Needs the fixtures from backend/scripts/e2e_seed.py (product "E2E Silk Saree").
