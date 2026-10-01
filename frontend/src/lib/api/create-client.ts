@@ -40,7 +40,7 @@ const SESSION_HEADERS = { "X-Auth-Mode": "cookie", "X-CSRF-Protection": "1" };
 // concurrent refreshes would let only the first succeed and fail the rest.
 const refreshInFlight: Partial<Record<AuthAudience, Promise<void>>> = {};
 
-function refreshSession(audience: AuthAudience): Promise<void> {
+export function refreshSession(audience: AuthAudience): Promise<void> {
   const existing = refreshInFlight[audience];
   if (existing) return existing;
 

@@ -7,7 +7,7 @@ const FIT_LABELS: Record<"runs_small_percent" | "true_to_size_percent" | "runs_l
   runs_large_percent: "Runs large",
 };
 
-const REVIEW_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const REVIEW_DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 /** The F14 design's reviews block: a rating-summary panel beside the
  * review list.

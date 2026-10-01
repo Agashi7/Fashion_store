@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { CustomerAvatar } from "@/components/shop/CustomerAvatar";
-import { checkAuthOnMount, useIsAuthenticated } from "@/lib/auth/tokens";
+import type { Customer } from "@/lib/api/account";
+import { isAuthenticated, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useCustomerStore } from "@/store/customer-store";
 
 const NAV_ITEMS = [
@@ -16,20 +17,24 @@ const NAV_ITEMS = [
   { href: "/account/data-request", label: "Data & Privacy" },
 ];
 
-export function AccountShell({ children }: { children: ReactNode }) {
+/** `initialCustomer` and the render-immediately behaviour come from the server
+ * layout (F78): proxy.ts has already turned away visitors with no session, so
+ * the shell renders in the server HTML instead of an empty page until the
+ * client has checked auth. The client still verifies on mount. */
+export function AccountShell({ children, initialCustomer = null }: { children: ReactNode; initialCustomer?: Customer | null }) {
   const router = useRouter();
   const pathname = usePathname();
   // Reactive for changes *during* the session — e.g. a silent-refresh
   // failure clearing tokens while the shopper is already on an
   // /account/* page.
   const loggedIn = useIsAuthenticated("customer");
-  const [ready, setReady] = useState(false);
   // An intentional logout ends the session before the navigation to home
   // lands; without this the guard below would race it and send the shopper to
   // /login?next=… instead.
   const loggingOut = useRef(false);
 
-  const customer = useCustomerStore((state) => state.customer);
+  const storeCustomer = useCustomerStore((state) => state.customer);
+  const customer = storeCustomer ?? initialCustomer;
   const fetchMe = useCustomerStore((state) => state.fetchMe);
   const saveAvatar = useCustomerStore((state) => state.saveAvatar);
   const clearAvatar = useCustomerStore((state) => state.clearAvatar);
@@ -37,42 +42,25 @@ export function AccountShell({ children }: { children: ReactNode }) {
   const avatarError = useCustomerStore((state) => state.error);
   const logout = useCustomerStore((state) => state.logout);
 
-  // A hard page load straight into /account/* (a refresh, a bookmark, a
-  // WhatsApp deep link) hydrates this layout with `loggedIn` still at
-  // useSyncExternalStore's SSR-safe "false" (it can't read localStorage
-  // on the server, so both the server and the first client render agree
-  // on "false" to avoid a hydration mismatch). The real value only
-  // arrives a render later — but by then a redirect effect keyed off
-  // `loggedIn` alone has already fired and bounced a genuinely logged-in
-  // shopper to /login. checkAuthOnMount() does a direct localStorage
-  // read instead, not tied to that hydration dance, so this gets the
-  // real answer on the very first run. See its doc comment for why the
-  // check has to live there rather than inlined here.
+  // Guards the signed-in area on the client too: covers a session that ended
+  // mid-visit and a stale server-rendered page. proxy.ts already turned away
+  // visitors with no session before this rendered.
   useEffect(() => {
-    checkAuthOnMount("customer", (loggedInNow) => {
-      if (loggedInNow) setReady(true);
-      else router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Covers a token clearing later in the session, once `ready` is true.
-  useEffect(() => {
-    if (ready && !loggedIn && !loggingOut.current) {
+    // Read the cookie itself, not `loggedIn`: during hydration the hook still
+    // holds its server-safe "false", which would bounce a signed-in visitor.
+    if (!loggedIn && !isAuthenticated("customer") && !loggingOut.current) {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
-  }, [ready, loggedIn, pathname, router]);
+  }, [loggedIn, pathname, router]);
 
   // The sidebar's profile card needs the actual customer record, not
   // just "logged in" — fetched once here rather than by every page,
   // since the store is shared and every /account/* page (Profile
   // included) already calls the same fetchMe() on its own mount.
   useEffect(() => {
-    if (ready) fetchMe();
+    fetchMe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
-
-  if (!ready) return null; // checking auth, or redirecting
+  }, []);
 
   function handleLogout() {
     loggingOut.current = true;

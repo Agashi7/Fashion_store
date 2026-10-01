@@ -104,4 +104,62 @@ test.describe("cookie sessions", () => {
     await page.goto("/account/orders");
     await expect(page).toHaveURL(/\/login/);
   });
+
+  test("account pages arrive server-rendered, and an expired access cookie is refreshed through the bridge", async ({ page, context }) => {
+    const unique = Date.now().toString().slice(-8);
+    const registered = await context.request.post("/api/v1/customers/register", {
+      headers: { "X-Auth-Mode": "cookie", "X-CSRF-Protection": "1" },
+      data: { name: "SSR Customer", email: `ssr-${unique}@example.com`, phone: `+9196${unique}`, password: "Sup3r-secret-pass" },
+    });
+    expect(registered.status()).toBe(201);
+
+    // The raw HTML (no JavaScript run) already contains the data, not a "Loading…" shell.
+    const html = await (await context.request.get("/account/orders")).text();
+    expect(html).toContain("Your orders");
+    expect(html).toContain("No orders yet.");
+    expect(html).not.toContain("Loading…");
+    const wallet = await (await context.request.get("/account/wallet")).text();
+    expect(wallet).toContain("Balance");
+    expect(await (await context.request.get("/account")).text()).toContain("SSR Customer");
+
+    // Access cookie gone, refresh cookie still good: the server sends the browser through the
+    // bridge, the browser refreshes, and the visitor lands back on the page they asked for.
+    await context.clearCookies({ name: "fs_customer_at" });
+    await page.goto("/account/orders");
+    await expect(page).toHaveURL(/\/account\/orders$/);
+    await expect(page.getByText("No orders yet.")).toBeVisible();
+    expect((await context.cookies()).some((c) => c.name === "fs_customer_at")).toBe(true);
+  });
+
+  test("with the whole session gone the bridge ends at sign-in, remembering where the visitor was going", async ({ page, context }) => {
+    const unique = Date.now().toString().slice(-8);
+    await context.request.post("/api/v1/customers/register", {
+      headers: { "X-Auth-Mode": "cookie", "X-CSRF-Protection": "1" },
+      data: { name: "Gone Customer", email: `gone-${unique}@example.com`, phone: `+9195${unique}`, password: "Sup3r-secret-pass" },
+    });
+    await context.clearCookies({ name: "fs_customer_at" });
+    await context.clearCookies({ name: "fs_customer_rt" }); // indicator remains: the proxy lets the request through
+    await page.goto("/account/wallet");
+    await expect(page).toHaveURL(/\/login\?next=%2Faccount%2Fwallet/);
+  });
+
+  test("the bridge refuses an off-site return address", async ({ page, context }) => {
+    const unique = Date.now().toString().slice(-8);
+    await context.request.post("/api/v1/customers/register", {
+      headers: { "X-Auth-Mode": "cookie", "X-CSRF-Protection": "1" },
+      data: { name: "Open Redirect", email: `or-${unique}@example.com`, phone: `+9194${unique}`, password: "Sup3r-secret-pass" },
+    });
+    await page.goto("/session/refresh?aud=customer&next=https%3A%2F%2Fevil.example%2Fsteal");
+    await expect(page).toHaveURL(/localhost:3000\/account$/);
+  });
+
+  test("the admin shell, dashboard and orders queue arrive server-rendered", async ({ page, context }) => {
+    await signIn(page);
+    const dashboard = await (await context.request.get("/admin")).text();
+    expect(dashboard).toContain("Revenue (7 days)"); // the owner's numbers, in the HTML
+    expect(dashboard).not.toContain("Loading…");
+    expect(dashboard).toContain("Orders"); // role-gated sidebar rendered with the profile
+    const orders = await (await context.request.get("/admin/orders")).text();
+    expect(orders).not.toContain("Loading…");
+  });
 });

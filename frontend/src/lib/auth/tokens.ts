@@ -16,17 +16,10 @@
  */
 import { useSyncExternalStore } from "react";
 
-export type AuthAudience = "customer" | "staff";
+import { hasIndicator, INDICATOR_COOKIES, type AuthAudience } from "@/lib/auth/indicator";
 
-export const INDICATOR_COOKIES: Record<AuthAudience, string> = {
-  customer: "fs_customer_auth",
-  staff: "fs_staff_auth",
-};
-
-export function hasIndicator(cookieHeader: string | undefined | null, audience: AuthAudience): boolean {
-  if (!cookieHeader) return false;
-  return cookieHeader.split(/;\s*/).includes(`${INDICATOR_COOKIES[audience]}=1`);
-}
+export type { AuthAudience };
+export { hasIndicator };
 
 export function isAuthenticated(audience: AuthAudience): boolean {
   if (typeof document === "undefined") return false;
@@ -67,20 +60,6 @@ export function useIsAuthenticated(audience: AuthAudience): boolean {
     () => isAuthenticated(audience),
     () => false,
   );
-}
-
-/**
- * For a route guard's mount effect (e.g. components/shop/AccountShell.tsx).
- *
- * useIsAuthenticated()'s snapshot is "false" through hydration and only
- * self-corrects a render later, so a redirect effect keyed off the hook alone
- * can bounce an already-logged-in visitor to the login page. This reads the
- * cookie directly, giving the true answer on the effect's very first run.
- * `onResult` is a separate function so the caller's effect is a call to an
- * external function (what keeps react-hooks/set-state-in-effect quiet).
- */
-export function checkAuthOnMount(audience: AuthAudience, onResult: (loggedIn: boolean) => void): void {
-  onResult(isAuthenticated(audience));
 }
 
 const LEGACY_TOKEN_KEYS = [

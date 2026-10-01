@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkAuthOnMount, endSession, hasIndicator, isAuthenticated, notifySessionChanged, purgeLegacyTokens, useIsAuthenticated } from "./tokens";
+import { afterEach, describe, expect, it } from "vitest";
+import { endSession, hasIndicator, isAuthenticated, notifySessionChanged, purgeLegacyTokens, useIsAuthenticated } from "./tokens";
 import { act, renderHook } from "@testing-library/react";
 
 function setIndicator(name: string, on: boolean) {
@@ -43,14 +43,6 @@ describe("session indicator", () => {
       notifySessionChanged();
     });
     expect(result.current).toBe(true);
-  });
-
-  it("checkAuthOnMount reads the cookie directly", () => {
-    const onResult = vi.fn();
-    checkAuthOnMount("customer", onResult);
-    setIndicator("fs_customer_auth", true);
-    checkAuthOnMount("customer", onResult);
-    expect(onResult.mock.calls).toEqual([[false], [true]]);
   });
 
   it("never writes tokens to web storage", () => {
