@@ -98,7 +98,7 @@ export async function openRazorpayCheckout(input: OpenRazorpayCheckoutInput): Pr
     // this app's CSS custom properties, so the accent color is a literal
     // duplicate of globals.css's --color-accent. Update both together if
     // the palette changes.
-    theme: { color: "#A34428" },
+    theme: { color: "#0E6B73" },
     handler: input.onSuccess,
     modal: { ondismiss: input.onDismiss },
   });

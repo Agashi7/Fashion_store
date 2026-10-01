@@ -118,7 +118,7 @@ function heroPanels(banners: Banner[], categories: CategoryTreeNode[]): HeroPane
   return [...fromBanners, ...fromCategories].slice(0, 2);
 }
 
-const PANEL_TINTS = ["from-accent to-[#7A331D]", "from-warn to-[#8C6B3B]"];
+const PANEL_TINTS = ["from-accent to-[#0A4A50]", "from-warn to-[#A8672F]"];
 
 function Hero({ banners, categories, t }: { banners: Banner[]; categories: CategoryTreeNode[]; t: TFunction }) {
   const panels = heroPanels(banners, categories);
@@ -231,7 +231,7 @@ function DealOfTheMonth({ product, blurb, t }: { product: ProductListItem; blurb
             {t("home.buy_now", { price: formatInr(product.min_price) })}
           </Link>
         </div>
-        <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-gradient-to-br from-[#6E1B1B] to-accent">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-gradient-to-br from-[#0B2F34] to-accent">
           <ImageWithFallback
             src={product.primary_image_url}
             alt={product.name}
@@ -305,7 +305,7 @@ function StoryBanner({ hasStoryPage, t }: { hasStoryPage: boolean; t: TFunction 
   return (
     <section>
       <div className="grid overflow-hidden rounded-2xl bg-panel-dark sm:grid-cols-2">
-        <div aria-hidden="true" className="weave hidden min-h-[21.25rem] bg-gradient-to-br from-[#4A3B2A] to-[#2B2116] sm:block" />
+        <div aria-hidden="true" className="weave hidden min-h-[21.25rem] bg-gradient-to-br from-[#1E4A50] to-[#0F2A2E] sm:block" />
         <div className="flex flex-col justify-center gap-4 p-8 sm:p-11">
           <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-on-dark">{t("home.story_eyebrow")}</span>
           <h2 className="font-serif text-3xl font-semibold leading-tight text-white">
@@ -449,7 +449,7 @@ function WhatsAppSignup({ t }: { t: TFunction }) {
   return (
     <section className="pb-16">
       <div className="grid items-center overflow-hidden rounded-2xl bg-warn-soft sm:grid-cols-[1fr_1.3fr_1fr]">
-        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-warn to-[#8C6B3B] sm:block" />
+        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-warn to-[#A8672F] sm:block" />
         <div className="px-8 py-9 text-center">
           <h2 className="mb-2.5 font-serif text-[1.625rem] font-semibold text-ink">{t("home.signup_title")}</h2>
           <p className="mb-5 text-[13px] text-ink-soft">
@@ -473,7 +473,7 @@ function WhatsAppSignup({ t }: { t: TFunction }) {
             </button>
           </form>
         </div>
-        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-[#8F2A22] to-[#6E1B1B] sm:block" />
+        <div aria-hidden="true" className="weave hidden h-[17.5rem] bg-gradient-to-br from-[#B5712F] to-[#0B2F34] sm:block" />
       </div>
     </section>
   );

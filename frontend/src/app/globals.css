@@ -1,9 +1,8 @@
 @import "tailwindcss";
 
 /*
- * Design tokens — a neutral, considered starting palette, not the "black
- * and red" or "indigo" directions explored in the PDP mockup (neither was
- * confirmed as the final brand). Everything below is defined once here as
+ * Design tokens — peacock teal with copper accents on dark panels (chosen
+ * from four candidates in F81). Everything below is defined once here as
  * CSS custom properties; swap these values when the brand is settled
  * rather than hardcoding colors at call sites throughout the app.
  */
@@ -11,18 +10,18 @@
   --font-geist-sans: "Geist Variable", "Noto Sans Tamil Variable", Arial, sans-serif;
   --font-geist-mono: "Geist Mono Variable", monospace;
   --font-cormorant: "Cormorant Garamond Variable";
-  --color-bg: #FAF9F6;
+  --color-bg: #F5F8F7;
   --color-surface: #FFFFFF;
-  --color-line: #E4E1D8;
-  --color-ink: #201D18;
-  --color-ink-soft: #635C51;
-  --color-accent: #A34428;
+  --color-line: #D8E3E1;
+  --color-ink: #13262A;
+  --color-ink-soft: #51676B;
+  --color-accent: #0E6B73;
   --color-accent-ink: #FFFFFF;
   /* Panels that are dark in BOTH themes (hero/story/banner blocks with fixed
      light text on them) — `bg-ink` flips to light in dark mode and would not
      do. `accent-on-dark` is the accent that reads on them. */
-  --color-panel-dark: #201D18;
-  --color-accent-on-dark: #D97A57;
+  --color-panel-dark: #0F2A2E;
+  --color-accent-on-dark: #E8A261;
   --color-good: #2F6B3E;
   --color-good-soft: #E1EDE3;
   --color-warn: #85560F;
@@ -38,13 +37,13 @@
    lib/theme/theme.ts for the toggle itself. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #17140F;
-    --color-surface: #201C16;
-    --color-line: #34302A;
-    --color-ink: #F2EFE9;
-    --color-ink-soft: #A79E90;
-    --color-accent: #D97A57;
-    --color-accent-ink: #17140F;
+    --color-bg: #0E1A1C;
+    --color-surface: #15262A;
+    --color-line: #25393D;
+    --color-ink: #EAF1EF;
+    --color-ink-soft: #9DB3B3;
+    --color-accent: #3FB3BC;
+    --color-accent-ink: #0E1A1C;
     --color-good: #6FBF80;
     --color-good-soft: #1F2F22;
     --color-warn: #E0A648;
@@ -54,13 +53,13 @@
 }
 
 :root[data-theme="dark"] {
-  --color-bg: #17140F;
-  --color-surface: #201C16;
-  --color-line: #34302A;
-  --color-ink: #F2EFE9;
-  --color-ink-soft: #A79E90;
-  --color-accent: #D97A57;
-  --color-accent-ink: #17140F;
+  --color-bg: #0E1A1C;
+  --color-surface: #15262A;
+  --color-line: #25393D;
+  --color-ink: #EAF1EF;
+  --color-ink-soft: #9DB3B3;
+  --color-accent: #3FB3BC;
+  --color-accent-ink: #0E1A1C;
   --color-good: #6FBF80;
   --color-good-soft: #1F2F22;
   --color-warn: #E0A648;

@@ -5931,6 +5931,21 @@ Still not "10": real product photography (the screenshots use generated
 swatches), a native-speaker review of the Tamil strings, and testing on real
 phones and Safari are not things code can supply.
 
+## Architecture notes (Phase F81 — Peacock teal and copper palette)
+
+The brand colours had always been "a starting palette" defined once as CSS
+tokens, so the change is the token values in `src/app/globals.css` plus the few
+hard-coded gradient stops. Four candidates (emerald, indigo, plum, teal) were
+previewed live on the running site before choosing.
+
+- Light: ivory-grey `#F5F8F7` background, teal `#0E6B73` accent (about 6:1 on
+  white), `#0F2A2E` dark panels, copper `#E8A261` for accents on those panels.
+- Dark: `#0E1A1C` background, lighter teal `#3FB3BC` accent with dark text on it.
+- Success/warning/danger colours are unchanged. The Razorpay checkout theme
+  colour and the home page's remaining gradient stops follow the new palette.
+- No component changed: the e2e axe checks (light, dark, Tamil) still pass, so
+  contrast held.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7872,3 +7887,4 @@ phones and Safari are not things code can supply.
       are the real remaining work.
 - [x] **F79 — UI polish**: adaptive hero, placeholders, disabled buttons, Tamil typography, mobile header, product-page assurances, chart empty state.
 - [x] **F80 — Admin/staff UI pass**: owner-only notice, staff workload dashboard, consistent money/dates and labelled revenue, working topbar search, responsive charts, order detail/new product layouts, admin sign-in redesign, phone fixes (filters, checkout overflow). 919 backend tests, 76 unit tests, 66 e2e specs.
+- [x] **F81 — Palette**: peacock teal and copper, light and dark, chosen from four live previews.
