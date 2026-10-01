@@ -11,7 +11,7 @@ import {
 import type { AdminDocument, CourierAssignInput, Order, OrderStatus } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { OrderStatusPill } from "@/components/admin/OrderStatusPill";
-import { formatDateTime, formatInr, paymentTypeLabel } from "@/lib/format";
+import { formatDateTime, formatInr, isPhoneLike, paymentTypeLabel } from "@/lib/format";
 
 const STATUS_LABEL: Record<string, string> = {
   placed: "Placed",
@@ -52,7 +52,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
 
   // A guest's "name" is their phone number (the API falls back to it), which
   // used to print twice — as the heading and again as the contact line.
-  const nameIsPhone = /^[+\d\s()-]+$/.test(order.customer_name);
+  const nameIsPhone = isPhoneLike(order.customer_name);
   const taxLines =
     order.tax_type === "inter_state"
       ? [["IGST", order.igst_amount]]

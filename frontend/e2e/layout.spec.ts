@@ -52,3 +52,24 @@ test("admin pages fit a phone", async ({ page }) => {
     await expectNoSidewaysScroll(page);
   }
 });
+
+test("the phone header stays one row with a cart badge and in Tamil", async ({ page }) => {
+  await page.goto("/products/e2e-silk-saree");
+  await page.getByRole("button", { name: "Add to Cart" }).click();
+  await expect(page.getByText("Added to cart.")).toBeVisible();
+  for (const path of ["/cart", "/?lang=ta"]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    const header = page.locator("header").first();
+    const logo = (await header.getByRole("link", { name: "Kovilpatti Silks" }).boundingBox())!;
+    const cart = (await header.locator('a[href="/cart"]').boundingBox())!;
+    // Same row: the cart icon is vertically level with the logo.
+    expect(Math.abs(logo.y + logo.height / 2 - (cart.y + cart.height / 2)), `header row on ${path}`).toBeLessThan(12);
+  }
+});
+
+test("checkout shows the total once when no wallet money is used", async ({ page }) => {
+  await guestCheckoutUntilQuote(page);
+  const summary = page.getByRole("heading", { name: "Order Summary" }).locator("..");
+  await expect(summary.getByText("Total", { exact: true })).toHaveCount(1);
+});

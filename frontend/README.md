@@ -5946,6 +5946,39 @@ previewed live on the running site before choosing.
 - No component changed: the e2e axe checks (light, dark, Tamil) still pass, so
   contrast held.
 
+## Architecture notes (Phase F82 — Fixes from the full-UI rating)
+
+Eight issues found in a fresh 17-screenshot review (storefront, owner, staff,
+phone):
+
+- **Checkout** printed "Total" twice. The order-total line and wallet deduction
+  now appear only when wallet money is used; otherwise the final line is the
+  total.
+- **Customers page** said "Total customers 0" beside a table of three, because
+  that figure only counts signed-up accounts. Relabelled "Registered customers"
+  (with a hint), "New sign-ups", "Buyers (incl. guests)", "Repeat buyers".
+- **Guests** showed as bare phone numbers in name columns. `CustomerName`
+  renders "Guest · +91…" (and `isPhoneLike` in `lib/format.ts`) across orders,
+  dashboard, returns, COD and customers.
+- **COD orders** showed an amber "Pending" payment pill. Unpaid COD is normal,
+  so it now reads a neutral "Due on delivery". The orders filter also shows
+  "Cash on delivery" instead of `cod`.
+- **Phone header** wrapped onto two rows on the cart page and in Tamil. Below
+  `sm`, Sign in and Cart are icons (labels kept for screen readers via
+  `sr-only sm:not-sr-only`) and the cart badge sits on the icon.
+- **Admin orders on a phone**: status tabs scroll in one row; search is full
+  width.
+- **Raw values and wording**: "Customers can cancel — until the order is
+  packed" instead of `packed`; capitalised role under the staff name; "Sep" not
+  en-IN's "Sept" in every date helper; "Recent orders / Order / Amount / View →"
+  on Reports; no stray "—" before "No published reviews yet".
+- **Contact page** side column now shows the store address when set and links
+  to order tracking, returns and shipping, instead of two lines of filler.
+
+Tests: unit +2 assertions groups (Sep, phone-like names); e2e +3 (header stays
+one row with a cart badge and in Tamil, checkout total shown once, guest/COD
+wording in the orders table).
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7888,3 +7921,4 @@ previewed live on the running site before choosing.
 - [x] **F79 — UI polish**: adaptive hero, placeholders, disabled buttons, Tamil typography, mobile header, product-page assurances, chart empty state.
 - [x] **F80 — Admin/staff UI pass**: owner-only notice, staff workload dashboard, consistent money/dates and labelled revenue, working topbar search, responsive charts, order detail/new product layouts, admin sign-in redesign, phone fixes (filters, checkout overflow). 919 backend tests, 76 unit tests, 66 e2e specs.
 - [x] **F81 — Palette**: peacock teal and copper, light and dark, chosen from four live previews.
+- [x] **F82 — Rating fixes**: checkout total, customer labels, guest names, COD wording, one-row phone header, admin orders on phone, raw values, Contact side column.

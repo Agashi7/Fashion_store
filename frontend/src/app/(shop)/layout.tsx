@@ -46,7 +46,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
       </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
-          <Link href="/" className="font-serif text-xl font-semibold tracking-[0.01em] text-ink">
+          <Link href="/" className="whitespace-nowrap font-serif text-lg font-semibold tracking-[0.01em] text-ink sm:text-xl">
             Kovilpatti Silks
           </Link>
           {/* Module 1.5 — a plain GET form to the PLP with `q` set: no
@@ -75,7 +75,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
               className="w-full rounded-md border border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
           </form>
-          <div className="order-2 ml-auto flex items-center gap-3 sm:order-3 sm:gap-5">
+          <div className="order-2 ml-auto flex items-center gap-4 sm:order-3 sm:gap-5">
             <LanguageSwitcher />
             <AccountLink />
             <CartLink />

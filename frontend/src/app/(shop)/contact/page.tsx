@@ -58,20 +58,42 @@ export default async function ContactPage() {
         <ContactForm />
 
         {/* Whatever the store has actually published on the "contact-us"
-            CMS page (phone, email, hours — free text an admin wrote, the
-            same content /pages/contact-us has always shown) — never
-            invented contact details. The address above (if set) drives
-            the map; it isn't repeated here to avoid saying it twice. */}
-        <aside className="h-fit rounded-lg bg-bg p-6">
-          <p className="font-serif text-lg font-semibold text-ink">{t("contact.keep_in_touch")}</p>
-          <p className="mt-1.5 text-sm text-ink-soft">
-            {t("contact.keep_in_touch_sub")}
-          </p>
+            CMS page (phone, email, hours — free text an admin wrote) and the
+            real store address — never invented contact details. Below that,
+            links to the answers people most often write in for, so the
+            column is useful even before any of that has been filled in. */}
+        <aside className="flex h-fit flex-col gap-5 rounded-lg border border-line bg-surface p-6">
+          <div>
+            <p className="font-serif text-lg font-semibold text-ink">{t("contact.keep_in_touch")}</p>
+            <p className="mt-1.5 text-sm text-ink-soft">{t("contact.keep_in_touch_sub")}</p>
+          </div>
           {page && (
-            <div className="mt-5 whitespace-pre-line border-t border-line pt-5 text-sm leading-relaxed text-ink-soft">
+            <div className="whitespace-pre-line border-t border-line pt-5 text-sm leading-relaxed text-ink-soft">
               {page.content}
             </div>
           )}
+          {contact.store_address && (
+            <div className="border-t border-line pt-5 text-sm">
+              <p className="font-medium text-ink">{t("contact.visit_us")}</p>
+              <p className="mt-1 whitespace-pre-line text-ink-soft">{contact.store_address}</p>
+            </div>
+          )}
+          <div className="border-t border-line pt-5 text-sm">
+            <p className="font-medium text-ink">{t("contact.quick_help")}</p>
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {[
+                ["/account/orders", t("footer.track_order")],
+                ["/pages/return-policy", t("footer.returns")],
+                ["/pages/shipping-policy", t("footer.shipping")],
+              ].map(([href, label]) => (
+                <li key={href}>
+                  <Link href={href} className="text-accent underline-offset-4 hover:underline">
+                    {label} →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         </aside>
       </div>
 

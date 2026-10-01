@@ -7,6 +7,7 @@ import {
   formatDateTime,
   formatDayMonth,
   formatInr,
+  isPhoneLike,
   paymentTypeLabel,
 } from "./format";
 
@@ -30,6 +31,15 @@ describe("format", () => {
     expect(formatDateTime("2026-10-01T12:33:00Z")).toBe("1 Oct 2026, 6:03 pm");
     expect(formatDate("2026-09-30T20:00:00Z")).toBe("1 Oct 2026");
     expect(formatDayMonth("2026-09-30T20:00:00Z")).toBe("1 Oct");
+    expect(formatDayMonth("2026-09-26T06:00:00Z")).toBe("26 Sep");
+    expect(formatDate("2026-09-26T06:00:00Z")).toBe("26 Sep 2026");
+  });
+
+  it("recognises a phone number standing in for a guest's name", () => {
+    expect(isPhoneLike("+919812345222")).toBe(true);
+    expect(isPhoneLike("+91 98123 45222")).toBe(true);
+    expect(isPhoneLike("Meena")).toBe(false);
+    expect(isPhoneLike("Room 42")).toBe(false);
   });
 
   it("humanizes payment types", () => {

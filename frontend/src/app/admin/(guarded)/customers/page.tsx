@@ -12,6 +12,7 @@ import { listCustomers } from "@/lib/api/admin-customers";
 import type { CustomerListItem } from "@/lib/api/admin-customers";
 import { errorMessage } from "@/lib/api/error-message";
 import { formatInr } from "@/lib/format";
+import { CustomerName } from "@/components/admin/CustomerName";
 
 const PAGE_SIZE = 10;
 const DAY_LABEL = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
@@ -88,12 +89,13 @@ function Customers() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
-          label="Total customers"
+          label="Registered customers"
           value={overview ? String(overview.total_customers) : "…"}
+          hint="Signed-up accounts · guest checkouts not counted"
           changePercent={overview?.total_customers_change_percent}
         />
         <StatCard
-          label="New customers (7 days)"
+          label="New sign-ups (7 days)"
           value={overview ? String(overview.new_customers_period) : "…"}
           changePercent={overview?.new_customers_change_percent}
         />
@@ -111,8 +113,9 @@ function Customers() {
           (a fresh install, or this sandbox), rather than a fabricated
           starting number. */}
       <div className="rounded-lg border border-line bg-surface p-4">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-medium text-ink">Customer overview</h2>
+          <span className="text-xs text-ink-soft">Last 7 days · anyone who ordered, signed up or not</span>
           {overviewError && <span className="text-xs text-danger">{overviewError}</span>}
         </div>
 
@@ -120,13 +123,13 @@ function Customers() {
           <>
             <div className="mb-5 flex flex-wrap gap-6">
               <OverviewTab
-                label="Active customers"
+                label="Buyers (incl. guests)"
                 value={overview.daily.reduce((sum, d) => sum + d.active_customers, 0)}
                 active={metric === "active_customers"}
                 onClick={() => setMetric("active_customers")}
               />
               <OverviewTab
-                label="Repeat customers"
+                label="Repeat buyers"
                 value={overview.daily.reduce((sum, d) => sum + d.repeat_customers, 0)}
                 active={metric === "repeat_customers"}
                 onClick={() => setMetric("repeat_customers")}
@@ -177,7 +180,7 @@ function Customers() {
                     className="flex flex-col gap-1.5 rounded-lg border border-line p-3 text-sm hover:border-accent"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-ink">{customer.name ?? "—"}</span>
+                      <CustomerName name={customer.name} className="font-medium text-ink" />
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.className}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-current" />
                         {status.label}
@@ -217,7 +220,7 @@ function Customers() {
                           sequential #CUST001 — this backend has never
                           assigned customers a sequential number. */}
                       <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{customer.id.slice(0, 8).toUpperCase()}</td>
-                      <td className="px-4 py-3 text-ink">{customer.name ?? "—"}</td>
+                      <td className="px-4 py-3"><CustomerName name={customer.name} /></td>
                       <td className="px-4 py-3 text-ink-soft">{customer.phone}</td>
                       <td className="px-4 py-3 text-ink-soft">{customer.order_count}</td>
                       <td className="px-4 py-3 text-ink-soft">{formatInr(customer.lifetime_value)}</td>

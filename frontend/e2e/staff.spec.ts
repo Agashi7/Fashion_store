@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { ADMIN_PASSWORD, STAFF_IDENTIFIER, adminLogin } from "./support";
+import { ADMIN_PASSWORD, STAFF_IDENTIFIER, adminLogin, guestCheckoutUntilQuote } from "./support";
 
 // The non-owner (Staff) experience: a to-do style dashboard, and a clear
 // explanation — not raw 403 errors — on owner-only sections.
@@ -74,5 +74,23 @@ test.describe("admin topbar search follows the page", () => {
     await search.press("Enter");
     await expect(page).toHaveURL(/\/admin\/catalog\?q=saree/);
     await expect(page.getByPlaceholder("Search by name…")).toHaveValue("saree");
+  });
+});
+
+test.describe("guest and cash-on-delivery orders read naturally", () => {
+  test.skip(!ADMIN_PASSWORD, "set E2E_ADMIN_PASSWORD to run the admin specs");
+
+  test("guests show as Guest and COD payment as due on delivery", async ({ page }) => {
+    // Every e2e checkout is a nameless guest paying cash on delivery.
+    await guestCheckoutUntilQuote(page);
+    await page.getByLabel(/Cash on Delivery/).check();
+    await page.getByRole("button", { name: "Place Order" }).click();
+    await expect(page.getByRole("heading", { name: "Order placed" })).toBeVisible();
+
+    await adminLogin(page);
+    await page.goto("/admin/orders");
+    const firstRow = page.locator("tbody tr").first();
+    await expect(firstRow.getByText(/^Guest/)).toBeVisible();
+    await expect(firstRow.getByText("Due on delivery")).toBeVisible();
   });
 });

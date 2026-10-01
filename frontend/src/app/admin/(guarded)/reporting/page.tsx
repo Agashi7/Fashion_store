@@ -255,7 +255,7 @@ export default function ReportingPage() {
             </div>
 
             <div className="rounded-lg border border-line bg-surface p-4">
-              <h2 className="mb-3 text-sm font-medium text-ink">Recently Orders</h2>
+              <h2 className="mb-3 text-sm font-medium text-ink">Recent orders</h2>
               {recentOrders?.length === 0 ? (
                 <p className="text-sm text-ink-soft">No sales in this range.</p>
               ) : (
@@ -286,11 +286,11 @@ export default function ReportingPage() {
                     <table className="w-full min-w-[640px] text-left text-sm">
                       <thead className="border-b border-line bg-bg text-xs text-ink-soft">
                         <tr>
-                          <th className="px-4 py-3 font-medium">ID</th>
+                          <th className="px-4 py-3 font-medium">Order</th>
                           <th className="px-4 py-3 font-medium">Product</th>
-                          <th className="px-4 py-3 font-medium">Price Sum</th>
+                          <th className="px-4 py-3 font-medium">Amount</th>
                           <th className="px-4 py-3 font-medium">Status</th>
-                          <th className="px-4 py-3 font-medium">Action</th>
+                          <th className="px-4 py-3 font-medium"><span className="sr-only">Actions</span></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -304,7 +304,7 @@ export default function ReportingPage() {
                             </td>
                             <td className="px-4 py-3">
                               <Link href={`/admin/orders/${row.orderId}`} className="text-accent underline">
-                                Open Order
+                                View →
                               </Link>
                             </td>
                           </tr>

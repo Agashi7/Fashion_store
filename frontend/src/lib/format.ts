@@ -35,19 +35,23 @@ const dateTimeFmt = new Intl.DateTimeFormat("en-IN", {
   timeZone: TZ,
 });
 
+// en-IN abbreviates September as "Sept" — the one four-letter month, which
+// misaligns columns and chart axes. Every other month is three letters.
+const threeLetterMonths = (text: string) => text.replace("Sept", "Sep");
+
 /** "1 Oct 2026" */
 export function formatDate(value: string | Date): string {
-  return dateFmt.format(new Date(value));
+  return threeLetterMonths(dateFmt.format(new Date(value)));
 }
 
 /** "1 Oct" — for chart axes and compact rows. */
 export function formatDayMonth(value: string | Date): string {
-  return dayMonthFmt.format(new Date(value));
+  return threeLetterMonths(dayMonthFmt.format(new Date(value)));
 }
 
 /** "1 Oct 2026, 6:03 pm" */
 export function formatDateTime(value: string | Date): string {
-  return dateTimeFmt.format(new Date(value));
+  return threeLetterMonths(dateTimeFmt.format(new Date(value)));
 }
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
@@ -88,4 +92,9 @@ export function compactNumber(value: number): string {
 
 export function compactInr(value: number): string {
   return `₹${compactNumber(value)}`;
+}
+
+/** True for a bare phone number — what the API returns as a guest's "name". */
+export function isPhoneLike(value: string): boolean {
+  return /^\+?[\d\s()-]{7,}$/.test(value.trim());
 }

@@ -62,15 +62,20 @@ export function OrderSummaryPanel({ checkout }: { checkout: Checkout }) {
             <span>{t("co.shipping")}</span>
             <span>{quote.shipping_fee > 0 ? formatInr(quote.shipping_fee) : t("co.free")}</span>
           </div>
-          <div className="flex justify-between font-medium text-ink">
-            <span>{t("co.total")}</span>
-            <span>{formatInr(quote.total)}</span>
-          </div>
+          {/* The order total and the wallet deduction only appear when wallet
+              money is used; otherwise the final line below already is the
+              total, and showing it twice read as a mistake. */}
           {quote.wallet_amount_applied > 0 && (
-            <div className="flex justify-between text-good">
-              <span>{t("co.wallet_redeemed")}</span>
-              <span>−{formatInr(quote.wallet_amount_applied)}</span>
-            </div>
+            <>
+              <div className="flex justify-between font-medium text-ink">
+                <span>{t("co.total")}</span>
+                <span>{formatInr(quote.total)}</span>
+              </div>
+              <div className="flex justify-between text-good">
+                <span>{t("co.wallet_redeemed")}</span>
+                <span>−{formatInr(quote.wallet_amount_applied)}</span>
+              </div>
+            </>
           )}
           <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
             <span>{quote.wallet_amount_applied > 0 ? t("co.payable_now") : t("co.total")}</span>

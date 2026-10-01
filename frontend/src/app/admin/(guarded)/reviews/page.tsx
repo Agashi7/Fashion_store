@@ -316,7 +316,7 @@ function SummaryCard({ summary }: { summary: Summary | null }) {
         <StarIcon className="h-9 w-9 shrink-0 text-warn" />
         <div>
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-3xl font-semibold text-ink">{summary?.average != null ? summary.average.toFixed(2) : "—"}</span>
+            {summary?.average != null && <span className="text-3xl font-semibold text-ink">{summary.average.toFixed(2)}</span>}
             <span className="text-sm text-ink-soft">
               {summary?.count ? `from ${summary.count} review${summary.count === 1 ? "" : "s"}` : summary ? "No published reviews yet" : "…"}
             </span>

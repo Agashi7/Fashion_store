@@ -11,7 +11,8 @@ import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order, OrderStatus, PaymentType } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { csvCell } from "@/lib/csv";
-import { formatDate, formatInr } from "@/lib/format";
+import { formatDate, formatInr, paymentTypeLabel } from "@/lib/format";
+import { CustomerName } from "@/components/admin/CustomerName";
 
 const PAYMENT_OPTIONS: PaymentType[] = ["cod", "prepaid_full", "cod_token_advance"];
 const PAGE_SIZE = 9;
@@ -229,13 +230,13 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1 rounded-md border border-line bg-surface p-1">
+        <div className="flex w-full gap-1 overflow-x-auto rounded-md border border-line bg-surface p-1 sm:w-auto">
           {STATUS_TABS.map((tab) => (
             <button
               key={tab.key}
               type="button"
               onClick={() => setStatusTab(tab.key)}
-              className={`rounded px-3 py-1.5 text-xs font-medium ${
+              className={`flex-1 whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium sm:flex-none ${
                 statusTab === tab.key ? "bg-accent text-accent-ink" : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -244,12 +245,12 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by ID, Name…"
-            className="w-56 rounded-md border border-line bg-surface px-3 py-1.5 text-sm"
+            className="w-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm sm:w-56"
           />
           <select
             value={sort}
@@ -276,7 +277,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                 <option value="">All payment types</option>
                 {PAYMENT_OPTIONS.map((p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {paymentTypeLabel(p)}
                   </option>
                 ))}
               </select>
@@ -319,13 +320,13 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                     <span className="font-semibold text-ink">{formatInr(item.line_total)}</span>
                   </div>
                   <span className="font-mono text-xs text-ink-soft">
-                    {order.id.slice(0, 8)} · {order.customer_name}
+                    {order.id.slice(0, 8)} · <CustomerName name={order.customer_name} className="font-sans" />
                   </span>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-soft">
                       {formatDate(order.created_at)}
                     </span>
-                    <PaymentStatusPill status={order.payment_status} />
+                    <PaymentStatusPill status={order.payment_status} paymentType={order.payment_type} />
                   </div>
                 </button>
               </li>
@@ -376,14 +377,14 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{order.id.slice(0, 8).toUpperCase()}</td>
-                    <td className="px-4 py-3 text-ink">{order.customer_name}</td>
+                    <td className="px-4 py-3"><CustomerName name={order.customer_name} /></td>
                     <td className="px-4 py-3 text-ink-soft">
                       {formatDate(order.created_at)}
                     </td>
                     <td className="px-4 py-3 text-ink-soft">{item.quantity}</td>
                     <td className="px-4 py-3 font-semibold text-ink">{formatInr(item.line_total)}</td>
                     <td className="px-4 py-3">
-                      <PaymentStatusPill status={order.payment_status} />
+                      <PaymentStatusPill status={order.payment_status} paymentType={order.payment_type} />
                     </td>
                   </tr>
                 ))}

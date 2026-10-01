@@ -10,6 +10,7 @@ import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { formatInr } from "@/lib/format";
+import { CustomerName } from "@/components/admin/CustomerName";
 
 const STATUS_LABEL: Record<CODRemittanceStatus, string> = {
   pending: "Pending",
@@ -210,7 +211,7 @@ function RemittanceRow({ remittance, order, onSaved }: { remittance: CODRemittan
           <Link href={`/admin/orders/${remittance.order_id}`} className="font-mono text-xs text-ink-soft hover:underline">
             Order #{remittance.order_id.slice(0, 8).toUpperCase()}
           </Link>
-          {order && <span className="text-ink">{order.customer_name}</span>}
+          {order && <CustomerName name={order.customer_name} />}
         </div>
         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[remittance.status]}`}>
           {STATUS_LABEL[remittance.status]}

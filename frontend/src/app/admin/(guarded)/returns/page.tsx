@@ -11,6 +11,7 @@ import { listAdminOrders } from "@/lib/api/admin-orders";
 import type { Order } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
 import { formatDate, formatInr } from "@/lib/format";
+import { CustomerName } from "@/components/admin/CustomerName";
 
 const STATUS_LABEL: Record<ReturnStatus, string> = {
   requested: "Requested",
@@ -205,7 +206,7 @@ function ReturnRow({ ret, order, onSaved }: { ret: Return; order: Order | undefi
             <span className="text-ink">{item ? item.product_name : "Item"}</span>
             <span className="text-xs text-ink-soft">
               {item ? `${item.size} / ${item.color} · ` : ""}
-              {order?.customer_name ?? "Unknown customer"} ·{" "}
+              {order ? <CustomerName name={order.customer_name} className="" /> : "Unknown customer"} ·{" "}
               <Link href={`/admin/orders/${ret.order_id}`} className="underline">
                 Order #{ret.order_id.slice(0, 8).toUpperCase()}
               </Link>

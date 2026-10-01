@@ -67,8 +67,24 @@ const PAYMENT_STATUS_STYLE: Record<string, string> = {
   partially_refunded: "border border-warn text-warn",
 };
 
-export function PaymentStatusPill({ status }: { status: string | null | undefined }) {
+export function PaymentStatusPill({
+  status,
+  paymentType,
+}: {
+  status: string | null | undefined;
+  paymentType?: string | null;
+}) {
   if (!status) return <span className="text-xs text-ink-soft">—</span>;
+  // A cash-on-delivery order is unpaid until the courier collects — that is
+  // the normal state, not a warning. It used to show the same amber "Pending"
+  // as a stuck online payment.
+  if (status === "pending" && paymentType === "cod") {
+    return (
+      <span className="inline-flex items-center rounded-full border border-line px-2.5 py-1 text-xs font-medium text-ink-soft">
+        Due on delivery
+      </span>
+    );
+  }
   return (
     <span
       className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${

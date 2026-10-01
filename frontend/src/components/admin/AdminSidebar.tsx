@@ -132,7 +132,7 @@ export function AdminSidebar({
           {!collapsed && (
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-medium text-ink">{staff?.name ?? "…"}</span>
-              <span className="truncate text-xs text-ink-soft">{staff?.role}</span>
+              <span className="truncate text-xs capitalize text-ink-soft">{staff?.role}</span>
             </div>
           )}
           <button type="button" onClick={onLogout} aria-label="Sign out" className="shrink-0 text-ink-soft hover:text-danger">

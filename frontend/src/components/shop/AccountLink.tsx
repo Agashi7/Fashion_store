@@ -18,8 +18,14 @@ export function AccountLink() {
   const loggedIn = useIsAuthenticated("customer");
 
   return (
-    <Link href={loggedIn ? "/account" : "/login"} className="text-sm font-medium text-ink hover:text-accent">
-      {loggedIn ? t("account.link_account") : t("account.link_signin")}
+    // On a phone the label is visually hidden (still the link's name) so the
+    // header stays one row in both languages — Tamil labels are much longer.
+    <Link href={loggedIn ? "/account" : "/login"} className="flex items-center gap-1.5 text-sm font-medium text-ink hover:text-accent">
+      <svg className="sm:hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+        <circle cx="12" cy="7" r="4" />
+      </svg>
+      <span className="sr-only sm:not-sr-only">{loggedIn ? t("account.link_account") : t("account.link_signin")}</span>
     </Link>
   );
 }

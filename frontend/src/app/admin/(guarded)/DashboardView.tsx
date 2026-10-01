@@ -12,6 +12,7 @@ import { getDashboardSummary } from "@/lib/api/dashboard";
 import type { DashboardSummary } from "@/lib/api/dashboard";
 import { errorMessage } from "@/lib/api/error-message";
 import { compactInr, formatDateTime, formatInr } from "@/lib/format";
+import { CustomerName } from "@/components/admin/CustomerName";
 
 // Pinned timezones: these components render on the server too, and a viewer-
 // local format would differ between server and browser (hydration mismatch).
@@ -217,7 +218,7 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
                     className="flex flex-col gap-1 rounded-lg border border-line p-3 text-sm hover:border-accent"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-ink">{order.customer_name}</span>
+                      <CustomerName name={order.customer_name} className="font-medium text-ink" />
                       <span className="font-semibold text-ink">{formatInr(order.total)}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
@@ -243,7 +244,7 @@ function OwnerDashboard({ initialSummary }: { initialSummary: DashboardSummary |
                 <tbody>
                   {summary.recent_orders.map((order) => (
                     <tr key={order.id} className="border-b border-line last:border-0">
-                      <td className="px-4 py-3 text-ink">{order.customer_name}</td>
+                      <td className="px-4 py-3"><CustomerName name={order.customer_name} /></td>
                       <td className="px-4 py-3 text-ink-soft">{formatDateTime(order.created_at)}</td>
                       <td className="px-4 py-3"><OrderStatusPill status={order.status} /></td>
                       <td className="px-4 py-3 text-ink-soft">{formatInr(order.total)}</td>
