@@ -1,4 +1,5 @@
 import { ImageWithFallback } from "@/components/ImageWithFallback";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { ContactForm } from "@/components/shop/ContactForm";
@@ -6,6 +7,12 @@ import { StoreMapEmbed } from "@/components/shop/StoreMapEmbed";
 import { listActiveBanners } from "@/lib/api/banners";
 import { getPublicPage } from "@/lib/api/cms";
 import { getPublicStoreContact } from "@/lib/api/settings";
+
+export const metadata: Metadata = {
+  title: "Contact us",
+  description: "Visit, call or write to Kovilpatti Silks.",
+  alternates: { canonical: "/contact" },
+};
 
 // The E-Shop reference design for this page also has an embedded Google
 // Map and a marketing upsell banner. Both are real here, not faked: the

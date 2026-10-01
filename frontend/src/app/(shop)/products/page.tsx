@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CategorySidebar } from "@/components/shop/CategorySidebar";
 import { FacetFilterList } from "@/components/shop/FacetFilterList";
@@ -7,7 +8,14 @@ import { ProductCard } from "@/components/shop/ProductCard";
 import { SortSelect } from "@/components/shop/SortSelect";
 import { buildHref, buildToggleHref } from "@/lib/shop/plp-params";
 import { STANDARD_SIZES } from "@/lib/shop/sizes";
-import { getCategoryTree, getProductFacets, listProducts, searchProducts, type SortOption } from "@/lib/api/catalog";
+import {
+  getCategoryTree,
+  getProductFacets,
+  listProducts,
+  searchProducts,
+  type CategoryTreeNode,
+  type SortOption,
+} from "@/lib/api/catalog";
 
 const PAGE_SIZE = 24;
 const SORT_OPTIONS: SortOption[] = ["newest", "price_asc", "price_desc", "discount_desc", "popularity"];
@@ -28,6 +36,46 @@ interface PlpSearchParams {
   fabric?: string;
   min_price?: string;
   max_price?: string;
+}
+
+function findCategoryName(nodes: CategoryTreeNode[], id: string): string | null {
+  for (const node of nodes) {
+    if (node.id === id) return node.name;
+    const found = node.children ? findCategoryName(node.children, id) : null;
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Only the bare listing and a single category are worth indexing. Search
+ * results, sort orders, facet filters and later pages are near-duplicates
+ * of those, so they are `noindex, follow` (crawlers still reach products
+ * through them). */
+export async function generateMetadata({ searchParams }: { searchParams: Promise<PlpSearchParams> }): Promise<Metadata> {
+  const params = await searchParams;
+  const { category_id: categoryId, ...rest } = params;
+  const hasVariant = Object.values(rest).some((value) => value !== undefined && value !== "");
+
+  if (params.q?.trim()) {
+    return { title: `Search: ${params.q.trim().slice(0, 60)}`, robots: { index: false, follow: true } };
+  }
+  let title = "Shop all sarees, kurtas & more";
+  let canonical = "/products";
+  if (categoryId) {
+    let name: string | null = null;
+    try {
+      name = findCategoryName(await getCategoryTree(), categoryId);
+    } catch {
+      // Title garnish only; the page itself reports a backend outage.
+    }
+    if (name) title = name;
+    canonical = `/products?category_id=${encodeURIComponent(categoryId)}`;
+  }
+  return {
+    title,
+    alternates: { canonical },
+    robots: hasVariant ? { index: false, follow: true } : undefined,
+  };
 }
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<PlpSearchParams> }) {

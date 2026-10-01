@@ -75,7 +75,7 @@ export function useIsAuthenticated(audience: AuthAudience): boolean {
 }
 
 /**
- * For a route guard's mount effect (e.g. (shop)/account/layout.tsx).
+ * For a route guard's mount effect (e.g. components/shop/AccountShell.tsx).
  *
  * useIsAuthenticated()'s useSyncExternalStore snapshot is "false" through
  * hydration (getServerSnapshot can't read localStorage) and only

@@ -7,7 +7,7 @@ import { AdminTopBar } from "@/components/admin/AdminTopBar";
 import { checkAuthOnMount, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useStaffStore } from "@/store/staff-store";
 
-// Same auth-guard shape as (shop)/account/layout.tsx, including the same
+// Same auth-guard shape as components/shop/AccountShell.tsx, including the same
 // fix for the same bug: a hard load straight into /admin/* hits
 // useIsAuthenticated()'s SSR-safe "false" before its real value lands,
 // so the mount check goes through checkAuthOnMount() (a direct

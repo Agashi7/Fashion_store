@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicPage } from "@/lib/api/cms";
+import { NOINDEX } from "@/lib/site";
 
 interface CmsPageSearchParams {
   lang?: string;
@@ -7,6 +9,29 @@ interface CmsPageSearchParams {
 
 function resolveLang(value: string | undefined): "en" | "ta" {
   return value === "ta" ? "ta" : "en";
+}
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<CmsPageSearchParams>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const lang = resolveLang((await searchParams).lang);
+  let page = null;
+  try {
+    page = await getPublicPage(slug, lang);
+  } catch {
+    // A backend blip must not take the page down just for its <title>.
+  }
+  if (!page) return { title: "Page not found", robots: NOINDEX };
+  return {
+    title: page.title,
+    description: page.content.replace(/\s+/g, " ").trim().slice(0, 160) || undefined,
+    alternates: { canonical: `/pages/${page.slug}` },
+  };
 }
 
 // Public viewer for the CMS policy pages F9's admin already writes

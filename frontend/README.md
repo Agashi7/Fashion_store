@@ -5698,6 +5698,56 @@ while the catalog and health endpoints kept returning 200; test rows cleaned
 up, zero left behind. A *successful* real Razorpay refund or WhatsApp
 delivery still needs live credentials and is covered by fakes only.
 
+## Architecture notes (Phase F77 — Frontend tests, SEO metadata and error/not-found boundaries)
+
+A frontend review rated the storefront ~6.5/10; the three weaknesses that
+were cheap and safe to close are closed here. A correction to that review:
+product pages **already** had `generateMetadata` (title + description);
+what was missing was everything around it.
+
+- **SEO.** The root layout now sets `metadataBase`, a `%s | Kovilpatti
+  Silks` title template and OpenGraph/Twitter defaults. The PDP adds a
+  canonical URL and an OpenGraph image; the PLP titles a category by its
+  real name and marks search results, sorts, facet filters and later pages
+  `noindex, follow` (only the bare listing and a single category are
+  indexable); CMS pages, contact and home get titles/canonicals. Account,
+  admin, cart, checkout and login are `noindex, nofollow` — `account/layout.tsx`
+  is now a thin server wrapper around the client `AccountShell`, so it can
+  carry metadata. New `robots.ts` (blocks the private areas) and
+  `sitemap.ts` (static pages + every product, paged 100 at a time, + the
+  published CMS pages; tolerates a backend outage by serving the static
+  entries). New env var `NEXT_PUBLIC_SITE_URL` (public origin; falls back to
+  localhost — **set it in production**, or canonicals and the sitemap point
+  at localhost).
+- **Boundaries.** Root and shop `not-found.tsx`, shop and admin
+  `error.tsx`, `global-error.tsx` (own `<html>`/`<body>`, inline styles), an
+  admin `loading.tsx`. Next 16 passes error boundaries `retry`, not `reset`.
+  The raw error message is never rendered, only `error.digest`.
+  **There is deliberately no shop `loading.tsx`:** adding one made a
+  missing product return HTTP 200 (streaming commits the status before
+  `notFound()` runs), i.e. a soft 404 — caught by the new e2e test and
+  removed.
+- **Tests.** Vitest + Testing Library (`npm test`, 30 tests): token
+  storage and per-audience isolation, customer auth (OTP, Google signup
+  requiring a proven phone, logout clearing storage even if the server call
+  fails), `LoginForm` (OTP and Google OTP steps), error-message extraction,
+  PLP URL building, formatting, robots and sitemap (including paging and
+  API-down behaviour). Four deliberate breakages (logout not clearing, the
+  Google OTP step skipped, `/admin` dropped from robots, sitemap paging
+  removed) each failed the tests that should. Playwright e2e (`npm run
+  test:e2e`, 8 specs; see `e2e/README.md`): titles/canonicals/noindex, real
+  404 status, robots/sitemap, customer login gating, admin login + orders,
+  and a guest adding to cart and placing a COD order, all green against a
+  real backend on a throwaway database (`backend/scripts/e2e_seed.py`,
+  which refuses staging/production). The database was dropped afterwards.
+
+**Not done in this pass:** the oversized pages (coupons ~750, settings ~630,
+checkout ~610 lines) are not split; most pages are still client-rendered;
+tokens still live in `localStorage`; the full CSP is still Report-Only;
+Tamil exists only for products and CMS pages; accessibility is partial; the
+e2e specs are not wired into CI (they need a seeded backend) and cover no
+Razorpay path.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7625,3 +7675,8 @@ delivery still needs live credentials and is covered by fakes only.
       credentials aren't retried and the template language is
       configurable. 27 new tests, 857 backend tests pass, verified live.
       No migration.
+- [x] **F77 — Frontend tests, SEO and boundaries**: Vitest (30 unit/component
+      tests) and Playwright (8 e2e specs) added; page metadata, canonicals,
+      noindex for private/duplicate pages, `robots.ts`, `sitemap.ts`;
+      not-found/error/global-error boundaries. Verified live; a soft-404
+      regression this introduced was caught by the new e2e test and removed.

@@ -1,4 +1,5 @@
 import { ImageWithFallback } from "@/components/ImageWithFallback";
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Countdown } from "@/components/shop/Countdown";
@@ -28,6 +29,8 @@ const REVIEW_SOURCE_PRODUCTS = 6;
 // reviews) has to be live per request; each request's own fetches still
 // get catalog.ts/banners.ts's 60s `revalidate` caching independently.
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 // (shop)/layout.tsx's `main` already centers and pads every page at
 // max-w-6xl, so sections here only own their vertical rhythm. The craft

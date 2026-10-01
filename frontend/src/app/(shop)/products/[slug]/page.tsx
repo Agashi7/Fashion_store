@@ -10,6 +10,7 @@ import { SizeChart } from "@/components/shop/SizeChart";
 import { getCategoryTree, getProductDetail, getProductReviews } from "@/lib/api/catalog";
 import type { CategoryTreeNode } from "@/lib/api/catalog";
 import { formatInr } from "@/lib/format";
+import { NOINDEX } from "@/lib/site";
 
 interface PdpParams {
   slug: string;
@@ -63,10 +64,22 @@ export async function generateMetadata({
   const { slug } = await params;
   const lang = resolveLang((await searchParams).lang);
   const product = await loadProduct(slug, lang);
-  if (!product) return {};
+  if (!product) return { title: "Product not found", robots: NOINDEX };
+  const title = product.meta_title || product.name;
+  const description = product.meta_description || product.description || undefined;
+  const image = product.images.find((i) => i.is_primary)?.url ?? product.images[0]?.url;
   return {
-    title: product.meta_title || product.name,
-    description: product.meta_description || product.description || undefined,
+    title,
+    description,
+    // The language variant is the same product: one canonical URL.
+    alternates: { canonical: `/products/${product.slug}` },
+    openGraph: {
+      type: "website",
+      title,
+      description,
+      url: `/products/${product.slug}`,
+      images: image ? [{ url: image }] : undefined,
+    },
   };
 }
 
