@@ -203,7 +203,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <div className="flex flex-col gap-1">
             <Link
               href={buildHref(currentParams, { in_stock_only: inStockOnly ? undefined : "true", offset: undefined })}
-              aria-pressed={inStockOnly}
+              aria-current={inStockOnly ? "true" : undefined}
               className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${inStockOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
             >
               <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${inStockOnly ? "border-accent bg-accent" : "border-line"}`} />
@@ -211,7 +211,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             </Link>
             <Link
               href={buildHref(currentParams, { on_discount_only: onDiscountOnly ? undefined : "true", offset: undefined })}
-              aria-pressed={onDiscountOnly}
+              aria-current={onDiscountOnly ? "true" : undefined}
               className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${onDiscountOnly ? "font-medium text-accent" : "text-ink-soft hover:text-ink"}`}
             >
               <span aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${onDiscountOnly ? "border-accent bg-accent" : "border-line"}`} />

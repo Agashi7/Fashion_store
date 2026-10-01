@@ -343,7 +343,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
               <thead className="border-b border-line bg-bg text-xs text-ink-soft">
                 <tr>
                   <th className="w-10 px-4 py-3">
-                    <input type="checkbox" checked={allOnPageSelected} onChange={toggleAllOnPage} className="h-4 w-4 rounded border-line" />
+                    <input type="checkbox" aria-label="Select all order lines on this page" checked={allOnPageSelected} onChange={toggleAllOnPage} className="h-4 w-4 rounded border-line" />
                   </th>
                   <th className="px-4 py-3 font-medium">Product Name</th>
                   <th className="px-4 py-3 font-medium">Order ID</th>
@@ -364,6 +364,7 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
+                        aria-label={`Select ${item.product_name} on order ${order.id.slice(0, 8)}`}
                         checked={selectedIds.has(item.id)}
                         onChange={() => toggleRow(item.id)}
                         className="h-4 w-4 rounded border-line"

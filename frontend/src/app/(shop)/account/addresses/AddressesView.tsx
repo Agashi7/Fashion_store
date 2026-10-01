@@ -75,6 +75,8 @@ export function AddressesView({ initialAddresses }: { initialAddresses: Address[
 
       {addresses === null ? (
         <p className="text-sm text-ink-soft">Loading…</p>
+      ) : addresses.length === 0 ? (
+        <p className="text-sm text-ink-soft">No saved addresses yet.</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {addresses.map((addr) => (
@@ -100,7 +102,6 @@ export function AddressesView({ initialAddresses }: { initialAddresses: Address[
               </div>
             </li>
           ))}
-          {addresses.length === 0 && <p className="text-sm text-ink-soft">No saved addresses yet.</p>}
         </ul>
       )}
 

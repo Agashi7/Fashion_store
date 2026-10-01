@@ -109,7 +109,7 @@ export function CouponsTable({
               <thead className="border-b border-line bg-bg text-xs text-ink-soft">
                 <tr>
                   <th className="w-10 px-4 py-3">
-                    <input type="checkbox" checked={allOnPageSelected} onChange={onToggleAllOnPage} className="h-4 w-4 rounded border-line" />
+                    <input type="checkbox" aria-label="Select all coupons on this page" checked={allOnPageSelected} onChange={onToggleAllOnPage} className="h-4 w-4 rounded border-line" />
                   </th>
                   <th className="px-4 py-3 font-medium">Code</th>
                   <th className="px-4 py-3 font-medium">Discount</th>
@@ -127,7 +127,7 @@ export function CouponsTable({
                   return (
                     <tr key={coupon.id} className={`border-b border-line last:border-0 ${selectedIds.has(coupon.id) ? "bg-accent/5" : ""}`}>
                       <td className="px-4 py-3">
-                        <input type="checkbox" checked={selectedIds.has(coupon.id)} onChange={() => onToggleRow(coupon.id)} className="h-4 w-4 rounded border-line" />
+                        <input type="checkbox" aria-label={`Select coupon ${coupon.code}`} checked={selectedIds.has(coupon.id)} onChange={() => onToggleRow(coupon.id)} className="h-4 w-4 rounded border-line" />
                       </td>
                       <td className="px-4 py-3 font-mono text-ink">{coupon.code}</td>
                       <td className="px-4 py-3 text-ink">{discountLabel(coupon)}</td>

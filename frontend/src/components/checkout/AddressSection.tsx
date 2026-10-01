@@ -97,6 +97,7 @@ export function AddressSection({ checkout }: { checkout: Checkout }) {
               className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
             />
             <select
+              aria-label="State"
               value={address.state}
               onChange={(e) => updateAddress("state", e.target.value)}
               className="flex-1 rounded-md border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"

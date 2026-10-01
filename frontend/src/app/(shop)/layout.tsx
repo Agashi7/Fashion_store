@@ -38,6 +38,9 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
   return (
     <>
       <VisitTracker />
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
           <Link href="/" className="font-serif text-xl font-semibold tracking-[0.01em] text-ink">
@@ -102,7 +105,7 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+      <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 outline-none">{children}</main>
 
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 pb-7 pt-12 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">

@@ -42,6 +42,9 @@ export function AdminShell({ children, initialStaff = null }: { children: ReactN
 
   return (
     <div className="flex min-h-screen bg-bg">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
       <AdminSidebar
         staff={staff}
         onLogout={logout}
@@ -50,7 +53,7 @@ export function AdminShell({ children, initialStaff = null }: { children: ReactN
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <AdminTopBar staff={staff} onOpenMenu={() => setMobileNavOpen(true)} />
-        <main className="flex-1 px-4 py-6 sm:px-6">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6">{children}</main>
       </div>
     </div>
   );

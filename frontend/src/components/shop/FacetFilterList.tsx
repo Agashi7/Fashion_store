@@ -12,8 +12,8 @@ interface FacetOption {
  * see lib/shop/sizes.ts) all render through this one component. Plain
  * links, not real `<input type="checkbox">`s: the backend only accepts
  * one value per field, so a genuine multi-select checkbox would promise
- * something the filter can't do — `aria-pressed` on the link marks the
- * active one instead. */
+ * something the filter can't do — `aria-current` on the link marks the
+ * active one instead (`aria-pressed` is not valid on a link). */
 export function FacetFilterList({ title, options }: { title: string; options: FacetOption[] }) {
   if (options.length === 0) return null;
 
@@ -25,7 +25,7 @@ export function FacetFilterList({ title, options }: { title: string; options: Fa
           <li key={option.value}>
             <Link
               href={option.href}
-              aria-pressed={option.isActive}
+              aria-current={option.isActive ? "true" : undefined}
               className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-sm ${
                 option.isActive ? "font-medium text-accent" : "text-ink-soft hover:text-ink"
               }`}

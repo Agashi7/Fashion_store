@@ -52,7 +52,7 @@ export default async function LoginPage() {
         </Suspense>
       </div>
 
-      <div className="relative hidden flex-1 bg-ink lg:block">
+      <div className="relative hidden flex-1 bg-panel-dark lg:block">
         {/* Falls back to the panel's own dark fill, which the
             overlaid headline already reads against (F40). */}
         <ImageWithFallback

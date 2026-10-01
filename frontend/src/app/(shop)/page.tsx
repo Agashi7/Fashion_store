@@ -294,10 +294,10 @@ function NewArrivals({ products, categories }: { products: ProductListItem[]; ca
 function StoryBanner({ hasStoryPage }: { hasStoryPage: boolean }) {
   return (
     <section>
-      <div className="grid overflow-hidden rounded-2xl bg-ink sm:grid-cols-2">
+      <div className="grid overflow-hidden rounded-2xl bg-panel-dark sm:grid-cols-2">
         <div className="hidden min-h-[21.25rem] bg-gradient-to-br from-[#4A3B2A] to-[#2B2116] sm:block" />
         <div className="flex flex-col justify-center gap-4 p-8 sm:p-11">
-          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">Our Story</span>
+          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-on-dark">Our Story</span>
           <h2 className="font-serif text-3xl font-semibold leading-tight text-white">
             Woven in Kovilpatti,
             <br />

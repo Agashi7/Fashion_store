@@ -73,7 +73,7 @@ export default async function ContactPage() {
       {promoBanner && (
         <Link
           href={promoBanner.link_url ?? "/products"}
-          className="group relative flex min-h-[220px] items-center overflow-hidden rounded-lg bg-ink"
+          className="group relative flex min-h-[220px] items-center overflow-hidden rounded-lg bg-panel-dark"
         >
           {/* Falls back to the panel's own dark fill, which the
               overlaid title and CTA already read against (F40). */}
