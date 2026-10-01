@@ -27,7 +27,7 @@ const FULL_CSP = [
   `style-src 'self' 'unsafe-inline' ${GOOGLE_SIGN_IN}`,
   `img-src 'self' data: blob: https://res.cloudinary.com https://*.googleusercontent.com ${RAZORPAY}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${apiBaseUrl} ${RAZORPAY} ${GOOGLE_SIGN_IN}${isProd ? "" : " ws: wss:"}`,
+  `connect-src 'self' ${RAZORPAY} ${GOOGLE_SIGN_IN}${isProd ? "" : " ws: wss:"}`,
   `frame-src ${RAZORPAY} ${GOOGLE_SIGN_IN} https://www.google.com`,
   "form-action 'self'",
   "frame-ancestors 'none'",
@@ -55,6 +55,14 @@ const nextConfig: NextConfig = {
   images: {
     loader: "custom",
     loaderFile: "./src/lib/media/cloudinary-loader.ts",
+  },
+  // F78: the browser only ever talks to its own origin; `/api/v1/*` is proxied
+  // to the backend so the httpOnly session cookies are first-party and no
+  // CORS or third-party-cookie rules apply. Production should route `/api/`
+  // to the backend in nginx (deploy/nginx.conf) so requests never touch this
+  // Node process; this rewrite is what development and e2e use.
+  async rewrites() {
+    return [{ source: "/api/v1/:path*", destination: `${apiBaseUrl}/api/v1/:path*` }];
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

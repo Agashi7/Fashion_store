@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CustomerAvatar } from "@/components/shop/CustomerAvatar";
 import { checkAuthOnMount, useIsAuthenticated } from "@/lib/auth/tokens";
 import { useCustomerStore } from "@/store/customer-store";
@@ -24,6 +24,10 @@ export function AccountShell({ children }: { children: ReactNode }) {
   // /account/* page.
   const loggedIn = useIsAuthenticated("customer");
   const [ready, setReady] = useState(false);
+  // An intentional logout ends the session before the navigation to home
+  // lands; without this the guard below would race it and send the shopper to
+  // /login?next=… instead.
+  const loggingOut = useRef(false);
 
   const customer = useCustomerStore((state) => state.customer);
   const fetchMe = useCustomerStore((state) => state.fetchMe);
@@ -54,7 +58,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
 
   // Covers a token clearing later in the session, once `ready` is true.
   useEffect(() => {
-    if (ready && !loggedIn) {
+    if (ready && !loggedIn && !loggingOut.current) {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
   }, [ready, loggedIn, pathname, router]);
@@ -71,6 +75,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
   if (!ready) return null; // checking auth, or redirecting
 
   function handleLogout() {
+    loggingOut.current = true;
     logout();
     router.push("/");
   }

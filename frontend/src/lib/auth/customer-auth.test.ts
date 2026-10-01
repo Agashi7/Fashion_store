@@ -4,48 +4,53 @@ const post = vi.fn();
 vi.mock("@/lib/api", () => ({ customerApi: { post: (...args: unknown[]) => post(...args) } }));
 
 import { completeGoogleSignup, loginWithGoogle, logoutCustomer, verifyOtp } from "./customer-auth";
-import { getAccessToken, getRefreshToken, setTokens } from "./tokens";
+import * as tokens from "./tokens";
 
 beforeEach(() => {
   post.mockReset();
+  vi.restoreAllMocks();
 });
 
 describe("verifyOtp", () => {
-  it("stores the returned tokens and forwards the guest cart token", async () => {
-    post.mockResolvedValue({ data: { access_token: "A", refresh_token: "R" } });
+  it("forwards the guest cart token, announces the session change and keeps tokens out of storage", async () => {
+    const changed = vi.spyOn(tokens, "notifySessionChanged");
+    post.mockResolvedValue({ data: { access_token: "", refresh_token: "", token_type: "bearer" } });
     await verifyOtp("+919876543210", "123456", "guest-1");
     expect(post).toHaveBeenCalledWith("/customers/otp/verify", {
       phone: "+919876543210",
       otp: "123456",
       guest_session_token: "guest-1",
     });
-    expect(getAccessToken("customer")).toBe("A");
-    expect(getRefreshToken("customer")).toBe("R");
+    expect(changed).toHaveBeenCalledOnce();
+    expect(window.localStorage.length).toBe(0);
   });
 
-  it("stores nothing when verification fails", async () => {
+  it("announces nothing when verification fails", async () => {
+    const changed = vi.spyOn(tokens, "notifySessionChanged");
     post.mockRejectedValue(new Error("401"));
     await expect(verifyOtp("+919876543210", "000000")).rejects.toThrow();
-    expect(getAccessToken("customer")).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
   });
 });
 
 describe("Google sign-in", () => {
-  it("returns signup_required without storing tokens for a brand-new account", async () => {
+  it("returns signup_required without a session for a brand-new account", async () => {
+    const changed = vi.spyOn(tokens, "notifySessionChanged");
     post.mockResolvedValue({ data: { signup_token: "S", email: "a@b.c", name: null } });
     const result = await loginWithGoogle("id-token");
     expect(result).toEqual({ status: "signup_required", signupToken: "S", email: "a@b.c", name: null });
-    expect(getAccessToken("customer")).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
   });
 
-  it("logs an existing account straight in", async () => {
-    post.mockResolvedValue({ data: { access_token: "A", refresh_token: "R" } });
+  it("logs an existing account straight in (cookie mode answers with blank body tokens)", async () => {
+    const changed = vi.spyOn(tokens, "notifySessionChanged");
+    post.mockResolvedValue({ data: { access_token: "", refresh_token: "", token_type: "bearer" } });
     expect(await loginWithGoogle("id-token")).toEqual({ status: "logged_in" });
-    expect(getAccessToken("customer")).toBe("A");
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it("completing signup sends the proven OTP with the phone", async () => {
-    post.mockResolvedValue({ data: { access_token: "A", refresh_token: "R" } });
+    post.mockResolvedValue({ data: { access_token: "", refresh_token: "", token_type: "bearer" } });
     await completeGoogleSignup("S", "+919876543210", "654321");
     expect(post).toHaveBeenCalledWith("/customers/oauth/google/complete", {
       signup_token: "S",
@@ -57,19 +62,18 @@ describe("Google sign-in", () => {
 });
 
 describe("logoutCustomer", () => {
-  it("revokes the refresh token server-side and clears storage", async () => {
-    setTokens("customer", "A", "R");
+  it("asks the server to revoke the session (it reads the cookies itself) and ends it locally", async () => {
+    const ended = vi.spyOn(tokens, "endSession");
     post.mockResolvedValue({});
     await logoutCustomer();
-    expect(post).toHaveBeenCalledWith("/customers/logout", { refresh_token: "R" });
-    expect(getAccessToken("customer")).toBeNull();
+    expect(post).toHaveBeenCalledWith("/customers/logout");
+    expect(ended).toHaveBeenCalledWith("customer");
   });
 
-  it("clears storage even when the server call fails", async () => {
-    setTokens("customer", "A", "R");
+  it("ends the session locally even when the server call fails", async () => {
+    const ended = vi.spyOn(tokens, "endSession");
     post.mockRejectedValue(new Error("network"));
     await logoutCustomer();
-    expect(getAccessToken("customer")).toBeNull();
-    expect(getRefreshToken("customer")).toBeNull();
+    expect(ended).toHaveBeenCalledWith("customer");
   });
 });

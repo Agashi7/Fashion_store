@@ -5,12 +5,21 @@ Module 5.
 """
 import hashlib
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWTError as JWTError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_customer, get_db, require_any_staff
+from app.core.auth_cookies import (
+    access_cookie,
+    clear_session_cookies,
+    enforce_csrf,
+    refresh_cookie,
+    set_session_cookies,
+    wants_cookie_mode,
+)
 from app.core.logging import get_logger
 from app.core.media import upload_image
 from app.core.rate_limit import client_ip
@@ -44,6 +53,15 @@ from app.tasks.notification_tasks import send_whatsapp_template
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 _logout_bearer = HTTPBearer(auto_error=False)
+
+
+def _tokens(request: Request, response: Response, access: str, refresh: str) -> CustomerTokenResponse:
+    """Cookie mode (F78): the browser gets httpOnly cookies and never sees the
+    tokens; every other caller gets them in the body as before."""
+    if wants_cookie_mode(request):
+        set_session_cookies(response, TokenAudience.CUSTOMER, access, refresh)
+        return CustomerTokenResponse(access_token="", refresh_token="")
+    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
 logger = get_logger(__name__)
 
 # A pentest pass found the avatar upload had no content-type or size
@@ -91,31 +109,35 @@ def otp_request(payload: OTPRequestIn, db: Session = Depends(get_db)) -> None:
 
 
 @router.post("/otp/verify", response_model=CustomerTokenResponse)
-def otp_verify(payload: OTPVerifyIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
+def otp_verify(
+    payload: OTPVerifyIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> CustomerTokenResponse:
     customer = service.verify_otp(db, phone=payload.phone, otp=payload.otp)
     cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
-    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+    return _tokens(request, response, access, refresh)
 
 
 @router.post("/register", response_model=CustomerTokenResponse, status_code=status.HTTP_201_CREATED)
 def register(
-    payload: EmailRegisterIn, request: Request, db: Session = Depends(get_db)
+    payload: EmailRegisterIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> CustomerTokenResponse:
     service.check_register_rate_limit(client_ip(request))
     customer = service.register_email_password(
         db, name=payload.name, email=payload.email, phone=payload.phone, password=payload.password
     )
     access, refresh = service.issue_customer_tokens(customer)
-    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+    return _tokens(request, response, access, refresh)
 
 
 @router.post("/login", response_model=CustomerTokenResponse)
-def login(payload: EmailLoginIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
+def login(
+    payload: EmailLoginIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> CustomerTokenResponse:
     customer = service.authenticate_email_password(db, email=payload.email, password=payload.password)
     cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
-    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+    return _tokens(request, response, access, refresh)
 
 
 @router.post(
@@ -123,57 +145,102 @@ def login(payload: EmailLoginIn, db: Session = Depends(get_db)) -> CustomerToken
     response_model=CustomerTokenResponse | GoogleSignupRequiredOut,
     responses={200: {"description": "Logged in, or a signup_token if no account matched"}},
 )
-def oauth_google(payload: GoogleLoginIn, db: Session = Depends(get_db)) -> CustomerTokenResponse | GoogleSignupRequiredOut:
+def oauth_google(
+    payload: GoogleLoginIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> CustomerTokenResponse | GoogleSignupRequiredOut:
     result = service.google_login(db, id_token_str=payload.id_token)
     if isinstance(result, Customer):
         cart_service.merge_guest_cart_into_account(
             db, customer=result, guest_session_token=payload.guest_session_token
         )
         access, refresh = service.issue_customer_tokens(result)
-        return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+        return _tokens(request, response, access, refresh)
     return GoogleSignupRequiredOut(**result)
 
 
 @router.post("/oauth/google/complete", response_model=CustomerTokenResponse, status_code=status.HTTP_201_CREATED)
-def oauth_google_complete(payload: GoogleCompleteSignupIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
+def oauth_google_complete(
+    payload: GoogleCompleteSignupIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> CustomerTokenResponse:
     customer = service.complete_google_signup(
         db, signup_token=payload.signup_token, phone=payload.phone, otp=payload.otp
     )
     cart_service.merge_guest_cart_into_account(db, customer=customer, guest_session_token=payload.guest_session_token)
     access, refresh = service.issue_customer_tokens(customer)
-    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+    return _tokens(request, response, access, refresh)
 
 
 @router.post("/token/refresh", response_model=CustomerTokenResponse)
-def refresh_token(payload: CustomerRefreshIn, db: Session = Depends(get_db)) -> CustomerTokenResponse:
-    access, refresh = service.refresh_customer_tokens(db, refresh_token=payload.refresh_token)
-    return CustomerTokenResponse(access_token=access, refresh_token=refresh)
+def refresh_token(
+    request: Request, response: Response, payload: CustomerRefreshIn | None = None, db: Session = Depends(get_db)
+) -> CustomerTokenResponse | JSONResponse:
+    """Body token (API clients) or, in cookie mode, the httpOnly refresh cookie.
+    A failed cookie refresh also clears the session cookies so the browser
+    stops presenting a dead session."""
+    presented: str | None
+    if payload is not None:
+        presented = payload.refresh_token
+    else:
+        presented = refresh_cookie(request, TokenAudience.CUSTOMER)
+        enforce_csrf(request)
+    if presented is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    try:
+        access, refresh = service.refresh_customer_tokens(db, refresh_token=presented)
+    except HTTPException as exc:
+        if payload is None:
+            failure = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+            clear_session_cookies(failure, TokenAudience.CUSTOMER)
+            return failure
+        raise
+    return _tokens(request, response, access, refresh)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
+    request: Request,
+    response: Response,
     payload: CustomerRefreshIn | None = None,
     creds: HTTPAuthorizationCredentials | None = Depends(_logout_bearer),
 ) -> None:
     """Revokes the presented access token and, when supplied, its refresh
     token — until now a customer's only "logout" was deleting local
-    storage, leaving a copied token valid for its full lifetime."""
+    storage, leaving a copied token valid for its full lifetime. In cookie
+    mode both tokens come from the cookies, and the cookies are cleared even
+    if the tokens turn out to be dead already."""
+    from_cookie = creds is None and access_cookie(request, TokenAudience.CUSTOMER) is not None
+    refresh_raw = payload.refresh_token if payload is not None and payload.refresh_token else None
     if creds is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    try:
-        access = decode_token(creds.credentials, audience=TokenAudience.CUSTOMER)
-    except JWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
-    refresh_jti, refresh_exp = None, None
-    if payload is not None and payload.refresh_token:
+        access_raw = access_cookie(request, TokenAudience.CUSTOMER)
+        if access_raw is None and refresh_cookie(request, TokenAudience.CUSTOMER) is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+        enforce_csrf(request)
+        refresh_raw = refresh_raw or refresh_cookie(request, TokenAudience.CUSTOMER)
+        from_cookie = True
+    else:
+        access_raw = creds.credentials
+    access = None
+    if access_raw is not None:
         try:
-            refresh_decoded = decode_token(payload.refresh_token, audience=TokenAudience.CUSTOMER)
+            access = decode_token(access_raw, audience=TokenAudience.CUSTOMER)
+        except JWTError:
+            if not from_cookie:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
+    refresh_jti, refresh_exp = None, None
+    if refresh_raw:
+        try:
+            refresh_decoded = decode_token(refresh_raw, audience=TokenAudience.CUSTOMER)
             refresh_jti, refresh_exp = refresh_decoded.jti, refresh_decoded.exp
         except JWTError:
             pass  # already-invalid refresh tokens need no blacklisting
     service.logout_customer(
-        access_jti=access.jti, access_exp=access.exp, refresh_jti=refresh_jti, refresh_exp=refresh_exp
+        access_jti=access.jti if access else None,
+        access_exp=access.exp if access else None,
+        refresh_jti=refresh_jti,
+        refresh_exp=refresh_exp,
     )
+    if from_cookie:
+        clear_session_cookies(response, TokenAudience.CUSTOMER)
 
 
 @router.get("/me", response_model=CustomerOut)

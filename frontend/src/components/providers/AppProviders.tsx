@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LegacySessionCleanup } from "./LegacySessionCleanup";
 
 /**
  * Single mount point for client-side context providers, grown as later
@@ -15,5 +16,10 @@ import type { ReactNode } from "react";
  * now-misleading infrastructure. See (shop)/products/[slug]/page.tsx.
  */
 export function AppProviders({ children }: { children: ReactNode }) {
-  return children;
+  return (
+    <>
+      <LegacySessionCleanup />
+      {children}
+    </>
+  );
 }

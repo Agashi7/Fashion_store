@@ -315,9 +315,12 @@ def refresh_customer_tokens(db: Session, *, refresh_token: str) -> tuple[str, st
     return issue_customer_tokens(customer)
 
 
-def logout_customer(*, access_jti: str, access_exp: int, refresh_jti: str | None, refresh_exp: int | None) -> None:
+def logout_customer(
+    *, access_jti: str | None, access_exp: int | None, refresh_jti: str | None, refresh_exp: int | None
+) -> None:
     now = int(datetime.now(UTC).timestamp())
-    blacklist_jti(access_jti, max(access_exp - now, 0))
+    if access_jti is not None and access_exp is not None:
+        blacklist_jti(access_jti, max(access_exp - now, 0))
     if refresh_jti is not None and refresh_exp is not None:
         blacklist_jti(refresh_jti, max(refresh_exp - now, 0))
 

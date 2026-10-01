@@ -1,11 +1,12 @@
 /**
  * Customer auth flows — Module 5 (OTP login/registration + guest checkout
  * by phone) and the email/password path. Thin wrappers over
- * `/api/v1/customers/*`; every call stores the returned tokens itself so
- * call sites never touch localStorage directly.
+ * `/api/v1/customers/*`. Sessions are httpOnly cookies the backend sets on
+ * these responses (F78) — no token ever reaches JavaScript, so there is
+ * nothing to store here; each login just tells the UI the session changed.
  */
 import { customerApi } from "@/lib/api";
-import { clearTokens, getRefreshToken, setTokens } from "@/lib/auth/tokens";
+import { endSession, notifySessionChanged } from "@/lib/auth/tokens";
 import type { ApiComponents } from "@/lib/api";
 
 type TokenResponse = ApiComponents["schemas"]["CustomerTokenResponse"];
@@ -23,14 +24,13 @@ export async function verifyOtp(
   phone: string,
   otp: string,
   guestSessionToken?: string | null,
-): Promise<TokenResponse> {
-  const { data } = await customerApi.post<TokenResponse>("/customers/otp/verify", {
+): Promise<void> {
+  await customerApi.post("/customers/otp/verify", {
     phone,
     otp,
     guest_session_token: guestSessionToken ?? null,
   });
-  setTokens("customer", data.access_token, data.refresh_token);
-  return data;
+  notifySessionChanged();
 }
 
 export async function registerWithEmail(input: {
@@ -38,24 +38,22 @@ export async function registerWithEmail(input: {
   email: string;
   phone: string;
   password: string;
-}): Promise<TokenResponse> {
-  const { data } = await customerApi.post<TokenResponse>("/customers/register", input);
-  setTokens("customer", data.access_token, data.refresh_token);
-  return data;
+}): Promise<void> {
+  await customerApi.post("/customers/register", input);
+  notifySessionChanged();
 }
 
 export async function loginWithEmail(
   email: string,
   password: string,
   guestSessionToken?: string | null,
-): Promise<TokenResponse> {
-  const { data } = await customerApi.post<TokenResponse>("/customers/login", {
+): Promise<void> {
+  await customerApi.post("/customers/login", {
     email,
     password,
     guest_session_token: guestSessionToken ?? null,
   });
-  setTokens("customer", data.access_token, data.refresh_token);
-  return data;
+  notifySessionChanged();
 }
 
 /** F18 — Google Sign-In. The backend can't tell in advance whether the
@@ -79,7 +77,7 @@ export async function loginWithGoogle(
     guest_session_token: guestSessionToken ?? null,
   });
   if ("access_token" in data) {
-    setTokens("customer", data.access_token, data.refresh_token);
+    notifySessionChanged();
     return { status: "logged_in" };
   }
   return { status: "signup_required", signupToken: data.signup_token, email: data.email, name: data.name ?? null };
@@ -94,23 +92,23 @@ export async function completeGoogleSignup(
   otp: string,
   guestSessionToken?: string | null,
 ): Promise<void> {
-  const { data } = await customerApi.post<TokenResponse>("/customers/oauth/google/complete", {
+  await customerApi.post("/customers/oauth/google/complete", {
     signup_token: signupToken,
     phone,
     otp,
     guest_session_token: guestSessionToken ?? null,
   });
-  setTokens("customer", data.access_token, data.refresh_token);
+  notifySessionChanged();
 }
 
 export async function logoutCustomer(): Promise<void> {
-  const refreshToken = getRefreshToken("customer");
   try {
-    await customerApi.post("/customers/logout", refreshToken ? { refresh_token: refreshToken } : undefined);
+    // Cookie mode: the backend revokes both tokens from the cookies and clears them.
+    await customerApi.post("/customers/logout");
   } catch {
     // Revoking server-side is best-effort — a network drop or an already
     // expired session must never leave the shopper stuck "logged in".
   } finally {
-    clearTokens("customer");
+    endSession("customer");
   }
 }

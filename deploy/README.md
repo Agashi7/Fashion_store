@@ -27,6 +27,10 @@ Do not use the development docker-compose.yml in production.
 6. Create `/etc/fashion/frontend.env` with the HTTPS API origin (no trailing slash)
    in NEXT_PUBLIC_API_BASE_URL and any enabled public OAuth/Maps settings. Build and
    runtime must use identical public settings; NEXT_PUBLIC_* values are compiled in.
+   Also set NEXT_PUBLIC_SITE_URL to the public storefront origin. Sessions are httpOnly
+   cookies on the storefront's own origin: nginx routes `https://<shop domain>/api/` to the
+   API (see nginx.conf), and the storefront domain must be listed in the backend's
+   CORS_ORIGINS (the CSRF check compares the browser's Origin against that list).
 7. Obtain real TLS certificates for the storefront/API domains. Replace example
    domains/certificate paths in nginx.conf. If using a CDN, separately configure
    its trusted IP ranges; never trust arbitrary client X-Forwarded-For headers.

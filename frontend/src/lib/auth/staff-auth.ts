@@ -7,25 +7,23 @@
  * mutation/financial-data access.
  */
 import { staffApi } from "@/lib/api";
-import { clearTokens, getRefreshToken, setTokens } from "@/lib/auth/tokens";
-import type { ApiComponents } from "@/lib/api";
+import { endSession, notifySessionChanged } from "@/lib/auth/tokens";
 
-type TokenResponse = ApiComponents["schemas"]["StaffTokenResponse"];
-
-export async function loginStaff(identifier: string, password: string): Promise<TokenResponse> {
-  const { data } = await staffApi.post<TokenResponse>("/staff/auth/login", { identifier, password });
-  setTokens("staff", data.access_token, data.refresh_token);
-  return data;
+/** The backend answers in cookie mode: the session cookies are set on the
+ * response and the body carries no tokens. */
+export async function loginStaff(identifier: string, password: string): Promise<void> {
+  await staffApi.post("/staff/auth/login", { identifier, password });
+  notifySessionChanged();
 }
 
 export async function logoutStaff(): Promise<void> {
-  const refreshToken = getRefreshToken("staff");
   try {
-    await staffApi.post("/staff/auth/logout", refreshToken ? { refresh_token: refreshToken } : undefined);
+    // Cookie mode: the backend revokes both tokens from the cookies and clears them.
+    await staffApi.post("/staff/auth/logout");
   } finally {
-    // Clear locally even if the server call fails (network drop, already
-    // expired) — a stuck "logged in" client state is worse than a token
-    // that stays valid server-side until its own expiry.
-    clearTokens("staff");
+    // End the session client-side even if the server call fails (network
+    // drop, already expired) — a stuck "logged in" UI is worse than a
+    // session that lapses server-side on its own.
+    endSession("staff");
   }
 }

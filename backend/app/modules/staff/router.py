@@ -3,13 +3,22 @@
 Route group: `(admin)/` login and `(admin)/staff/` (Reconciled Spec Frontend
 route table) — Module 13.1.
 """
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWTError as JWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_staff, get_db, require_owner
+from app.core.auth_cookies import (
+    access_cookie,
+    clear_session_cookies,
+    enforce_csrf,
+    refresh_cookie,
+    set_session_cookies,
+    wants_cookie_mode,
+)
 from app.core.rate_limit import client_ip
 from app.core.security import TokenAudience, decode_token
 from app.modules.audit.service import record_audit
@@ -30,43 +39,89 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 _bearer = HTTPBearer(auto_error=False)
 
 
+def _tokens(request: Request, response: Response, access: str, refresh: str) -> StaffTokenResponse:
+    """Cookie mode (F78): httpOnly cookies, tokens never in the body."""
+    if wants_cookie_mode(request):
+        set_session_cookies(response, TokenAudience.STAFF, access, refresh)
+        return StaffTokenResponse(access_token="", refresh_token="")
+    return StaffTokenResponse(access_token=access, refresh_token=refresh)
+
+
 @router.post("/auth/login", response_model=StaffTokenResponse)
-def login(payload: StaffLoginRequest, request: Request, db: Session = Depends(get_db)) -> StaffTokenResponse:
+def login(
+    payload: StaffLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)
+) -> StaffTokenResponse:
     staff = service.authenticate_staff(
         db, identifier=payload.identifier, password=payload.password,
         ip=client_ip(request), user_agent=request.headers.get("user-agent"),
     )
     access, refresh = service.issue_staff_tokens(staff)
-    return StaffTokenResponse(access_token=access, refresh_token=refresh)
+    return _tokens(request, response, access, refresh)
 
 
 @router.post("/auth/refresh", response_model=StaffTokenResponse)
-def refresh(payload: StaffRefreshRequest, db: Session = Depends(get_db)) -> StaffTokenResponse:
-    access, refresh_token = service.refresh_staff_tokens(db, refresh_token=payload.refresh_token)
-    return StaffTokenResponse(access_token=access, refresh_token=refresh_token)
+def refresh(
+    request: Request, response: Response, payload: StaffRefreshRequest | None = None, db: Session = Depends(get_db)
+) -> StaffTokenResponse | JSONResponse:
+    presented: str | None
+    if payload is not None:
+        presented = payload.refresh_token
+    else:
+        presented = refresh_cookie(request, TokenAudience.STAFF)
+        enforce_csrf(request)
+    if presented is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    try:
+        access, refresh_token = service.refresh_staff_tokens(db, refresh_token=presented)
+    except HTTPException as exc:
+        if payload is None:
+            failure = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+            clear_session_cookies(failure, TokenAudience.STAFF)
+            return failure
+        raise
+    return _tokens(request, response, access, refresh_token)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
+    request: Request,
+    response: Response,
     payload: StaffRefreshRequest | None = None,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> None:
+    from_cookie = False
+    refresh_raw = payload.refresh_token if payload is not None and payload.refresh_token else None
     if creds is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    try:
-        access = decode_token(creds.credentials, audience=TokenAudience.STAFF)
-    except JWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
-    refresh_jti, refresh_exp = None, None
-    if payload is not None and payload.refresh_token:
+        access_raw = access_cookie(request, TokenAudience.STAFF)
+        if access_raw is None and refresh_cookie(request, TokenAudience.STAFF) is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+        enforce_csrf(request)
+        refresh_raw = refresh_raw or refresh_cookie(request, TokenAudience.STAFF)
+        from_cookie = True
+    else:
+        access_raw = creds.credentials
+    access = None
+    if access_raw is not None:
         try:
-            refresh_decoded = decode_token(payload.refresh_token, audience=TokenAudience.STAFF)
+            access = decode_token(access_raw, audience=TokenAudience.STAFF)
+        except JWTError:
+            if not from_cookie:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
+    refresh_jti, refresh_exp = None, None
+    if refresh_raw:
+        try:
+            refresh_decoded = decode_token(refresh_raw, audience=TokenAudience.STAFF)
             refresh_jti, refresh_exp = refresh_decoded.jti, refresh_decoded.exp
         except JWTError:
             pass  # already-invalid refresh tokens need no blacklisting
     service.logout_staff(
-        access_jti=access.jti, access_exp=access.exp, refresh_jti=refresh_jti, refresh_exp=refresh_exp
+        access_jti=access.jti if access else None,
+        access_exp=access.exp if access else None,
+        refresh_jti=refresh_jti,
+        refresh_exp=refresh_exp,
     )
+    if from_cookie:
+        clear_session_cookies(response, TokenAudience.STAFF)
 
 
 @router.get("/me", response_model=StaffOut)

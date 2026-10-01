@@ -1,67 +1,62 @@
 /**
- * Token storage for the two separate auth audiences this backend issues —
- * a customer OTP-login session and a staff/owner admin session (see
- * TokenAudience in the backend's app/core/security.py). They are stored
- * under distinct keys so a shopper browsing (shop)/ and a staff member
- * signed into (admin)/ in the same browser (e.g. the owner testing both)
- * never collide or silently overwrite one another's session.
+ * Session state for the two auth audiences this backend issues — a customer
+ * OTP/Google/email session and a staff/owner admin session (TokenAudience in
+ * the backend's app/core/security.py).
+ *
+ * The tokens themselves are NOT stored here anymore (F78). The backend sets
+ * them as httpOnly cookies that no script can read; all this module sees is a
+ * plain, non-secret *indicator* cookie (`fs_customer_auth` / `fs_staff_auth`)
+ * the backend sets and clears alongside them. It answers "does a session
+ * probably exist?" for the UI and for server rendering; whether it is really
+ * valid is decided by the API on the next request (a dead session 401s, the
+ * client then ends it — see create-client.ts).
+ *
+ * The two audiences keep distinct cookies, so a shopper browsing (shop)/ and
+ * a staff member in (admin)/ in one browser never collide.
  */
 import { useSyncExternalStore } from "react";
 
 export type AuthAudience = "customer" | "staff";
 
-const STORAGE_KEYS: Record<AuthAudience, { access: string; refresh: string }> = {
-  customer: { access: "fs_customer_access_token", refresh: "fs_customer_refresh_token" },
-  staff: { access: "fs_staff_access_token", refresh: "fs_staff_refresh_token" },
+export const INDICATOR_COOKIES: Record<AuthAudience, string> = {
+  customer: "fs_customer_auth",
+  staff: "fs_staff_auth",
 };
 
-// Guards every call for SSR/RSC — these helpers are also imported by
-// audience-scoped API clients that Server Components may touch before any
-// `window` exists.
-function hasStorage(): boolean {
-  return typeof window !== "undefined";
-}
-
-export function getAccessToken(audience: AuthAudience): string | null {
-  if (!hasStorage()) return null;
-  return window.localStorage.getItem(STORAGE_KEYS[audience].access);
-}
-
-export function getRefreshToken(audience: AuthAudience): string | null {
-  if (!hasStorage()) return null;
-  return window.localStorage.getItem(STORAGE_KEYS[audience].refresh);
-}
-
-const listeners = new Set<() => void>();
-function notifyChanged(): void {
-  for (const listener of listeners) listener();
-}
-
-export function setTokens(audience: AuthAudience, accessToken: string, refreshToken: string): void {
-  if (!hasStorage()) return;
-  window.localStorage.setItem(STORAGE_KEYS[audience].access, accessToken);
-  window.localStorage.setItem(STORAGE_KEYS[audience].refresh, refreshToken);
-  notifyChanged();
-}
-
-export function clearTokens(audience: AuthAudience): void {
-  if (!hasStorage()) return;
-  window.localStorage.removeItem(STORAGE_KEYS[audience].access);
-  window.localStorage.removeItem(STORAGE_KEYS[audience].refresh);
-  notifyChanged();
+export function hasIndicator(cookieHeader: string | undefined | null, audience: AuthAudience): boolean {
+  if (!cookieHeader) return false;
+  return cookieHeader.split(/;\s*/).includes(`${INDICATOR_COOKIES[audience]}=1`);
 }
 
 export function isAuthenticated(audience: AuthAudience): boolean {
-  return getAccessToken(audience) !== null;
+  if (typeof document === "undefined") return false;
+  return hasIndicator(document.cookie, audience);
+}
+
+const listeners = new Set<() => void>();
+
+/** Tell subscribed components the session may have changed. Call after any
+ * response that sets or clears the backend's session cookies (login,
+ * logout, refresh failure). */
+export function notifySessionChanged(): void {
+  for (const listener of listeners) listener();
+}
+
+/** Client-side end of a session whose server side is already gone or being
+ * torn down. The backend clears the httpOnly cookies itself on logout; this
+ * covers the cases it could not (a refresh that failed on the network). */
+export function endSession(audience: AuthAudience): void {
+  if (typeof document !== "undefined") {
+    document.cookie = `${INDICATOR_COOKIES[audience]}=; Max-Age=0; Path=/; SameSite=Lax`;
+  }
+  notifySessionChanged();
 }
 
 /**
  * React hook for "is this audience currently logged in," backed by
- * useSyncExternalStore rather than useState+useEffect — reads the real
- * value during render (so server/first-client-render agree: both see
- * "not authenticated," since localStorage doesn't exist on the server),
- * and re-renders live if setTokens/clearTokens fires elsewhere (e.g. a
- * silent-refresh failure logging the shopper out mid-page).
+ * useSyncExternalStore: server and first client render agree on "not
+ * authenticated" (no `document` on the server), and it re-renders live when
+ * notifySessionChanged() fires (e.g. a refresh failing mid-page).
  */
 export function useIsAuthenticated(audience: AuthAudience): boolean {
   return useSyncExternalStore(
@@ -77,23 +72,33 @@ export function useIsAuthenticated(audience: AuthAudience): boolean {
 /**
  * For a route guard's mount effect (e.g. components/shop/AccountShell.tsx).
  *
- * useIsAuthenticated()'s useSyncExternalStore snapshot is "false" through
- * hydration (getServerSnapshot can't read localStorage) and only
- * self-corrects a render later. A hard page load straight into a guarded
- * route (a refresh, a bookmark, a deep link) hits exactly that window: a
- * redirect effect keyed off the hook's value alone fires on the stale
- * "false" before the correction lands, bouncing an already-logged-in
- * visitor to the login page. This does a direct, real localStorage read
- * instead — no hydration snapshot involved — so a mount effect that calls
- * it gets the true answer on its very first run.
- *
- * `onResult`'s setState call is written here rather than inline in the
- * caller's effect so that effect is a call to an externally-defined
- * function, which is what keeps eslint-plugin-react-hooks'
- * set-state-in-effect rule from flagging it — the same reason store
- * actions (e.g. useCustomerStore's fetchMe) are called directly from
- * effects elsewhere in this app instead of inlining their setState calls.
+ * useIsAuthenticated()'s snapshot is "false" through hydration and only
+ * self-corrects a render later, so a redirect effect keyed off the hook alone
+ * can bounce an already-logged-in visitor to the login page. This reads the
+ * cookie directly, giving the true answer on the effect's very first run.
+ * `onResult` is a separate function so the caller's effect is a call to an
+ * external function (what keeps react-hooks/set-state-in-effect quiet).
  */
 export function checkAuthOnMount(audience: AuthAudience, onResult: (loggedIn: boolean) => void): void {
   onResult(isAuthenticated(audience));
+}
+
+const LEGACY_TOKEN_KEYS = [
+  "fs_customer_access_token",
+  "fs_customer_refresh_token",
+  "fs_staff_access_token",
+  "fs_staff_refresh_token",
+];
+
+/** Before F78 the JWTs lived in localStorage. Visitors who signed in under
+ * that version still have them there; remove them so a token that is no longer
+ * used is not left sitting where any injected script could read it. (Those
+ * visitors sign in once more — the old tokens are not exchanged.) */
+export function purgeLegacyTokens(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const key of LEGACY_TOKEN_KEYS) window.localStorage.removeItem(key);
+  } catch {
+    // storage unavailable (private mode / blocked): nothing to purge
+  }
 }
