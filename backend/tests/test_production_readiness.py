@@ -48,6 +48,20 @@ def test_unsafe_production_configuration_is_rejected(overrides):
         production_config(**overrides)
 
 
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_gateway_url_override_is_refused_in_real_environments(environment):
+    overrides = {"ENVIRONMENT": environment, "RAZORPAY_API_BASE_URL": "http://localhost:9999/v1"}
+    if environment == "staging":  # production-only checks aside, staging must refuse it too
+        overrides["RAZORPAY_KEY_ID"] = "rzp_test_synthetic"
+    with pytest.raises(ValidationError):
+        production_config(**overrides)
+
+
+def test_gateway_url_override_is_allowed_locally_for_the_e2e_fake():
+    settings = Settings(_env_file=None, ENVIRONMENT="local", RAZORPAY_API_BASE_URL="http://localhost:9999/v1")
+    assert settings.RAZORPAY_API_BASE_URL == "http://localhost:9999/v1"
+
+
 def test_readiness_checks_database_and_redis(client):
     response = client.get("/ready")
     assert response.status_code == 200

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { guestCheckoutUntilQuote } from "./support";
 
 // Needs the fixtures from backend/scripts/e2e_seed.py (product "E2E Silk Saree").
 const PRODUCT = "E2E Silk Saree";
@@ -40,21 +41,7 @@ test("robots.txt and sitemap.xml are served", async ({ request }) => {
 });
 
 test("guest can add to cart and place a cash-on-delivery order", async ({ page }) => {
-  await page.goto("/products/e2e-silk-saree");
-  await page.getByRole("button", { name: "Add to Cart" }).click();
-
-  await page.goto("/cart");
-  await expect(page.getByText(PRODUCT)).toBeVisible();
-  await page.getByRole("link", { name: "Proceed to Checkout" }).click();
-
-  await expect(page).toHaveURL(/\/checkout/);
-  await page.getByLabel("Phone number").fill("+919876543210");
-  await page.getByPlaceholder("Address line 1").fill("12 Test Street");
-  await page.getByPlaceholder("City").fill("Kovilpatti");
-  await page.locator("select").first().selectOption("Tamil Nadu");
-  await page.getByPlaceholder("Pincode").fill("628501");
-  await page.getByRole("button", { name: "Check delivery & get total" }).click();
-
+  await guestCheckoutUntilQuote(page);
   await page.getByLabel(/Cash on Delivery/).check();
   await page.getByRole("button", { name: "Place Order" }).click();
   await expect(page.getByRole("heading", { name: "Order placed" })).toBeVisible();

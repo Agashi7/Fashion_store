@@ -1,17 +1,10 @@
 import type { NextConfig } from "next";
+import { assertProductionApiBaseUrl } from "./src/lib/api-base-url";
 
 const isProd = process.env.NODE_ENV === "production";
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
-if (isProd) {
-  const configured = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!configured) throw new Error("NEXT_PUBLIC_API_BASE_URL is required for production builds");
-  const url = new URL(configured);
-  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("NEXT_PUBLIC_API_BASE_URL must be an HTTPS origin without a path or credentials");
-  }
-  if (configured.endsWith("/")) throw new Error("NEXT_PUBLIC_API_BASE_URL must not have a trailing slash");
-}
+if (isProd) assertProductionApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL, process.env.NEXT_E2E_ALLOW_LOCAL_API === "1");
 
 // Enforced now: only directives that cannot break a page that works today —
 // no framing (the admin panel must never be embeddable elsewhere), no

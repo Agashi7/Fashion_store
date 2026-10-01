@@ -30,3 +30,20 @@ def test_wrong_secret_rejected():
     body = b'{"event": "payment.captured"}'
     signature = hmac.new(b"wrong_secret", body, hashlib.sha256).hexdigest()
     assert gateway.verify_webhook_signature(payload_body=body, signature=signature) is False
+
+
+def test_gateway_posts_to_the_configured_base_url(monkeypatch):
+    seen = {}
+
+    class _Response:
+        def raise_for_status(self): ...
+        def json(self): return {"id": "order_x", "amount": 5000, "currency": "INR"}
+
+    def fake_post(url, **kwargs):
+        seen["url"] = url
+        return _Response()
+
+    monkeypatch.setattr("app.modules.payments.gateway.httpx.post", fake_post)
+    gateway = RazorpayGateway(key_id="k", key_secret="s", webhook_secret="w", base_url="http://fake.local/v1/")
+    assert gateway.create_order(amount_rupees=50, receipt="r").gateway_order_id == "order_x"
+    assert seen["url"] == "http://fake.local/v1/orders"

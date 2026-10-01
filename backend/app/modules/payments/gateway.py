@@ -105,9 +105,8 @@ class RazorpayGateway(PaymentGateway):
     are both a handful of lines, and doing it directly keeps this module's
     only dependency the one the rest of the app already has."""
 
-    _BASE_URL = "https://api.razorpay.com/v1"
-
-    def __init__(self, key_id: str, key_secret: str, webhook_secret: str):
+    def __init__(self, key_id: str, key_secret: str, webhook_secret: str, base_url: str = "https://api.razorpay.com/v1"):
+        self._BASE_URL = base_url.rstrip("/")
         self._key_id = key_id
         self._key_secret = key_secret
         self._webhook_secret = webhook_secret
@@ -179,4 +178,5 @@ def get_payment_gateway() -> PaymentGateway:
         key_id=settings.RAZORPAY_KEY_ID,
         key_secret=settings.RAZORPAY_KEY_SECRET,
         webhook_secret=settings.RAZORPAY_WEBHOOK_SECRET,
+        base_url=settings.RAZORPAY_API_BASE_URL,
     )

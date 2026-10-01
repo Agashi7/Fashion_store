@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
+    # Overridable ONLY outside staging/production — the e2e suite points it at
+    # a fake gateway (scripts/fake_razorpay.py). Real environments must talk
+    # to the real API, enforced below.
+    RAZORPAY_API_BASE_URL: str = "https://api.razorpay.com/v1"
 
     # --- WhatsApp Cloud API ---
     WHATSAPP_PHONE_NUMBER_ID: str = ""
@@ -163,6 +167,8 @@ class Settings(BaseSettings):
         # never something a real deployment should boot with.
         if self.ENVIRONMENT in ("staging", "production") and not self.CORS_ORIGINS:
             raise ValueError("CORS_ORIGINS must be set explicitly in staging/production")
+        if self.ENVIRONMENT in ("staging", "production") and self.RAZORPAY_API_BASE_URL != "https://api.razorpay.com/v1":
+            raise ValueError("RAZORPAY_API_BASE_URL may only be overridden outside staging/production")
         if self.ENVIRONMENT == "production":
             if self.DEBUG or self.SQL_ECHO:
                 raise ValueError("DEBUG and SQL_ECHO must be disabled in production")

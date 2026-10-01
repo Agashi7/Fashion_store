@@ -27,5 +27,7 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=moderate
       - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm test
       # No backend or Google Fonts connectivity needed to build a release.
       - run: npm run build
