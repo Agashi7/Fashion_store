@@ -21,3 +21,7 @@ frontend/.env*.local
 # --- OS / editor ---
 .DS_Store
 *.swp
+
+# local Redis snapshots
+dump.rdb
+*.rdb
