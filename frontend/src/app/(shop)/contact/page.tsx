@@ -5,7 +5,7 @@ import { connection } from "next/server";
 import { ContactForm } from "@/components/shop/ContactForm";
 import { StoreMapEmbed } from "@/components/shop/StoreMapEmbed";
 import { listActiveBanners } from "@/lib/api/banners";
-import { getPublicPage } from "@/lib/api/cms";
+import { getPublicPage, listPublishedPageSlugs } from "@/lib/api/cms";
 import { getPublicStoreContact } from "@/lib/api/settings";
 import { getT } from "@/lib/i18n/server";
 
@@ -30,10 +30,11 @@ export default async function ContactPage() {
   // a live production API or bake a temporary backend outage into the page.
   await connection();
   const { lang, t } = await getT();
-  const [page, contact, banners] = await Promise.all([
+  const [page, contact, banners, pages] = await Promise.all([
     getPublicPage("contact-us", lang),
     getPublicStoreContact(),
     listActiveBanners(),
+    listPublishedPageSlugs(),
   ]);
   const promoBanner = banners[0] ?? null;
 
@@ -83,8 +84,8 @@ export default async function ContactPage() {
             <ul className="mt-2 flex flex-col gap-1.5">
               {[
                 ["/account/orders", t("footer.track_order")],
-                ["/pages/return-policy", t("footer.returns")],
-                ["/pages/shipping-policy", t("footer.shipping")],
+                ...(pages.has("return-policy") ? [["/pages/return-policy", t("footer.returns")]] : []),
+                ...(pages.has("shipping-policy") ? [["/pages/shipping-policy", t("footer.shipping")]] : []),
               ].map(([href, label]) => (
                 <li key={href}>
                   <Link href={href} className="text-accent underline-offset-4 hover:underline">

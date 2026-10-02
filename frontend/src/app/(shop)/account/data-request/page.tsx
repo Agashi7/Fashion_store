@@ -7,6 +7,7 @@ import { errorMessage } from "@/lib/api/error-message";
 import { LOCALE } from "@/lib/i18n/lang";
 import { useLang, useT } from "@/lib/i18n/LangProvider";
 import type { MessageKey } from "@/lib/i18n/translate";
+import { formatDate } from "@/lib/format";
 
 const TYPE_LABEL: Record<DataRequestType, MessageKey> = {
   export: "priv.type_export",
@@ -105,7 +106,7 @@ function RequestRow({ request: r, onChanged }: { request: DataRequest; onChanged
   const t = useT();
   const lang = useLang();
   const dateFormat = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALE[lang], { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+    formatDate(iso, LOCALE[lang]);
   const [busy, setBusy] = useState<"cancel" | "download" | null>(null);
   const [error, setError] = useState<string | null>(null);
 

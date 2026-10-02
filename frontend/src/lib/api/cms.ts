@@ -26,3 +26,17 @@ export async function getPublicPage(slug: string, lang: "en" | "ta" = "en"): Pro
   if (!res.ok) throw new Error(`GET /pages/${slug} failed: ${res.status}`);
   return res.json() as Promise<CmsPage>;
 }
+
+/** Slugs of the policy pages that exist (F83). The footer and the Contact
+ * page link only to these, instead of to fixed slugs that 404 on a store
+ * that hasn't written them yet. Fails soft: on an API error the links are
+ * hidden rather than taking the whole page down with them. */
+export async function listPublishedPageSlugs(): Promise<Set<string>> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/pages`, { next: { revalidate: REVALIDATE_SECONDS } });
+    if (!res.ok) return new Set();
+    return new Set((await res.json()) as string[]);
+  } catch {
+    return new Set();
+  }
+}

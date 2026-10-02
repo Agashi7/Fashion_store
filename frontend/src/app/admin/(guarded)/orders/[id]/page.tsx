@@ -10,7 +10,7 @@ import {
 } from "@/lib/api/admin-orders";
 import type { AdminDocument, CourierAssignInput, Order, OrderStatus } from "@/lib/api/admin-orders";
 import { errorMessage } from "@/lib/api/error-message";
-import { OrderStatusPill } from "@/components/admin/OrderStatusPill";
+import { OrderStatusPill, PAYMENT_STATUS_LABEL } from "@/components/admin/OrderStatusPill";
 import { formatDateTime, formatInr, isPhoneLike, paymentTypeLabel } from "@/lib/format";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -117,7 +117,16 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
               <span>Payment</span>
               <span>
                 {order.payment_type ? paymentTypeLabel(order.payment_type) : "—"}
-                {order.payment_status ? ` · ${order.payment_status.replace(/_/g, " ")}` : ""}
+                {order.payment_status
+                  ? ` · ${
+                      order.payment_status === "pending" && order.payment_type === "cod"
+                        ? // Unpaid COD is the normal state until the courier collects.
+                          order.status === "delivered"
+                          ? "awaiting cash collection"
+                          : "due on delivery"
+                        : (PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status).toLowerCase()
+                    }`
+                  : ""}
               </span>
             </div>
           </div>

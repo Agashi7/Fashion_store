@@ -23,35 +23,40 @@ export function formatInr(amount: number): string {
 // the browser, and a viewer-local zone would differ between the two and
 // cause a hydration mismatch — and the store's day is an IST day anyway.
 const TZ = "Asia/Kolkata";
-const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: TZ });
-const dayMonthFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: TZ });
-const dateTimeFmt = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-  timeZone: TZ,
-});
+type DateStyle = "date" | "dayMonth" | "dateTime";
+const DATE_OPTIONS: Record<DateStyle, Intl.DateTimeFormatOptions> = {
+  date: { day: "numeric", month: "short", year: "numeric", timeZone: TZ },
+  dayMonth: { day: "numeric", month: "short", timeZone: TZ },
+  dateTime: { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: TZ },
+};
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function fmt(style: DateStyle, locale: string): Intl.DateTimeFormat {
+  const key = `${locale}|${style}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, DATE_OPTIONS[style]);
+    formatters.set(key, f);
+  }
+  return f;
+}
 
 // en-IN abbreviates September as "Sept" — the one four-letter month, which
 // misaligns columns and chart axes. Every other month is three letters.
 const threeLetterMonths = (text: string) => text.replace("Sept", "Sep");
 
-/** "1 Oct 2026" */
-export function formatDate(value: string | Date): string {
-  return threeLetterMonths(dateFmt.format(new Date(value)));
+/** "1 Oct 2026". `locale` defaults to en-IN; the storefront passes ta-IN for Tamil. */
+export function formatDate(value: string | Date, locale = "en-IN"): string {
+  return threeLetterMonths(fmt("date", locale).format(new Date(value)));
 }
 
 /** "1 Oct" — for chart axes and compact rows. */
-export function formatDayMonth(value: string | Date): string {
-  return threeLetterMonths(dayMonthFmt.format(new Date(value)));
+export function formatDayMonth(value: string | Date, locale = "en-IN"): string {
+  return threeLetterMonths(fmt("dayMonth", locale).format(new Date(value)));
 }
 
-/** "1 Oct 2026, 6:03 pm" */
-export function formatDateTime(value: string | Date): string {
-  return threeLetterMonths(dateTimeFmt.format(new Date(value)));
+/** "1 Oct 2026, 6:03 pm" — never seconds, never an ambiguous 1/10/2026. */
+export function formatDateTime(value: string | Date, locale = "en-IN"): string {
+  return threeLetterMonths(fmt("dateTime", locale).format(new Date(value)));
 }
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {

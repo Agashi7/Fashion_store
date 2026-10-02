@@ -77,6 +77,25 @@ function resourceLabel(entry: AuditLogEntry): string {
   return entry.entity_id;
 }
 
+// Raw codes ("staff.login_success", "cms_page") read like log output; the
+// table shows them as words (F83). Filters still send the raw values.
+const ENTITY_LABELS: Record<string, string> = { cms_page: "Policy page", store_settings: "Store settings", cod_remittance: "COD remittance" };
+function humanize(code: string): string {
+  const words = code.replace(/[._]/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+function entityLabel(entityType: string): string {
+  return ENTITY_LABELS[entityType] ?? humanize(entityType);
+}
+/** "staff.login_success" → "Login success" (the entity is its own column). */
+function actionLabel(action: string): string {
+  const dot = action.indexOf(".");
+  return humanize(dot >= 0 ? action.slice(dot + 1) : action);
+}
+function shortId(id: string): string {
+  return `#${id.slice(0, 8).toUpperCase()}`;
+}
+
 // Owner-only on the backend (require_owner) — a read-only trail of
 // every staff-attributed write across the admin app (coupon changes,
 // store settings, order status transitions, banner/CMS edits, COD
@@ -245,7 +264,7 @@ export default function AuditLogPage() {
             <option value="">All resource types</option>
             {facets?.entity_types.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {entityLabel(t)}
               </option>
             ))}
           </select>
@@ -257,7 +276,7 @@ export default function AuditLogPage() {
             <option value="">All actions</option>
             {facets?.actions.map((a) => (
               <option key={a} value={a}>
-                {a}
+                {a.includes(".") ? `${entityLabel(a.slice(0, a.indexOf(".")))}: ${actionLabel(a).toLowerCase()}` : actionLabel(a)}
               </option>
             ))}
           </select>
@@ -366,15 +385,12 @@ export default function AuditLogPage() {
                         <td className="px-4 py-3 text-ink">{staffNames[entry.staff_id] ?? entry.staff_id}</td>
                         <td className="px-4 py-3">
                           <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${OPERATION_STYLE[op]}`}>
-                            {entry.action}
+                            {actionLabel(entry.action)}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-ink-soft">{entry.entity_type}</td>
+                        <td className="px-4 py-3 text-ink-soft">{entityLabel(entry.entity_type)}</td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-col">
-                            <span className="text-ink">{resourceLabel(entry)}</span>
-                            <span className="font-mono text-[11px] text-ink-soft">{entry.entity_id}</span>
-                          </div>
+                          <ResourceCell entry={entry} />
                         </td>
                         <td className="px-4 py-3 text-xs text-ink-soft">{hasDiff ? (isExpanded ? "▲" : "▼") : ""}</td>
                       </tr>
@@ -428,13 +444,13 @@ function AuditRowCard({
     <li className="rounded-lg border border-line text-sm">
       <button type="button" onClick={onToggle} disabled={!hasDiff} className="flex w-full flex-col gap-1.5 p-3 text-left disabled:cursor-default">
         <div className="flex items-center justify-between gap-2">
-          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${OPERATION_STYLE[op]}`}>{entry.action}</span>
+          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${OPERATION_STYLE[op]}`}>{actionLabel(entry.action)}</span>
           {hasDiff && <span className="text-xs text-ink-soft">{isExpanded ? "▲" : "▼"}</span>}
         </div>
-        <span className="text-ink">{resourceLabel(entry)}</span>
+        <ResourceCell entry={entry} />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
           <span>
-            {staffName} · {entry.entity_type}
+            {staffName} · {entityLabel(entry.entity_type)}
           </span>
           <span>
             {formatDateTime(entry.created_at)}
@@ -454,5 +470,21 @@ function AuditRowCard({
         </div>
       )}
     </li>
+  );
+}
+
+/** A readable name when the change recorded one, with a short id beside it;
+ * otherwise just the short id (the full one is in its tooltip). It used to
+ * print the full 36-character id twice. */
+function ResourceCell({ entry }: { entry: AuditLogEntry }) {
+  const label = resourceLabel(entry);
+  const named = label !== entry.entity_id;
+  return (
+    <div className="flex flex-col">
+      {named && <span className="text-ink">{label}</span>}
+      <span className="font-mono text-[11px] text-ink-soft" title={entry.entity_id}>
+        {shortId(entry.entity_id)}
+      </span>
+    </div>
   );
 }

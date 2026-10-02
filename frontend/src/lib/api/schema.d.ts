@@ -1875,6 +1875,28 @@ export interface paths {
         patch: operations["admin_update_page_api_v1_pages_admin__slug__patch"];
         trace?: never;
     };
+    "/api/v1/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Published Page Slugs
+         * @description F83 — the slugs that exist, so the storefront links only to policy
+         *     pages the owner has actually written (its footer used to link to five
+         *     fixed slugs, which were 404s on a store that hadn't added them yet).
+         */
+        get: operations["list_published_page_slugs_api_v1_pages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pages/{slug}": {
         parameters: {
             query?: never;
@@ -8313,6 +8335,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_published_page_slugs_api_v1_pages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
         };

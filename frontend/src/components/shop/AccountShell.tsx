@@ -73,12 +73,15 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      <aside className="flex shrink-0 flex-col gap-4 rounded-lg border border-line bg-surface p-5 lg:w-64">
-        <div className="flex flex-col items-center gap-2 border-b border-line pb-4 text-center">
+      {/* Phone: a compact profile row and a one-line, swipeable menu, so the
+          page the shopper opened starts on the first screen (the full card
+          and stacked menu used to fill it). Desktop: the sidebar as before. */}
+      <aside className="flex shrink-0 flex-col gap-3 rounded-lg border border-line bg-surface p-3 lg:w-64 lg:gap-4 lg:p-5">
+        <div className="flex items-center gap-3 lg:flex-col lg:gap-2 lg:border-b lg:border-line lg:pb-4 lg:text-center">
           <CustomerAvatar
             name={customer?.name ?? null}
             avatarUrl={customer?.avatar_url ?? null}
-            size={72}
+            size={56}
             editable
             isSaving={isSavingAvatar}
             onUpload={(file) => saveAvatar(file)}
@@ -89,16 +92,19 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
               previously reverted the button with zero feedback — the
               store already captured the error, nothing rendered it. */}
           {avatarError && <p className="text-xs text-danger">{avatarError}</p>}
-          <span className="text-sm font-semibold text-ink">{customer?.name || t("acct.your_account")}</span>
-          <span className="text-xs text-ink-soft">{customer?.phone}</span>
+          <div className="flex min-w-0 flex-col lg:items-center">
+            <span className="truncate text-sm font-semibold text-ink">{customer?.name || t("acct.your_account")}</span>
+            <span className="text-xs text-ink-soft">{customer?.phone}</span>
+          </div>
         </div>
 
-        <nav className="flex flex-col gap-1">
+        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
           {NAV_ITEMS.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className={`rounded-md px-3 py-2 text-sm ${
+              aria-current={pathname === item.href ? "page" : undefined}
+              className={`whitespace-nowrap rounded-md px-3 py-2 text-sm ${
                 pathname === item.href ? "bg-accent text-accent-ink" : "text-ink-soft hover:bg-bg"
               }`}
             >
@@ -108,7 +114,7 @@ export function AccountShell({ children, initialCustomer = null }: { children: R
           <button
             type="button"
             onClick={handleLogout}
-            className="rounded-md px-3 py-2 text-left text-sm text-ink-soft hover:bg-bg"
+            className="whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-ink-soft hover:bg-bg"
           >
             {t("acct.logout")}
           </button>

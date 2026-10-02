@@ -11,7 +11,8 @@ test.describe("Tamil storefront", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "ta");
     await expect(page.getByPlaceholder("புடவைகள், குர்தாக்கள் தேடுங்கள்...")).toBeVisible();
     await expect(page.getByRole("heading", { name: "பொருட்கள்" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "எங்கள் கதை" })).toBeVisible(); // footer
+    // Footer (Contact is always linked; policy pages only once written, F83).
+    await expect(page.locator("footer").getByRole("link", { name: ta["footer.contact"] })).toBeVisible();
   });
 
   test("an unknown ?lang value is ignored", async ({ page, context }) => {

@@ -1,6 +1,6 @@
 import type { WalletStatement } from "@/lib/api/wallet";
 import { serverGet } from "@/lib/api/server";
-import { formatInr } from "@/lib/format";
+import { formatDateTime, formatInr } from "@/lib/format";
 import { LOCALE } from "@/lib/i18n/lang";
 import { getT } from "@/lib/i18n/server";
 
@@ -31,7 +31,7 @@ export default async function WalletPage() {
                   <li key={entry.id} className="flex items-center justify-between rounded-lg border border-line bg-surface p-3 text-sm">
                     <div className="flex flex-col gap-0.5">
                       <span className="text-ink">{entry.reason}</span>
-                      <span className="text-xs text-ink-soft">{new Date(entry.created_at).toLocaleString(LOCALE[lang], { timeZone: "Asia/Kolkata" })}</span>
+                      <span className="text-xs text-ink-soft">{formatDateTime(entry.created_at, LOCALE[lang])}</span>
                     </div>
                     <span className={`font-semibold ${entry.type === "credit" ? "text-good" : "text-danger"}`}>
                       {entry.type === "credit" ? "+" : "−"}

@@ -159,6 +159,14 @@ def admin_update_page(
     return CmsPageAdminOut.model_validate(page)
 
 
+@router.get("/pages", response_model=list[str])
+def list_published_page_slugs(db: Session = Depends(get_db)) -> list[str]:
+    """F83 — the slugs that exist, so the storefront links only to policy
+    pages the owner has actually written (its footer used to link to five
+    fixed slugs, which were 404s on a store that hadn't added them yet)."""
+    return [page.slug for page in service.list_pages_admin(db)]
+
+
 @router.get("/pages/{slug}", response_model=CmsPagePublicOut)
 def get_page(slug: str, db: Session = Depends(get_db), lang: Language = Query(default="en")) -> CmsPagePublicOut:
     return service.get_public_page(db, slug, lang)

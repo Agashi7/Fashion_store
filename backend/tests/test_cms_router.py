@@ -86,6 +86,20 @@ def test_cms_page_admin_endpoints_require_staff_auth(client, db_session):
     assert resp.status_code == 401
 
 
+def test_public_page_slug_list_shows_only_pages_that_exist(client, db_session):
+    """F83 — the storefront footer links only to these."""
+    assert client.get("/api/v1/pages").json() == []
+    token = _staff_token(db_session, phone="+919444500003")
+    client.post(
+        "/api/v1/pages/admin",
+        json={"slug": "return-policy", "title_en": "Returns", "content_en": "Seven days."},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    resp = client.get("/api/v1/pages")
+    assert resp.status_code == 200
+    assert resp.json() == ["return-policy"]
+
+
 def test_public_page_not_found_returns_404(client, db_session):
     resp = client.get("/api/v1/pages/does-not-exist")
     assert resp.status_code == 404

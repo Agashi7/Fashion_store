@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { cancelOrder, getOrder, requestReturn } from "@/lib/api/orders";
 import type { Order, ReturnReason } from "@/lib/api/orders";
 import { errorMessage } from "@/lib/api/error-message";
-import { formatInr } from "@/lib/format";
+import { formatDateTime, formatInr } from "@/lib/format";
 import { LOCALE } from "@/lib/i18n/lang";
 import { useLang, useT } from "@/lib/i18n/LangProvider";
 import { ORDER_STATUS_KEY } from "@/lib/i18n/order-status";
@@ -63,12 +63,26 @@ export function OrderDetailView({ id, initialOrder }: { id: string; initialOrder
     return <p className="text-sm text-ink-soft">{error ?? t("common.loading")}</p>;
   }
 
+  const locale = LOCALE[lang];
+  const address = order.shipping_address;
+  const paymentKey: MessageKey | null =
+    order.payment_type === "cod"
+      ? "acct.pay_cod"
+      : order.payment_type === "prepaid_full"
+        ? "acct.pay_online"
+        : order.payment_type === "cod_token_advance"
+          ? "acct.pay_cod_advance"
+          : null;
+
   return (
     <div className="flex max-w-2xl flex-col gap-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-ink">
-          {t("co.order_label")} <span className="font-mono">{order.id.slice(0, 8)}</span>
-        </h1>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <h1 className="text-lg font-semibold text-ink">
+            {t("co.order_label")} <span className="font-mono">{order.id.slice(0, 8)}</span>
+          </h1>
+          <span className="text-xs text-ink-soft">{t("acct.placed_on", { date: formatDateTime(order.created_at, locale) })}</span>
+        </div>
         <span className="rounded-full border border-line px-2.5 py-1 text-xs text-ink-soft">
           {ORDER_STATUS_KEY[order.status] ? t(ORDER_STATUS_KEY[order.status]) : order.status}
         </span>
@@ -117,13 +131,57 @@ export function OrderDetailView({ id, initialOrder }: { id: string; initialOrder
             <span>−{formatInr(order.discount)}</span>
           </div>
         )}
-        <div className="flex justify-between text-ink-soft">
-          <span>{t("acct.tax")}</span>
-          <span>{formatInr(order.cgst_amount + order.sgst_amount + order.igst_amount)}</span>
-        </div>
+        {(order.tax_type === "inter_state"
+          ? [["IGST", order.igst_amount]]
+          : [["CGST", order.cgst_amount], ["SGST", order.sgst_amount]]
+        ).map(([label, amount]) => (
+          <div key={label as string} className="flex justify-between text-ink-soft">
+            <span>{label}</span>
+            <span>{formatInr(amount as number)}</span>
+          </div>
+        ))}
         <div className="mt-1 flex justify-between border-t border-line pt-1 text-base font-semibold text-ink">
           <span>{t("co.total")}</span>
           <span>{formatInr(order.total)}</span>
+        </div>
+        {order.wallet_amount_used > 0 && (
+          <div className="flex justify-between text-xs text-ink-soft">
+            <span>{t("acct.paid_from_wallet")}</span>
+            <span>−{formatInr(order.wallet_amount_used)}</span>
+          </div>
+        )}
+        {paymentKey && (
+          <div className="mt-1 flex justify-between text-xs text-ink-soft">
+            <span>{t("acct.payment")}</span>
+            <span>{t(paymentKey)}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="rounded-lg border border-line bg-surface p-4 text-sm">
+          <h2 className="mb-1.5 font-medium text-ink">{t("co.delivery_address")}</h2>
+          <p className="text-ink-soft">
+            {address.line1}
+            {address.line2 ? `, ${address.line2}` : ""}
+            {address.landmark ? ` (${address.landmark})` : ""}, {address.city}, {address.state} — {address.pincode}
+          </p>
+        </div>
+        <div className="rounded-lg border border-line bg-surface p-4 text-sm">
+          <h2 className="mb-1.5 font-medium text-ink">{t("acct.tracking")}</h2>
+          {order.courier_partner ? (
+            <div className="flex flex-col gap-0.5 text-ink-soft">
+              <span className="text-ink">{order.courier_partner}</span>
+              {(order.tracking_number || order.awb_number) && (
+                <span>
+                  {t("acct.tracking_number")}:{" "}
+                  <span className="select-all font-mono text-ink">{order.tracking_number || order.awb_number}</span>
+                </span>
+              )}
+            </div>
+          ) : (
+            <p className="text-ink-soft">{t("acct.tracking_pending")}</p>
+          )}
         </div>
       </div>
 
@@ -131,9 +189,9 @@ export function OrderDetailView({ id, initialOrder }: { id: string; initialOrder
         <h2 className="font-medium text-ink">{t("acct.status_history")}</h2>
         <ul className="flex flex-col gap-1 text-ink-soft">
           {order.status_history.map((log, i) => (
-            <li key={i} className="flex justify-between">
+            <li key={i} className="flex justify-between gap-3">
               <span>{ORDER_STATUS_KEY[log.status] ? t(ORDER_STATUS_KEY[log.status]) : log.status}</span>
-              <span>{new Date(log.changed_at).toLocaleString(LOCALE[lang], { timeZone: "Asia/Kolkata" })}</span>
+              <span className="shrink-0">{formatDateTime(log.changed_at, locale)}</span>
             </li>
           ))}
         </ul>

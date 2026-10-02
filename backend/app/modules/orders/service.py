@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException, status
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -282,16 +282,21 @@ def _resolve_or_create_address(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
         return resolved
     if address:
+        # An address typed at checkout is saved to the customer's book. It was
+        # labelled "Checkout", which then showed in their Addresses page as if
+        # it were a place; "Home" is the same default the address form uses,
+        # and the first address someone saves becomes their default.
+        has_addresses = db.scalar(select(func.count()).select_from(Address).where(Address.customer_id == customer_id))
         resolved = Address(
             customer_id=customer_id,
-            label="Checkout",
+            label="Home",
             line1=address.line1,
             line2=address.line2,
             landmark=address.landmark,
             city=address.city,
             state=address.state,
             pincode=address.pincode,
-            is_default=False,
+            is_default=not has_addresses,
         )
         db.add(resolved)
         db.flush()

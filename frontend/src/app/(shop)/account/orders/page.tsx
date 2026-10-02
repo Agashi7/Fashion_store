@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Order } from "@/lib/api/orders";
 import { serverGet } from "@/lib/api/server";
-import { formatInr } from "@/lib/format";
+import { formatDate, formatInr } from "@/lib/format";
 import { LOCALE } from "@/lib/i18n/lang";
 import { ORDER_STATUS_KEY } from "@/lib/i18n/order-status";
 import { getT } from "@/lib/i18n/server";
@@ -25,7 +25,7 @@ export default async function OrdersPage() {
             >
               <div className="flex flex-col gap-0.5">
                 <span className="font-mono text-ink">{order.id.slice(0, 8)}</span>
-                <span className="text-xs text-ink-soft">{new Date(order.created_at).toLocaleDateString(LOCALE[lang], { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}</span>
+                <span className="text-xs text-ink-soft">{formatDate(order.created_at, LOCALE[lang])}</span>
               </div>
               <span className="rounded-full border border-line px-2.5 py-1 text-xs text-ink-soft">
                 {ORDER_STATUS_KEY[order.status] ? t(ORDER_STATUS_KEY[order.status]) : order.status}

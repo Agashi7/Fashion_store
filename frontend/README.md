@@ -5979,6 +5979,44 @@ Tests: unit +2 assertions groups (Sep, phone-like names); e2e +3 (header stays
 one row with a cart badge and in Tamil, checkout total shown once, guest/COD
 wording in the orders table).
 
+## Architecture notes (Phase F83 — Account pages, Tamil and dark-mode admin review)
+
+From a screenshot pass over the screens not reviewed before: the customer
+account area (English, Tamil, dark, phone), Tamil across the storefront, and
+every admin page in dark mode.
+
+- **Customer order page** now shows the delivery address, payment method,
+  courier and tracking number (the API already returned them; the page never
+  showed them), the CGST/SGST or IGST split, wallet money used, and "Placed …".
+- **Dates on account pages** use the shared helpers, now locale-aware
+  (`formatDate(value, locale)` etc. in `lib/format.ts`): "2 Oct 2026, 9:15 am",
+  not "2/10/2026, 9:15:11 am"; Tamil uses ta-IN.
+- **Addresses typed at checkout** are saved as "Home" (was "Checkout"), and the
+  first one becomes the default (`orders/service.py`).
+- **Account menu on a phone** is a compact profile row and a one-line,
+  swipeable menu, so the opened page starts on the first screen.
+- **Policy-page links** (footer, Contact quick links) appear only for pages the
+  owner has written, via a new public `GET /pages` (slug list). They were 404s
+  on a store that had not added them; an empty Company column is hidden.
+- **Unknown addresses** render the 404 inside the shop layout (header, search,
+  footer) instead of a bare page.
+- **Price filter** has short visible Min/Max labels with ₹ in the box; the
+  Tamil placeholders were clipped to a letter.
+- **Audit log** shows actions and resource types as words ("Login success",
+  "Policy page") and a short id once, instead of the full id twice.
+- **Admin order detail**: unpaid COD reads "due on delivery" / "awaiting cash
+  collection" rather than "pending".
+
+Not changed: product names, banner titles and wallet reasons stay in whatever
+language the owner wrote them; state names stay English (they are also the
+stored address values).
+
+Tests: backend +2 (address label/default, page slug list; 921 total); e2e +5
+(`account.spec.ts`: order page details and readable dates, tracking after the
+courier is assigned, "Home" address label, phone account menu, footer policy
+links, 404 with header) and one i18n assertion updated for the new footer.
+73 e2e specs pass.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7922,3 +7960,4 @@ wording in the orders table).
 - [x] **F80 — Admin/staff UI pass**: owner-only notice, staff workload dashboard, consistent money/dates and labelled revenue, working topbar search, responsive charts, order detail/new product layouts, admin sign-in redesign, phone fixes (filters, checkout overflow). 919 backend tests, 76 unit tests, 66 e2e specs.
 - [x] **F81 — Palette**: peacock teal and copper, light and dark, chosen from four live previews.
 - [x] **F82 — Rating fixes**: checkout total, customer labels, guest names, COD wording, one-row phone header, admin orders on phone, raw values, Contact side column.
+- [x] **F83 — Account/Tamil/dark review fixes**: customer order details and tracking, readable dates, address label, phone account menu, policy links only when written, 404 with header, price filter, audit log wording.

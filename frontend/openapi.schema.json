@@ -6311,6 +6311,32 @@
                 }
             }
         },
+        "/api/v1/pages": {
+            "get": {
+                "tags": [
+                    "cms"
+                ],
+                "summary": "List Published Page Slugs",
+                "description": "F83 \u2014 the slugs that exist, so the storefront links only to policy\npages the owner has actually written (its footer used to link to five\nfixed slugs, which were 404s on a store that hadn't added them yet).",
+                "operationId": "list_published_page_slugs_api_v1_pages_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "type": "array",
+                                    "title": "Response List Published Page Slugs Api V1 Pages Get"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/pages/{slug}": {
             "get": {
                 "tags": [

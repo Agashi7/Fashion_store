@@ -489,3 +489,23 @@ def test_wallet_reduces_cod_token_advance_when_it_partially_covers_the_order(db_
     assert payment.payment_type == PaymentType.COD_TOKEN_ADVANCE
     assert float(payment.amount) == payable  # capped below the usual Rs 50 advance
     assert order.status == OrderStatus.PLACED  # still awaiting that (small) advance
+
+
+def test_an_address_typed_at_checkout_is_saved_as_home_and_first_becomes_default(db_session):
+    """F83 — it used to be saved with the label "Checkout", which then showed
+    in the customer's address book as though it were a place."""
+    from app.modules.customers.models import Address
+
+    _seed_pincode(db_session)
+    product = _seed_product(db_session, stock=5)
+    customer = _make_customer(db_session, phone="+919555500077")
+
+    _place(db_session, _cart_with_item(db_session, customer, product.variants[0]), customer)
+    _place(
+        db_session, _cart_with_item(db_session, customer, product.variants[0]), customer,
+        address=dict(line1="7 Second St", city="Kovilpatti", state="Tamil Nadu", pincode="628501"),
+    )
+
+    saved = db_session.query(Address).filter_by(customer_id=customer.id).order_by(Address.line1).all()
+    assert [a.label for a in saved] == ["Home", "Home"]
+    assert [a.line1 for a in saved if a.is_default] == ["12 Main St"]

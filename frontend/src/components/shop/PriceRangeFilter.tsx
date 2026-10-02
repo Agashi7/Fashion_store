@@ -20,38 +20,38 @@ export async function PriceRangeFilter({
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-ink">{t("plp.price")}</h3>
-      <form action="/products" className="flex items-center gap-2">
+      {/* Visible short labels above the boxes, ₹ inside: the old in-box
+          placeholders ("Min ₹") were clipped to a letter or two in Tamil in
+          the 220px sidebar. The full names stay as each input's label. */}
+      <form action="/products" className="grid grid-cols-2 gap-2">
         {hiddenParams.map(([key, value]) => (
           <input key={key} type="hidden" name={key} value={value} />
         ))}
-        <label className="sr-only" htmlFor="min_price">
-          {t("plp.min_price_label")}
-        </label>
-        <input
-          id="min_price"
-          type="number"
-          name="min_price"
-          min={0}
-          placeholder={t("plp.min_placeholder")}
-          defaultValue={minPrice}
-          className="w-full min-w-0 rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-        />
-        <span className="text-ink-soft">–</span>
-        <label className="sr-only" htmlFor="max_price">
-          {t("plp.max_price_label")}
-        </label>
-        <input
-          id="max_price"
-          type="number"
-          name="max_price"
-          min={0}
-          placeholder={t("plp.max_placeholder")}
-          defaultValue={maxPrice}
-          className="w-full min-w-0 rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-        />
+        {(
+          [
+            ["min_price", "plp.min_short", "plp.min_price_label", minPrice],
+            ["max_price", "plp.max_short", "plp.max_price_label", maxPrice],
+          ] as const
+        ).map(([name, shortKey, labelKey, value]) => (
+          <label key={name} className="flex min-w-0 flex-col gap-1 text-xs text-ink-soft">
+            <span aria-hidden="true">{t(shortKey)}</span>
+            <span className="relative">
+              <span aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm text-ink-soft">₹</span>
+              <input
+                id={name}
+                type="number"
+                name={name}
+                min={0}
+                aria-label={t(labelKey)}
+                defaultValue={value}
+                className="w-full min-w-0 rounded-md border border-line bg-bg py-1.5 pl-6 pr-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+            </span>
+          </label>
+        ))}
         <button
           type="submit"
-          className="shrink-0 rounded-md border border-line px-2.5 py-1.5 text-sm text-ink hover:border-accent"
+          className="col-span-2 rounded-md border border-line px-2.5 py-1.5 text-sm text-ink hover:border-accent"
         >
           {t("plp.go")}
         </button>

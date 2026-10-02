@@ -5,6 +5,7 @@ import { AccountLink } from "@/components/shop/AccountLink";
 import { VisitTracker } from "@/components/shop/VisitTracker";
 import { LanguageSwitcher } from "@/components/shop/LanguageSwitcher";
 import { getCategoryTree } from "@/lib/api/catalog";
+import { listPublishedPageSlugs } from "@/lib/api/cms";
 import { getT } from "@/lib/i18n/server";
 
 const MAX_NAV_CATEGORIES = 5;
@@ -36,7 +37,15 @@ async function navCategoriesOrNone(lang: "en" | "ta") {
 
 export default async function ShopLayout({ children }: { children: ReactNode }) {
   const { lang, t } = await getT();
-  const navCategories = await navCategoriesOrNone(lang);
+  const [navCategories, pages] = await Promise.all([navCategoriesOrNone(lang), listPublishedPageSlugs()]);
+  // Policy links appear only once the owner has written the page (F83).
+  const pageLink = (slug: string, label: string) =>
+    pages.has(slug) ? <FooterLink key={slug} href={`/pages/${slug}`}>{label}</FooterLink> : null;
+  const companyLinks = [
+    pageLink("about-us", t("footer.our_story")),
+    pageLink("privacy-policy", t("footer.privacy")),
+    pageLink("terms-of-service", t("footer.terms")),
+  ].filter(Boolean);
 
   return (
     <>
@@ -130,15 +139,11 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
           </FooterColumn>
           <FooterColumn title={t("footer.support")}>
             <FooterLink href="/account/orders">{t("footer.track_order")}</FooterLink>
-            <FooterLink href="/pages/return-policy">{t("footer.returns")}</FooterLink>
-            <FooterLink href="/pages/shipping-policy">{t("footer.shipping")}</FooterLink>
+            {pageLink("return-policy", t("footer.returns"))}
+            {pageLink("shipping-policy", t("footer.shipping"))}
             <FooterLink href="/contact">{t("footer.contact")}</FooterLink>
           </FooterColumn>
-          <FooterColumn title={t("footer.company")}>
-            <FooterLink href="/pages/about-us">{t("footer.our_story")}</FooterLink>
-            <FooterLink href="/pages/privacy-policy">{t("footer.privacy")}</FooterLink>
-            <FooterLink href="/pages/terms-of-service">{t("footer.terms")}</FooterLink>
-          </FooterColumn>
+          {companyLinks.length > 0 && <FooterColumn title={t("footer.company")}>{companyLinks}</FooterColumn>}
         </div>
         <div className="border-t border-line">
           <div className="mx-auto max-w-6xl px-4 py-4 text-center text-xs text-ink-soft">
