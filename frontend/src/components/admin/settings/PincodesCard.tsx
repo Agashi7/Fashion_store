@@ -80,7 +80,7 @@ export function PincodesCard({ pincodes, onChanged }: { pincodes: ServiceablePin
               <div className="flex flex-col gap-0.5">
                 <span className="font-mono text-ink">{pin.pincode}</span>
                 <span className="text-xs text-ink-soft">
-                  {pin.area_name ?? "—"} · {pin.standard_delivery_days}-day delivery
+                  {pin.area_name ?? "No area name"} · {pin.standard_delivery_days}-day delivery
                   {pin.cod_max_order_value_override != null ? ` · COD capped at ${INR.format(pin.cod_max_order_value_override)}` : ""}
                 </span>
               </div>

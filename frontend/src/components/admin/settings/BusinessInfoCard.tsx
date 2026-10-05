@@ -100,11 +100,11 @@ export function BusinessInfoCard({ settings, onSaved }: { settings: StoreSetting
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <ViewField label="Business name" value={settings.business_name} />
-          <ViewField label="GST number" value={settings.gst_number ?? "—"} />
+          <ViewField label="GST number" value={settings.gst_number} />
           <ViewField label="Home state" value={settings.home_state} />
           <ViewField label="Default GST rate" value={`${settings.default_tax_rate_percent}%`} />
           <div className="col-span-2 sm:col-span-4">
-            <ViewField label="Store address" value={settings.store_address ?? "—"} />
+            <ViewField label="Store address" value={settings.store_address} />
           </div>
         </div>
       )}

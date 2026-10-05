@@ -230,13 +230,13 @@ function OrdersQueue({ initialOrders }: { initialOrders: Order[] | null }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full gap-1 overflow-x-auto rounded-md border border-line bg-surface p-1 sm:w-auto">
+        <div className="flex w-full gap-0.5 overflow-x-auto rounded-md border border-line bg-surface p-1 sm:w-auto sm:gap-1">
           {STATUS_TABS.map((tab) => (
             <button
               key={tab.key}
               type="button"
               onClick={() => setStatusTab(tab.key)}
-              className={`flex-1 whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium sm:flex-none ${
+              className={`flex-1 whitespace-nowrap rounded px-1.5 py-1.5 text-[11px] font-medium min-[400px]:px-2 min-[400px]:text-xs sm:flex-none sm:px-3 ${
                 statusTab === tab.key ? "bg-accent text-accent-ink" : "text-ink-soft hover:text-ink"
               }`}
             >

@@ -51,11 +51,14 @@ export function SettingsCard({
   );
 }
 
-export function ViewField({ label, value }: { label: string; value: string }) {
+/** A read-only setting. An empty value reads "Not set yet" (muted) rather than a
+ * bare dash that could mean anything. */
+export function ViewField({ label, value }: { label: string; value: string | null | undefined }) {
+  const empty = value == null || value.trim() === "";
   return (
     <div className="flex flex-col gap-0.5">
       <span className="text-xs text-ink-soft">{label}</span>
-      <span className="text-sm text-ink">{value}</span>
+      <span className={`text-sm ${empty ? "text-ink-soft" : "text-ink"}`}>{empty ? "Not set yet" : value}</span>
     </div>
   );
 }

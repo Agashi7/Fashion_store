@@ -93,4 +93,14 @@ test.describe("guest and cash-on-delivery orders read naturally", () => {
     await expect(firstRow.getByText(/^Guest/)).toBeVisible();
     await expect(firstRow.getByText("Due on delivery")).toBeVisible();
   });
+
+  test("the customers list does not repeat 'Guest' in both the name and status columns", async ({ page }) => {
+    await adminLogin(page);
+    await page.goto("/admin/customers");
+    await page.waitForLoadState("networkidle");
+    const guestRow = page.locator("tbody tr").filter({ hasText: "Guest" }).first();
+    await expect(guestRow).toBeVisible();
+    await expect(guestRow.getByText("Guest", { exact: true })).toHaveCount(1); // the status only
+    await expect(guestRow.getByText("No name given")).toBeVisible();
+  });
 });

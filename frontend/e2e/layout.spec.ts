@@ -3,7 +3,7 @@ import { ADMIN_PASSWORD, adminLogin, guestCheckoutUntilQuote } from "./support";
 
 // Phone-width layout guards: a control wider than the screen makes the whole
 // page scroll sideways (a checkout State <select> once did exactly that).
-test.use({ viewport: { width: 390, height: 844 } });
+test.use({ viewport: { width: 360, height: 800 } }); // a common small Android width
 
 async function expectNoSidewaysScroll(page: import("@playwright/test").Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -72,4 +72,23 @@ test("checkout shows the total once when no wallet money is used", async ({ page
   await guestCheckoutUntilQuote(page);
   const summary = page.getByRole("heading", { name: "Order Summary" }).locator("..");
   await expect(summary.getByText("Total", { exact: true })).toHaveCount(1);
+});
+
+test("admin orders: all five status tabs are visible on a phone without scrolling the row", async ({ page }) => {
+  test.skip(!ADMIN_PASSWORD, "set E2E_ADMIN_PASSWORD to run the admin specs");
+  await adminLogin(page);
+  await page.goto("/admin/orders");
+  await page.waitForLoadState("networkidle");
+  const row = page.getByRole("button", { name: "All", exact: true }).locator("..");
+  const overflow = await row.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow, "the tab row must not need horizontal scrolling").toBeLessThanOrEqual(0);
+  await expect(page.getByRole("button", { name: "Cancelled" })).toBeInViewport({ ratio: 1 });
+});
+
+test("admin settings: an unset value says so instead of a bare dash", async ({ page }) => {
+  test.skip(!ADMIN_PASSWORD, "set E2E_ADMIN_PASSWORD to run the admin specs");
+  await adminLogin(page);
+  await page.goto("/admin/settings");
+  await expect(page.getByText("Not set yet").first()).toBeVisible();
+  await expect(page.locator("main").getByText(/^—$/)).toHaveCount(0);
 });

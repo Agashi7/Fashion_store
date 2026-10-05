@@ -6017,6 +6017,22 @@ courier is assigned, "Home" address label, phone account menu, footer policy
 links, 404 with header) and one i18n assertion updated for the new footer.
 73 e2e specs pass.
 
+## Architecture notes (Phase F84 — Three small admin UI items)
+
+- **Customers list** no longer shows "Guest" in both the Name and Status
+  columns: a customer with no name reads "No name given"; the Status column keeps
+  "Guest".
+- **Admin Orders on a phone**: the five status tabs now fit one row down to a
+  360px-wide screen (tighter padding and 11px text below 400px); the row still
+  scrolls as a fallback on anything narrower.
+- **Settings**: `ViewField` shows a muted "Not set yet" for an empty value
+  instead of a bare dash (GST number, store address, bank name, IFSC, account
+  number). A pincode with no area name reads "No area name".
+
+Tests: e2e +3 (no repeated "Guest", status tabs fit with no horizontal scroll at
+360px, "Not set yet" shown and no bare dashes); the phone-width layout specs now
+run at 360px instead of 390px.
+
 ## Phase status
 
 - [x] **F1 — Foundation**: Next.js 16 scaffold, Axios API client + silent
@@ -7961,3 +7977,4 @@ links, 404 with header) and one i18n assertion updated for the new footer.
 - [x] **F81 — Palette**: peacock teal and copper, light and dark, chosen from four live previews.
 - [x] **F82 — Rating fixes**: checkout total, customer labels, guest names, COD wording, one-row phone header, admin orders on phone, raw values, Contact side column.
 - [x] **F83 — Account/Tamil/dark review fixes**: customer order details and tracking, readable dates, address label, phone account menu, policy links only when written, 404 with header, price filter, audit log wording.
+- [x] **F84 — Small admin UI items**: no repeated "Guest", status tabs fit a 360px phone, "Not set yet" for empty settings.

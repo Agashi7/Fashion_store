@@ -12,7 +12,6 @@ import { listCustomers } from "@/lib/api/admin-customers";
 import type { CustomerListItem } from "@/lib/api/admin-customers";
 import { errorMessage } from "@/lib/api/error-message";
 import { formatInr } from "@/lib/format";
-import { CustomerName } from "@/components/admin/CustomerName";
 
 const PAGE_SIZE = 10;
 const DAY_LABEL = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
@@ -180,7 +179,7 @@ function Customers() {
                     className="flex flex-col gap-1.5 rounded-lg border border-line p-3 text-sm hover:border-accent"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <CustomerName name={customer.name} className="font-medium text-ink" />
+                      {customer.name ? <span className="font-medium text-ink">{customer.name}</span> : <span className="text-ink-soft">No name given</span>}
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.className}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-current" />
                         {status.label}
@@ -220,7 +219,7 @@ function Customers() {
                           sequential #CUST001 — this backend has never
                           assigned customers a sequential number. */}
                       <td className="px-4 py-3 font-mono text-xs text-ink-soft">#{customer.id.slice(0, 8).toUpperCase()}</td>
-                      <td className="px-4 py-3"><CustomerName name={customer.name} /></td>
+                      <td className="px-4 py-3">{customer.name ? <span className="text-ink">{customer.name}</span> : <span className="text-ink-soft">No name given</span>}</td>
                       <td className="px-4 py-3 text-ink-soft">{customer.phone}</td>
                       <td className="px-4 py-3 text-ink-soft">{customer.order_count}</td>
                       <td className="px-4 py-3 text-ink-soft">{formatInr(customer.lifetime_value)}</td>

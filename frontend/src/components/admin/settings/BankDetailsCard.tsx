@@ -74,9 +74,9 @@ export function BankDetailsCard({ settings, onSaved }: { settings: StoreSettings
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <ViewField label="Bank" value={masked?.bank_name ?? "—"} />
-          <ViewField label="Account number" value={masked?.account_number_masked ?? "No bank details on file yet"} />
-          <ViewField label="IFSC code" value={masked?.ifsc_code ?? "—"} />
+          <ViewField label="Bank" value={masked?.bank_name} />
+          <ViewField label="Account number" value={masked?.account_number_masked} />
+          <ViewField label="IFSC code" value={masked?.ifsc_code} />
         </div>
       )}
     </SettingsCard>
