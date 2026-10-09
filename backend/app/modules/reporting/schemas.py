@@ -50,6 +50,13 @@ class DashboardSummaryOut(BaseModel):
     today_orders_count: int
     today_revenue: float
     pending_to_pack_count: int
+    # The order pipeline the dashboard draws as a thread: Confirmed
+    # (`pending_to_pack_count`) -> Packed -> In transit -> Delivered. The
+    # first three are "right now" counts; delivered is a 7-day count, taken
+    # from the status log so it is when the order was delivered, not placed.
+    packed_count: int
+    in_transit_count: int
+    delivered_period_count: int
     low_stock_variants: list[LowStockVariantOut]
     top_selling_products: list[TopSellingProductOut]
 
@@ -152,6 +159,8 @@ class StaffWorkloadOut(BaseModel):
     to_pack_count: int
     packed_count: int
     out_for_delivery_count: int
+    # Shipped plus out for delivery: everything currently with the courier.
+    in_transit_count: int
     pending_returns_count: int
     pending_reviews_count: int
     unread_messages_count: int

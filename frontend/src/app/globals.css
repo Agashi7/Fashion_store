@@ -27,6 +27,9 @@
   --color-warn: #85560F;
   --color-warn-soft: #F4E7CE;
   --color-danger: #B3261E;
+  /* The zari thread of the admin order pipeline. Darker than the storefront's
+     copper so the thread and its beads clear 3:1 on the light surfaces. */
+  --color-zari: #A86A2B;
 }
 
 /* F20 — the admin topbar's theme toggle needs a real manual override,
@@ -49,6 +52,7 @@
     --color-warn: #E0A648;
     --color-warn-soft: #34290F;
     --color-danger: #E5766D;
+    --color-zari: #C98A4B;
   }
 }
 
@@ -65,6 +69,7 @@
   --color-warn: #E0A648;
   --color-warn-soft: #34290F;
   --color-danger: #E5766D;
+  --color-zari: #C98A4B;
 }
 
 /* Namespacing everything under --color-* here is what makes Tailwind
@@ -88,6 +93,7 @@
   --color-warn: var(--color-warn);
   --color-warn-soft: var(--color-warn-soft);
   --color-danger: var(--color-danger);
+  --color-zari: var(--color-zari);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   /* Storefront display face (F13) — `font-serif` rather than a bespoke
@@ -237,4 +243,89 @@ input[type="file"]::file-selector-button {
 }
 input[type="file"]::file-selector-button:hover {
   border-color: var(--color-accent);
+}
+
+
+/* Admin order pipeline (F85) ----------------------------------------------
+   Order counts as beads on a zari thread: Confirmed, Packed, In transit,
+   Delivered. Vertical by default (staff dashboard, and phones); the owner's
+   `responsive` layout lays the four stages out as a horizontal thread from
+   md up. The thread draws in once on load; reduced-motion users get it
+   drawn already (the global rule above collapses the animation). */
+.pipeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0 0 0 2.125rem;
+  list-style: none;
+}
+.pipeline::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-zari);
+  animation: pipeline-draw-y 900ms cubic-bezier(0.23, 1, 0.32, 1) 150ms backwards;
+}
+.pipeline-stage {
+  position: relative;
+}
+.pipeline-bead {
+  position: absolute;
+  left: -2.125rem;
+  top: 0.5rem;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-zari);
+  background: var(--color-surface);
+}
+.pipeline-stage[data-active="true"] .pipeline-bead {
+  background: var(--color-zari);
+}
+.pipeline-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+@media (min-width: 48rem) {
+  .pipeline[data-layout="responsive"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 1.5rem;
+    padding: 0;
+  }
+  .pipeline[data-layout="responsive"]::before {
+    top: 6px;
+    bottom: auto;
+    width: calc(75% + 18px);
+    height: 2px;
+    animation-name: pipeline-draw-x;
+  }
+  .pipeline[data-layout="responsive"] .pipeline-stage {
+    padding-top: 1.625rem;
+  }
+  .pipeline[data-layout="responsive"] .pipeline-bead {
+    left: 0;
+    top: 0;
+  }
+  .pipeline[data-layout="responsive"] .pipeline-row {
+    display: block;
+  }
+  .pipeline[data-layout="responsive"] .pipeline-row > :first-child {
+    display: block;
+  }
+}
+@keyframes pipeline-draw-y {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes pipeline-draw-x {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
 }

@@ -81,7 +81,7 @@
                     "settings"
                 ],
                 "summary": "Get Public Store Contact",
-                "description": "F19 \u2014 the Contact page's address text and its Google Maps embed\nboth read this rather than the Owner-only `/settings` (which also\ncarries GST and masked bank details).",
+                "description": "F19 — the Contact page's address text and its Google Maps embed\nboth read this rather than the Owner-only `/settings` (which also\ncarries GST and masked bank details).",
                 "operationId": "get_public_store_contact_api_v1_settings_public_get",
                 "responses": {
                     "200": {
@@ -234,7 +234,7 @@
                     "settings"
                 ],
                 "summary": "Check Serviceability",
-                "description": "Public \u2014 hit live from checkout Step 1 as soon as the pin code is\nentered (Module 2.6).",
+                "description": "Public — hit live from checkout Step 1 as soon as the pin code is\nentered (Module 2.6).",
                 "operationId": "check_serviceability_api_v1_pincodes__pincode__serviceability_get",
                 "parameters": [
                     {
@@ -438,7 +438,7 @@
                     "staff"
                 ],
                 "summary": "Workload",
-                "description": "F80 \u2014 the staff dashboard's data: what needs doing, never revenue\n(that stays owner-only under /reporting).",
+                "description": "F80 — the staff dashboard's data: what needs doing, never revenue\n(that stays owner-only under /reporting).",
                 "operationId": "workload_api_v1_staff_workload_get",
                 "responses": {
                     "200": {
@@ -465,7 +465,7 @@
                     "staff"
                 ],
                 "summary": "Change Own Password",
-                "description": "A pentest pass found no staff member \u2014 Owner included \u2014 had any\nway to rotate their own password; a leaked one had no fix short of\nthe Owner deactivating the whole account.",
+                "description": "A pentest pass found no staff member — Owner included — had any\nway to rotate their own password; a leaked one had no fix short of\nthe Owner deactivating the whole account.",
                 "operationId": "change_own_password_api_v1_staff_me_password_post",
                 "requestBody": {
                     "content": {
@@ -512,7 +512,7 @@
                     "staff"
                 ],
                 "summary": "Reset Staff Password",
-                "description": "Owner-only. No `before`/`after` password material in the audit\nrow \u2014 only that a reset happened, and by whom.",
+                "description": "Owner-only. No `before`/`after` password material in the audit\nrow — only that a reset happened, and by whom.",
                 "operationId": "reset_staff_password_api_v1_staff__staff_id__password_reset_post",
                 "security": [
                     {
@@ -1212,7 +1212,7 @@
                     "customers"
                 ],
                 "summary": "Logout",
-                "description": "Revokes the presented access token and, when supplied, its refresh\ntoken \u2014 until now a customer's only \"logout\" was deleting local\nstorage, leaving a copied token valid for its full lifetime. In cookie\nmode both tokens come from the cookies, and the cookies are cleared even\nif the tokens turn out to be dead already.",
+                "description": "Revokes the presented access token and, when supplied, its refresh\ntoken — until now a customer's only \"logout\" was deleting local\nstorage, leaving a copied token valid for its full lifetime. In cookie\nmode both tokens come from the cookies, and the cookies are cleared even\nif the tokens turn out to be dead already.",
                 "operationId": "logout_api_v1_customers_logout_post",
                 "requestBody": {
                     "content": {
@@ -1329,7 +1329,7 @@
                     "customers"
                 ],
                 "summary": "Upload Avatar",
-                "description": "F17 \u2014 same Cloudinary wrapper the product image editor already\nuses (app/core/media.py), scoped to this customer's own folder so\none shopper's upload can never collide with or overwrite another's.",
+                "description": "F17 — same Cloudinary wrapper the product image editor already\nuses (app/core/media.py), scoped to this customer's own folder so\none shopper's upload can never collide with or overwrite another's.",
                 "operationId": "upload_avatar_api_v1_customers_me_avatar_post",
                 "requestBody": {
                     "content": {
@@ -1400,7 +1400,7 @@
                     "customers"
                 ],
                 "summary": "Set Marketing Consent",
-                "description": "Module 7.3 \u2014 a dedicated action, deliberately not a field on the\ngeneric `PATCH /me` profile form: the DPDP Act's explicit-consent\nprinciple argues against a shopper's marketing opt-in changing as a\nside effect of, say, updating their name. Works both directions \u2014\ncapture (opted_in=True) and withdrawal (opted_in=False) are the same\nendpoint, matching Module 7.3's \"opt-in state ... can be withdrawn\nlater\".",
+                "description": "Module 7.3 — a dedicated action, deliberately not a field on the\ngeneric `PATCH /me` profile form: the DPDP Act's explicit-consent\nprinciple argues against a shopper's marketing opt-in changing as a\nside effect of, say, updating their name. Works both directions —\ncapture (opted_in=True) and withdrawal (opted_in=False) are the same\nendpoint, matching Module 7.3's \"opt-in state ... can be withdrawn\nlater\".",
                 "operationId": "set_marketing_consent_api_v1_customers_me_marketing_consent_post",
                 "requestBody": {
                     "content": {
@@ -1793,7 +1793,7 @@
                     "catalog"
                 ],
                 "summary": "Category Tree Admin",
-                "description": "Every category, active or not (F37).\n\n`/categories/tree` hardcodes `is_active` at every level \u2014 correct for\nthe storefront, but it meant the admin Categories page (which reads\nthat same endpoint *and* offers a deactivate toggle) made a category\nvanish the moment it was disabled, with no way left to re-enable it.\nSame one-way-door shape as the `GET /products` gap `GET\n/products/admin` closed in F7.",
+                "description": "Every category, active or not (F37).\n\n`/categories/tree` hardcodes `is_active` at every level — correct for\nthe storefront, but it meant the admin Categories page (which reads\nthat same endpoint *and* offers a deactivate toggle) made a category\nvanish the moment it was disabled, with no way left to re-enable it.\nSame one-way-door shape as the `GET /products` gap `GET\n/products/admin` closed in F7.",
                 "operationId": "category_tree_admin_api_v1_categories_admin_get",
                 "responses": {
                     "200": {
@@ -2166,7 +2166,7 @@
                     "catalog"
                 ],
                 "summary": "Product Facets",
-                "description": "F15 \u2014 real fabric/colour option lists with counts for the PLP\nsidebar. Registered ahead of `/products/{slug}` below for the same\nreason `/products/admin` is \u2014 that route would otherwise swallow a\nrequest for this literal path as slug=\"facets\".",
+                "description": "F15 — real fabric/colour option lists with counts for the PLP\nsidebar. Registered ahead of `/products/{slug}` below for the same\nreason `/products/admin` is — that route would otherwise swallow a\nrequest for this literal path as slug=\"facets\".",
                 "operationId": "product_facets_api_v1_products_facets_get",
                 "parameters": [
                     {
@@ -2316,7 +2316,7 @@
                     "catalog"
                 ],
                 "summary": "Admin List Products",
-                "description": "F7 (admin catalog UI) \u2014 separate from the public `GET /products`\nabove, which always excludes inactive products (a real gap for staff\nwho need to find and re-activate one). See service.admin_list_products.\nRegistered here, ahead of `/products/{slug}` below \u2014 that route would\notherwise swallow a request for this literal path as slug=\"admin\".\n\nF24 \u2014 wrapped in ProductAdminListOut (items/total/limit/offset): the\nbare list this used to return gave a paginating caller no way to know\nhow many products exist beyond the current page.",
+                "description": "F7 (admin catalog UI) — separate from the public `GET /products`\nabove, which always excludes inactive products (a real gap for staff\nwho need to find and re-activate one). See service.admin_list_products.\nRegistered here, ahead of `/products/{slug}` below — that route would\notherwise swallow a request for this literal path as slug=\"admin\".\n\nF24 — wrapped in ProductAdminListOut (items/total/limit/offset): the\nbare list this used to return gave a paginating caller no way to know\nhow many products exist beyond the current page.",
                 "operationId": "admin_list_products_api_v1_products_admin_get",
                 "security": [
                     {
@@ -2500,7 +2500,7 @@
                     "catalog"
                 ],
                 "summary": "Get Product Reviews",
-                "description": "Module 6.3 \u2014 approved reviews + the size-fit aggregation, kept as\nits own endpoint (not embedded in ProductDetailOut) so this module\ndoesn't need to import the reviews module's service/models directly \u2014\nonly this router does, the same layering reviews/router.py's own\nadmin/customer endpoints use.",
+                "description": "Module 6.3 — approved reviews + the size-fit aggregation, kept as\nits own endpoint (not embedded in ProductDetailOut) so this module\ndoesn't need to import the reviews module's service/models directly —\nonly this router does, the same layering reviews/router.py's own\nadmin/customer endpoints use.",
                 "operationId": "get_product_reviews_api_v1_products__slug__reviews_get",
                 "parameters": [
                     {
@@ -2600,7 +2600,7 @@
                     "catalog"
                 ],
                 "summary": "Export Catalog",
-                "description": "Module 9.2 \u2014 registered before `/products/admin/{product_id}` below:\nwithout that ordering, a request for this literal path would instead\nmatch the parameterized route with product_id=\"export.csv\".",
+                "description": "Module 9.2 — registered before `/products/admin/{product_id}` below:\nwithout that ordering, a request for this literal path would instead\nmatch the parameterized route with product_id=\"export.csv\".",
                 "operationId": "export_catalog_api_v1_products_admin_export_csv_get",
                 "responses": {
                     "200": {
@@ -2671,7 +2671,7 @@
                     "catalog"
                 ],
                 "summary": "Get Variant By Barcode",
-                "description": "Module 9.4 \u2014 staff scan/type a barcode during physical-shop\nreconciliation to see the matching online variant and its live stock.",
+                "description": "Module 9.4 — staff scan/type a barcode during physical-shop\nreconciliation to see the matching online variant and its live stock.",
                 "operationId": "get_variant_by_barcode_api_v1_products_admin_variants_by_barcode__barcode__get",
                 "security": [
                     {
@@ -2719,7 +2719,7 @@
                     "catalog"
                 ],
                 "summary": "Adjust Variant Stock",
-                "description": "Module 9.4 \u2014 records a physical-shop sale (delta<0) or a stock\ncorrection (delta>0) against the online count.",
+                "description": "Module 9.4 — records a physical-shop sale (delta<0) or a stock\ncorrection (delta>0) against the online count.",
                 "operationId": "adjust_variant_stock_api_v1_products_admin_variants__variant_id__adjust_stock_post",
                 "security": [
                     {
@@ -3483,7 +3483,7 @@
                     "cart"
                 ],
                 "summary": "Validate Stock",
-                "description": "STK-2 \u2014 called by the frontend before advancing past the cart page,\nso the shopper is warned before payment, never after.",
+                "description": "STK-2 — called by the frontend before advancing past the cart page,\nso the shopper is warned before payment, never after.",
                 "operationId": "validate_stock_api_v1_cart_validate_stock_get",
                 "security": [
                     {
@@ -3539,7 +3539,7 @@
                     "cart"
                 ],
                 "summary": "Checkout Quote",
-                "description": "Module 2.4 Step 4 / WP05-T29 \u2014 the shopper's final review, entirely\nrecomputed server-side from the DB (never from client-sent totals).",
+                "description": "Module 2.4 Step 4 / WP05-T29 — the shopper's final review, entirely\nrecomputed server-side from the DB (never from client-sent totals).",
                 "operationId": "checkout_quote_api_v1_cart_checkout_quote_post",
                 "security": [
                     {
@@ -3879,7 +3879,7 @@
                     "orders"
                 ],
                 "summary": "Admin List Orders",
-                "description": "Module 10.1 \u2014 WP08-T40 done-when: \"A COD-by-route query returns the\nright set\" \u2014 filter by payment_type=cod and pincode together to pull\nexactly that.",
+                "description": "Module 10.1 — WP08-T40 done-when: \"A COD-by-route query returns the\nright set\" — filter by payment_type=cod and pincode together to pull\nexactly that.",
                 "operationId": "admin_list_orders_api_v1_orders_admin_get",
                 "security": [
                     {
@@ -4004,7 +4004,7 @@
                     "orders"
                 ],
                 "summary": "Admin Create Manual Order",
-                "description": "Module 11.2 \u2014 a phone/WhatsApp order staff key in on a customer's\nbehalf. Registered here, ahead of `/{order_id}` further down, per this\nfile's own convention for literal `/admin/...` routes.",
+                "description": "Module 11.2 — a phone/WhatsApp order staff key in on a customer's\nbehalf. Registered here, ahead of `/{order_id}` further down, per this\nfile's own convention for literal `/admin/...` routes.",
                 "operationId": "admin_create_manual_order_api_v1_orders_admin_manual_post",
                 "requestBody": {
                     "content": {
@@ -4051,7 +4051,7 @@
                     "orders"
                 ],
                 "summary": "Admin Update Status",
-                "description": "Module 10.2 / WP08-T41 \u2014 ORD-4: `changed_by_staff_id` set on every\nstaff-initiated change, in the same transaction as the audit_log row.",
+                "description": "Module 10.2 / WP08-T41 — ORD-4: `changed_by_staff_id` set on every\nstaff-initiated change, in the same transaction as the audit_log row.",
                 "operationId": "admin_update_status_api_v1_orders_admin__order_id__status_patch",
                 "security": [
                     {
@@ -4109,7 +4109,7 @@
                     "orders"
                 ],
                 "summary": "Admin Assign Courier",
-                "description": "Module 10.4 \u2014 manual courier assignment, independent of the order\nstatus machine (an order can be re-assigned or corrected without a\nstatus transition).",
+                "description": "Module 10.4 — manual courier assignment, independent of the order\nstatus machine (an order can be re-assigned or corrected without a\nstatus transition).",
                 "operationId": "admin_assign_courier_api_v1_orders_admin__order_id__courier_patch",
                 "security": [
                     {
@@ -4396,7 +4396,7 @@
                     "orders"
                 ],
                 "summary": "Request Return",
-                "description": "Module 4.4 \u2014 matches the spec's own frontend route,\n`(shop)/account/orders/[id]/return`. The photo is optional in\ngeneral but expected for damaged/wrong-item claims (Module 4.4).",
+                "description": "Module 4.4 — matches the spec's own frontend route,\n`(shop)/account/orders/[id]/return`. The photo is optional in\ngeneral but expected for damaged/wrong-item claims (Module 4.4).",
                 "operationId": "request_return_api_v1_orders__order_id__return_post",
                 "security": [
                     {
@@ -4776,7 +4776,7 @@
                     "reporting"
                 ],
                 "summary": "Sales Report Xlsx",
-                "description": "Master Plan WP22 \u2014 Module 8.2 names \"Excel/CSV\" explicitly; WP09's\nPhase 2 baseline only ever shipped the CSV half.",
+                "description": "Master Plan WP22 — Module 8.2 names \"Excel/CSV\" explicitly; WP09's\nPhase 2 baseline only ever shipped the CSV half.",
                 "operationId": "sales_report_xlsx_api_v1_reporting_sales_export_xlsx_get",
                 "security": [
                     {
@@ -4879,7 +4879,7 @@
                     "reporting"
                 ],
                 "summary": "Returns Report",
-                "description": "Master Plan WP22 \u2014 the Phase 2 baseline (WP09) had no returns/\nrefunds visibility at all; a delivered-then-refunded order still\ncounts as full revenue in the sales report above, so this is the\nonly place that revenue gets a fuller picture.",
+                "description": "Master Plan WP22 — the Phase 2 baseline (WP09) had no returns/\nrefunds visibility at all; a delivered-then-refunded order still\ncounts as full revenue in the sales report above, so this is the\nonly place that revenue gets a fuller picture.",
                 "operationId": "returns_report_api_v1_reporting_returns_get",
                 "security": [
                     {
@@ -6317,7 +6317,7 @@
                     "cms"
                 ],
                 "summary": "List Published Page Slugs",
-                "description": "F83 \u2014 the slugs that exist, so the storefront links only to policy\npages the owner has actually written (its footer used to link to five\nfixed slugs, which were 404s on a store that hadn't added them yet).",
+                "description": "F83 — the slugs that exist, so the storefront links only to policy\npages the owner has actually written (its footer used to link to five\nfixed slugs, which were 404s on a store that hadn't added them yet).",
                 "operationId": "list_published_page_slugs_api_v1_pages_get",
                 "responses": {
                     "200": {
@@ -6700,7 +6700,7 @@
                     "compliance"
                 ],
                 "summary": "Cancel My Data Request",
-                "description": "A pentest pass found a customer had no way to withdraw a request\nof their own \u2014 see compliance/service.py::cancel_my_data_request.",
+                "description": "A pentest pass found a customer had no way to withdraw a request\nof their own — see compliance/service.py::cancel_my_data_request.",
                 "operationId": "cancel_my_data_request_api_v1_data_requests__request_id__delete",
                 "security": [
                     {
@@ -6741,7 +6741,7 @@
                     "compliance"
                 ],
                 "summary": "Download My Export",
-                "description": "A pentest pass found the export flow never actually got the file\nto the customer it belongs to \u2014 see\ncompliance/service.py::get_my_completed_export.",
+                "description": "A pentest pass found the export flow never actually got the file\nto the customer it belongs to — see\ncompliance/service.py::get_my_completed_export.",
                 "operationId": "download_my_export_api_v1_data_requests__request_id__download_get",
                 "security": [
                     {
@@ -7115,7 +7115,7 @@
                     "marketing"
                 ],
                 "summary": "Dispatch Broadcast",
-                "description": "Module 12.3 \u2014 the deliberate, separate \"make it happen\" action;\nsee marketing/service.py::dispatch_broadcast for why creation alone\nnever sends anything.",
+                "description": "Module 12.3 — the deliberate, separate \"make it happen\" action;\nsee marketing/service.py::dispatch_broadcast for why creation alone\nnever sends anything.",
                 "operationId": "dispatch_broadcast_api_v1_marketing_broadcasts__broadcast_id__send_post",
                 "security": [
                     {
@@ -7163,7 +7163,7 @@
                     "marketing"
                 ],
                 "summary": "Cancel Broadcast",
-                "description": "A pentest pass found no way to call off a SCHEDULED broadcast\nbefore it sends \u2014 see marketing/service.py::cancel_broadcast.",
+                "description": "A pentest pass found no way to call off a SCHEDULED broadcast\nbefore it sends — see marketing/service.py::cancel_broadcast.",
                 "operationId": "cancel_broadcast_api_v1_marketing_broadcasts__broadcast_id__cancel_post",
                 "security": [
                     {
@@ -7736,7 +7736,7 @@
                         "maximum": 100000.0,
                         "minimum": -100000.0,
                         "title": "Delta",
-                        "description": "Negative for a physical-shop sale, positive for a restock/correction \u2014 never 0"
+                        "description": "Negative for a physical-shop sale, positive for a restock/correction — never 0"
                     },
                     "reason": {
                         "type": "string",
@@ -9380,7 +9380,7 @@
                     "updated_at"
                 ],
                 "title": "CmsPageAdminOut",
-                "description": "Both languages, raw \u2014 for the admin editor screen."
+                "description": "Both languages, raw — for the admin editor screen."
             },
             "CmsPageCreateIn": {
                 "properties": {
@@ -9461,7 +9461,7 @@
                     "updated_at"
                 ],
                 "title": "CmsPagePublicOut",
-                "description": "One resolved language \u2014 for the storefront."
+                "description": "One resolved language — for the storefront."
             },
             "CmsPageUpdateIn": {
                 "properties": {
@@ -9660,7 +9660,7 @@
                     "discount_type_breakdown"
                 ],
                 "title": "CouponAnalyticsOut",
-                "description": "F29 \u2014 an honest adaptation of a multi-platform reference's \"Revenue\nImpact\"/\"Top Platform\" KPIs and \"Platform Distribution\" donut to a\nsingle-storefront store with no platform concept: a real total\ndiscount given (summed from `Order.discount` on every order that\nactually redeemed a coupon), the single most-redeemed coupon, and\nredemptions broken down by discount type instead of by platform."
+                "description": "F29 — an honest adaptation of a multi-platform reference's \"Revenue\nImpact\"/\"Top Platform\" KPIs and \"Platform Distribution\" donut to a\nsingle-storefront store with no platform concept: a real total\ndiscount given (summed from `Order.discount` on every order that\nactually redeemed a coupon), the single most-redeemed coupon, and\nredemptions broken down by discount type instead of by platform."
             },
             "CouponCreateIn": {
                 "properties": {
@@ -10507,6 +10507,18 @@
                         "type": "integer",
                         "title": "Pending To Pack Count"
                     },
+                    "packed_count": {
+                        "type": "integer",
+                        "title": "Packed Count"
+                    },
+                    "in_transit_count": {
+                        "type": "integer",
+                        "title": "In Transit Count"
+                    },
+                    "delivered_period_count": {
+                        "type": "integer",
+                        "title": "Delivered Period Count"
+                    },
                     "low_stock_variants": {
                         "items": {
                             "$ref": "#/components/schemas/LowStockVariantOut"
@@ -10597,6 +10609,9 @@
                     "today_orders_count",
                     "today_revenue",
                     "pending_to_pack_count",
+                    "packed_count",
+                    "in_transit_count",
+                    "delivered_period_count",
                     "low_stock_variants",
                     "top_selling_products",
                     "revenue_period",
@@ -10937,7 +10952,7 @@
                     "email"
                 ],
                 "title": "GoogleSignupRequiredOut",
-                "description": "No existing account matches this Google account's email \u2014 the\nfrontend collects a phone number and calls the /complete endpoint with\nthis token rather than resubmitting the ID token (already consumed)."
+                "description": "No existing account matches this Google account's email — the\nfrontend collects a phone number and calls the /complete endpoint with\nthis token rather than resubmitting the ID token (already consumed)."
             },
             "HTTPValidationError": {
                 "properties": {
@@ -11177,7 +11192,7 @@
                     "items"
                 ],
                 "title": "ManualOrderCreateIn",
-                "description": "Module 11.2 \u2014 a phone/WhatsApp order staff key in on a customer's\nbehalf. Identified by phone, same as guest checkout (IDN-1): a repeat\nphone number reuses that customer's existing row rather than creating\na duplicate. No coupon field \u2014 out of scope for v1's manual-order flow\n(see orders/service.py::create_manual_order)."
+                "description": "Module 11.2 — a phone/WhatsApp order staff key in on a customer's\nbehalf. Identified by phone, same as guest checkout (IDN-1): a repeat\nphone number reuses that customer's existing row rather than creating\na duplicate. No coupon field — out of scope for v1's manual-order flow\n(see orders/service.py::create_manual_order)."
             },
             "ManualOrderItemIn": {
                 "properties": {
@@ -11755,7 +11770,7 @@
                     "offset"
                 ],
                 "title": "ProductAdminListOut",
-                "description": "F24 (admin Catalog redesign) \u2014 GET /products/admin already took\nreal `limit`/`offset`, but returned a bare list with no way for a\ncaller to know how many products exist beyond the current page (the\nfrontend was silently capped at the default 50). Same\nitems/total/limit/offset shape as CustomerAdminListOut."
+                "description": "F24 (admin Catalog redesign) — GET /products/admin already took\nreal `limit`/`offset`, but returned a bare list with no way for a\ncaller to know how many products exist beyond the current page (the\nfrontend was silently capped at the default 50). Same\nitems/total/limit/offset shape as CustomerAdminListOut."
             },
             "ProductAdminOut": {
                 "properties": {
@@ -12209,7 +12224,7 @@
                     "colors"
                 ],
                 "title": "ProductFacetsOut",
-                "description": "F15 \u2014 real distinct fabric/colour values for the PLP sidebar, each\nwith a real product count. Both are computed against the *other*\ncurrently-applied filters (category, price, size, stock, discount,\nand each other's own selection) so switching category or price still\nshows honest counts, the same way `list_products` itself filters \u2014\nsee service.get_product_facets."
+                "description": "F15 — real distinct fabric/colour values for the PLP sidebar, each\nwith a real product count. Both are computed against the *other*\ncurrently-applied filters (category, price, size, stock, discount,\nand each other's own selection) so switching category or price still\nshows honest counts, the same way `list_products` itself filters —\nsee service.get_product_facets."
             },
             "ProductListItemOut": {
                 "properties": {
@@ -13722,7 +13737,7 @@
                     "new_password"
                 ],
                 "title": "StaffPasswordResetRequest",
-                "description": "Owner-only: sets someone else's password without needing to know\nthe old one \u2014 e.g. after a leaked-credential report, or onboarding\na new hire with a temporary password."
+                "description": "Owner-only: sets someone else's password without needing to know\nthe old one — e.g. after a leaked-credential report, or onboarding\na new hire with a temporary password."
             },
             "StaffRefreshRequest": {
                 "properties": {
@@ -13834,6 +13849,10 @@
                         "type": "integer",
                         "title": "Out For Delivery Count"
                     },
+                    "in_transit_count": {
+                        "type": "integer",
+                        "title": "In Transit Count"
+                    },
                     "pending_returns_count": {
                         "type": "integer",
                         "title": "Pending Returns Count"
@@ -13863,6 +13882,7 @@
                     "to_pack_count",
                     "packed_count",
                     "out_for_delivery_count",
+                    "in_transit_count",
                     "pending_returns_count",
                     "pending_reviews_count",
                     "unread_messages_count",
@@ -13870,7 +13890,7 @@
                     "low_stock_variants"
                 ],
                 "title": "StaffWorkloadOut",
-                "description": "F80 \u2014 what a (non-owner) staff member can act on today. Strictly\ncounts and stock levels: revenue stays owner-only (Module 13.1), so\nnothing here carries an amount."
+                "description": "F80 — what a (non-owner) staff member can act on today. Strictly\ncounts and stock levels: revenue stays owner-only (Module 13.1), so\nnothing here carries an amount."
             },
             "StateSalesOut": {
                 "properties": {
@@ -13894,7 +13914,7 @@
                     "revenue"
                 ],
                 "title": "StateSalesOut",
-                "description": "F21 \u2014 the reference dashboard's \"Sales by Country\" tile, adapted\nhonestly: this store ships only within India, so there's no real\nmulti-country data anywhere. A real delivery-state breakdown is the\nequivalent that's actually true of this business."
+                "description": "F21 — the reference dashboard's \"Sales by Country\" tile, adapted\nhonestly: this store ships only within India, so there's no real\nmulti-country data anywhere. A real delivery-state breakdown is the\nequivalent that's actually true of this business."
             },
             "StockValidationOut": {
                 "properties": {
@@ -13941,7 +13961,7 @@
                     "store_address"
                 ],
                 "title": "StoreContactPublicOut",
-                "description": "The safe-to-publish subset of StoreSettings (F19) \u2014 the full row\n(`StoreSettingsOut`) stays Owner-only because it also carries GST and\nmasked bank details; this is everything the storefront's own Contact\npage and its Google Maps embed need, nothing more."
+                "description": "The safe-to-publish subset of StoreSettings (F19) — the full row\n(`StoreSettingsOut`) stays Owner-only because it also carries GST and\nmasked bank details; this is everything the storefront's own Contact\npage and its Google Maps embed need, nothing more."
             },
             "StoreSettingsOut": {
                 "properties": {
@@ -14574,7 +14594,7 @@
                     "created_at"
                 ],
                 "title": "WalletCustomerLedgerOut",
-                "description": "Customer-facing ledger row \u2014 deliberately omits created_by_staff_id,\nwhich would leak internal staff identifiers to shoppers."
+                "description": "Customer-facing ledger row — deliberately omits created_by_staff_id,\nwhich would leak internal staff identifiers to shoppers."
             },
             "WalletCustomerStatementOut": {
                 "properties": {

@@ -27,7 +27,7 @@ from app.modules.analytics.models import AnalyticsEvent, AnalyticsEventType
 from app.modules.cms.models import ContactMessage
 from app.modules.customers.models import Address, Customer
 from app.modules.orders import service as orders_service
-from app.modules.orders.models import Order, OrderItem, OrderStatus
+from app.modules.orders.models import Order, OrderItem, OrderStatus, OrderStatusLog
 from app.modules.products.models import Category, Product, ProductVariant
 from app.modules.reporting.schemas import (
     CategorySalesOut,
@@ -112,6 +112,7 @@ def get_staff_workload(db: Session, *, low_stock_limit: int = 8) -> StaffWorkloa
         to_pack_count=count_orders(OrderStatus.CONFIRMED),
         packed_count=count_orders(OrderStatus.PACKED),
         out_for_delivery_count=count_orders(OrderStatus.OUT_FOR_DELIVERY),
+        in_transit_count=count_orders(OrderStatus.SHIPPED) + count_orders(OrderStatus.OUT_FOR_DELIVERY),
         pending_returns_count=pending_returns,
         pending_reviews_count=pending_reviews,
         unread_messages_count=unread_messages,
@@ -136,6 +137,15 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
 
     pending_to_pack_count = db.execute(
         select(func.count()).select_from(Order).where(Order.status == OrderStatus.CONFIRMED)
+    ).scalar_one()
+
+    packed_count = db.execute(
+        select(func.count()).select_from(Order).where(Order.status == OrderStatus.PACKED)
+    ).scalar_one()
+    in_transit_count = db.execute(
+        select(func.count())
+        .select_from(Order)
+        .where(Order.status.in_([OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY]))
     ).scalar_one()
 
     low_stock_stmt = (
@@ -223,6 +233,17 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
         .where(Order.created_at >= prev_period_start, Order.created_at < prev_period_end, _COUNTS_AS_SALE)
     ).scalar_one()
 
+    # Delivered in the window, by when the status changed (the status log),
+    # not by when the order was placed; an order that has since been
+    # returned still counts as delivered when it was.
+    delivered_period_count = db.execute(
+        select(func.count(func.distinct(OrderStatusLog.order_id))).where(
+            OrderStatusLog.status == OrderStatus.DELIVERED,
+            OrderStatusLog.changed_at >= period_start,
+            OrderStatusLog.changed_at < period_end,
+        )
+    ).scalar_one()
+
     cancelled_orders_period = db.execute(
         select(func.count())
         .select_from(Order)
@@ -288,6 +309,9 @@ def get_dashboard_summary(db: Session, *, low_stock_limit: int = 20, top_product
         today_orders_count=today_orders_count,
         today_revenue=float(today_revenue),
         pending_to_pack_count=pending_to_pack_count,
+        packed_count=packed_count,
+        in_transit_count=in_transit_count,
+        delivered_period_count=delivered_period_count,
         low_stock_variants=low_stock,
         top_selling_products=top_products,
         revenue_period=revenue_period,

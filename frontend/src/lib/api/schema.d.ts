@@ -3271,6 +3271,12 @@ export interface components {
             today_revenue: number;
             /** Pending To Pack Count */
             pending_to_pack_count: number;
+            /** Packed Count */
+            packed_count: number;
+            /** In Transit Count */
+            in_transit_count: number;
+            /** Delivered Period Count */
+            delivered_period_count: number;
             /** Low Stock Variants */
             low_stock_variants: components["schemas"]["LowStockVariantOut"][];
             /** Top Selling Products */
@@ -4358,6 +4364,8 @@ export interface components {
             packed_count: number;
             /** Out For Delivery Count */
             out_for_delivery_count: number;
+            /** In Transit Count */
+            in_transit_count: number;
             /** Pending Returns Count */
             pending_returns_count: number;
             /** Pending Reviews Count */

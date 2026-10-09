@@ -131,6 +131,47 @@ def test_dashboard_pending_to_pack_counts_confirmed_orders(db_session):
     assert summary.pending_to_pack_count == 0
 
 
+def test_dashboard_pipeline_counts_packed_in_transit_and_delivered(db_session):
+    customer = _make_customer(db_session, phone="+919666600041")
+    _, product = _seed_category_product(db_session, "dash-pipeline", price=500, stock=20)
+    packed = _place_cod_order(db_session, customer, product)
+    shipped = _place_cod_order(db_session, customer, product)
+    out_for_delivery = _place_cod_order(db_session, customer, product)
+    delivered = _place_cod_order(db_session, customer, product)
+    waiting = _place_cod_order(db_session, customer, product)
+
+    for order, path in (
+        (packed, (OrderStatus.PACKED,)),
+        (shipped, (OrderStatus.PACKED, OrderStatus.SHIPPED)),
+        (out_for_delivery, (OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY)),
+    ):
+        for target in path:
+            order_service.transition_order_status(db_session, order, target)
+    db_session.commit()
+    _advance_to_delivered(db_session, delivered)
+
+    summary = reporting_service.get_dashboard_summary(db_session)
+    assert waiting.status == OrderStatus.CONFIRMED
+    assert summary.pending_to_pack_count == 1
+    assert summary.packed_count == 1
+    # Shipped plus out for delivery: everything currently with the courier.
+    assert summary.in_transit_count == 2
+    assert summary.delivered_period_count == 1
+
+
+def test_dashboard_delivered_count_ignores_deliveries_outside_the_window(db_session):
+    from app.modules.orders.models import OrderStatusLog
+
+    customer = _make_customer(db_session, phone="+919666600042")
+    _, product = _seed_category_product(db_session, "dash-delivered-old", price=500, stock=20)
+    order = _advance_to_delivered(db_session, _place_cod_order(db_session, customer, product))
+    log = db_session.query(OrderStatusLog).filter_by(order_id=order.id, status=OrderStatus.DELIVERED).one()
+    log.changed_at = utcnow() - timedelta(days=30)
+    db_session.commit()
+
+    assert reporting_service.get_dashboard_summary(db_session).delivered_period_count == 0
+
+
 def test_dashboard_low_stock_alert(db_session):
     _seed_category_product(db_session, "lowstock", price=200, stock=3, threshold=5)
     _seed_category_product(db_session, "healthy", price=200, stock=50, threshold=5)
@@ -678,6 +719,7 @@ def test_staff_workload_counts_work_without_any_amounts(client, db_session):
     assert resp.status_code == 200
     body = resp.json()
     assert body["to_pack_count"] == 1
+    assert body["in_transit_count"] == 0
     assert body["pending_returns_count"] == 1
     assert body["pending_reviews_count"] == 1
     assert body["unread_messages_count"] == 1
