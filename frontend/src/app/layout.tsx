@@ -8,6 +8,9 @@ import { NO_FLASH_THEME_SCRIPT } from "@/lib/theme/theme";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/cormorant-garamond";
+// The home page's display face (F86): a sans, so headlines read as modern craft
+// rather than the serif the rest of the storefront uses for the brand name.
+import "@fontsource-variable/bricolage-grotesque";
 // Tamil glyphs: the Latin faces above have none, and relying on whatever the
 // device falls back to gives uneven results.
 import "@fontsource-variable/noto-sans-tamil";

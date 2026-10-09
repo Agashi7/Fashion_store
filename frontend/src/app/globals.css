@@ -10,6 +10,7 @@
   --font-geist-sans: "Geist Variable", "Noto Sans Tamil Variable", Arial, sans-serif;
   --font-geist-mono: "Geist Mono Variable", monospace;
   --font-cormorant: "Cormorant Garamond Variable";
+  --font-bricolage: "Bricolage Grotesque Variable";
   --color-bg: #F5F8F7;
   --color-surface: #FFFFFF;
   --color-line: #D8E3E1;
@@ -95,6 +96,7 @@
   --color-danger: var(--color-danger);
   --color-zari: var(--color-zari);
   --font-sans: var(--font-geist-sans);
+  --font-display: var(--font-bricolage), "Noto Sans Tamil Variable", system-ui, sans-serif;
   --font-mono: var(--font-geist-mono);
   /* Storefront display face (F13) — `font-serif` rather than a bespoke
      utility name so it reads as the standard Tailwind escape hatch it is. */
@@ -328,4 +330,35 @@ input[type="file"]::file-selector-button:hover {
 @keyframes pipeline-draw-x {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0); }
+}
+
+
+/* Home page motion (F86) ---------------------------------------------------
+   One entrance cascade in the hero (hierarchy: headline, then subline, then
+   buttons, then the images) and a gentle rise as each section scrolls into
+   view, driven by the scroll position in browsers that support it. Content is
+   visible by default; reduced-motion collapses both via the global rule. */
+@keyframes home-rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+.home-rise {
+  animation: home-rise 720ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 90ms);
+}
+/* Scroll-driven animations ignore the global duration override above (their
+   length comes from the scroll position), so reduced motion has to opt out
+   here: the reveal only exists for visitors who have not asked for none. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .home-reveal {
+      animation: home-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 35%;
+    }
+  }
+}
+.home-rail {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
